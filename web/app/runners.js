@@ -7,6 +7,8 @@ const runnerAuthChanges=new Map();
 const runnerMaintenancePending=new Set();
 let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
+  const btn=$('#refreshRunners');
+  if(btn&&!silent){btn.disabled=true;if(!btn.dataset.label)btn.dataset.label=btn.textContent;btn.textContent='刷新中…'}
   try{
     await ensureRunnerBindCode(silent);
     const [runners,def]=await Promise.all([
@@ -19,6 +21,9 @@ async function refreshRunners(silent){
     state.minRunnerVersion=def?.minRunnerVersion||'';
     renderRunnersView();
   }catch(e){if(!silent)toast(e.message)}
+  finally{
+    if(btn&&!silent){btn.disabled=false;btn.textContent=btn.dataset.label||'刷新'}
+  }
 }
 // 接入命令携带一次性绑定码（10 分钟有效）：复制即用，无需先创建访问密钥。
 async function ensureRunnerBindCode(silent){
@@ -51,10 +56,49 @@ async function saveRunnerRunLimit(runnerId,raw){
     toast(value>0?`已设置：最多同时运行 ${value} 条`:'已设为不限','ok');renderRunnersView();
   }catch(err){toast(err.message);refreshRunners(true)}
 }
+function runnerAbsoluteTime(value,fallback='尚无心跳'){
+  const d=value?new Date(value):null;
+  return d&&!Number.isNaN(d.getTime())&&d.getFullYear()>1970?d.toLocaleString():fallback;
+}
+function runnerAgo(value){
+  const d=value?new Date(value):null;
+  if(!d||Number.isNaN(d.getTime())||d.getFullYear()<=1970)return '';
+  const seconds=Math.max(0,Math.round((Date.now()-d.getTime())/1000));
+  if(seconds<60)return '刚刚';
+  if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;
+  if(seconds<86400)return `${Math.floor(seconds/3600)} 小时前`;
+  return `${Math.floor(seconds/86400)} 天前`;
+}
 function runnerStatusLabel(status,lastSeen){
-  const label=status==='online'?'在线':status==='offline'?'离线':(status||'未知');
-  const style=status==='online'?' online':status==='offline'?' offline':'';
-  return `<span class="runner-status${style}" title="${escapeHTML(runnerLastSeen(lastSeen))}"><i></i>${escapeHTML(label)}</span>`;
+  const online=status==='online';
+  const label=online?'在线':status==='offline'?'离线':(status||'未知');
+  const style=online?' online':status==='offline'?' offline':'';
+  // The card shows last-seen for offline machines so "离线" alone never hides
+  // whether it just dropped or has been gone for days.
+  const ago=online?'':runnerAgo(lastSeen);
+  const shown=ago?`${label} · ${ago}`:label;
+  return `<span class="runner-status${style}" title="最后心跳：${escapeHTML(runnerAbsoluteTime(lastSeen))}"><i></i>${escapeHTML(shown)}</span>`;
+}
+function runnerStatusCounts(runners){
+  const counts={total:0,online:0,offline:0};
+  (runners||[]).forEach(r=>{
+    counts.total++;
+    if(r.status==='online')counts.online++;
+    else counts.offline++;
+  });
+  return counts;
+}
+// Default machine first, then online before offline, then by name. The list
+// keeps this order on every 15s refresh so cards never jump around.
+function runnerSortRank(r){
+  return (r.id===state.defaultRunnerId?0:10)+(r.status==='online'?0:1);
+}
+function runnerVisibleList(){
+  const filter=state.runnerFilter||'';
+  return (Array.isArray(state.runners)?state.runners:[])
+    .filter(r=>!filter||r.status===filter)
+    .slice()
+    .sort((a,b)=>runnerSortRank(a)-runnerSortRank(b)||String(a.name||a.id).localeCompare(String(b.name||b.id),'zh-Hans-CN'));
 }
 const runnerCLILabels={'claude-code':'Claude Code','codex':'Codex','codebuddy':'CodeBuddy',opencode:'OpenCode',cursor:'Cursor CLI',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode'};
 const runnerAuthLabel={local:'账号登录',personal:'API Key'};
@@ -106,13 +150,6 @@ function runnerRuntimeHTML(runner,runtime,shared){
     ${shared?'':`<button class="runner-more" type="button" data-runner-runtime-menu="${safeKey}" aria-label="${label} 更多操作" aria-haspopup="menu" aria-expanded="false" aria-busy="${testing||updating}">${huiIcon(testing||updating?'arc-spinner':'more-horizontal')}</button>`}
   </div>`;
 }
-function runnerLastSeen(value){
-  if(!value)return '尚无心跳';
-  const seconds=Math.max(0,Math.round((Date.now()-new Date(value).getTime())/1000));
-  if(seconds<60)return `${seconds} 秒前`;
-  if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;
-  return new Date(value).toLocaleString();
-}
 function runnerCopyCommand(btn,text,message){
   const done=()=>{
     toast(message,'ok');
@@ -123,6 +160,95 @@ function runnerCopyCommand(btn,text,message){
   };
   if(!navigator.clipboard){toast('复制失败，请手动选择复制');return}
   navigator.clipboard.writeText(text).then(done).catch(()=>toast('复制失败，请手动选择复制'));
+}
+function runnerEmptyHTML(){
+  if((state.runnerFilter||'')==='online')return '<div class="runner-empty"><b>当前没有在线的机器</b><span>确认机器上的执行服务已启动，或切到「全部」查看离线机器</span></div>';
+  if((state.runnerFilter||'')==='offline')return '<div class="runner-empty"><b>没有离线的机器</b><span>绑定的机器都在线</span></div>';
+  return '<div class="runner-empty"><b>还没有机器</b><span>复制上方的接入命令，在目标机器执行；机器上线后会自动出现在这里</span></div>';
+}
+function runnerDetailHTML(runner){
+  const shared=!(Number(runner.ownerUserId)>0);
+  const osLabel=runnerOSLabels[runner.os]||runner.os||'未知';
+  const min=state.minRunnerVersion||'';
+  const outdated=!!(min&&!runnerVersionAtLeast(runner.runnerVersion,min));
+  const limit=Number(runner.runLimit)||0;
+  const runLimitText=shared?'—':(limit>0?`最多 ${limit} 条`:'不限');
+  const labels=(runner.labels||[]).filter(Boolean);
+  const rows=[
+    ['机器 ID',`<code>${escapeHTML(runner.id)}</code><button type="button" class="runner-detail-copy" data-runner-copy-id="${escapeHTML(runner.id)}">复制</button>`],
+    ['系统',`${escapeHTML(osLabel)} · ${escapeHTML(runner.arch||'未知')}`],
+    ['Runner 版本',`${escapeHTML(runner.runnerVersion||'未知')}${outdated?` <span class="runner-detail-badge warn">低于 ${escapeHTML(min)}</span>`:''}`],
+    ['最后心跳',escapeHTML(runnerAbsoluteTime(runner.lastSeenAt))],
+    ['绑定时间',escapeHTML(runnerAbsoluteTime(runner.createdAt,'未知'))],
+    ['同时运行',escapeHTML(runLimitText)],
+    ['标签',labels.length?labels.map(label=>`<span class="runner-detail-badge">${escapeHTML(label)}</span>`).join(' '):'<span class="runner-detail-empty">未设置</span>']
+  ];
+  if(Number(runner.maxConcurrency)>0)rows.push(['并发上限',`${Number(runner.maxConcurrency)} 个任务`]);
+  const runtimes=(runner.runtimes||[]).filter(rt=>runnerCLILabels[rt.provider]);
+  const runtimeHTML=runtimes.map(runtime=>{
+    const provider=runtime.provider;
+    const icon=window.AgentFlowAssistantModels?.cliIcon(provider);
+    const disabled=runtime.status==='disabled';
+    const auth=shared||!runnerRuntimeSupportsLogin(runtime)?runnerAuthLabel.personal:runnerAuthLabel[runnerRuntimeAuthMode(runtime)];
+    const meta=[runtime.version||'版本未知',runtime.binaryPath||''].filter(Boolean).join(' · ');
+    return `<div class="runner-detail-runtime">
+      <span class="runner-runtime-icon ${provider}" aria-hidden="true">${icon?`<img src="${icon}" alt="">`:''}</span>
+      <div class="runner-detail-runtime-name"><b>${escapeHTML(runnerCLILabels[provider])}</b><small title="${escapeHTML(meta)}">${escapeHTML(meta)}</small></div>
+      <span class="runner-detail-badge ${disabled?'off':'on'}">${disabled?'已停用':'已启用'}</span>
+      <span class="runner-detail-badge">${escapeHTML(auth)}</span>
+    </div>`;
+  }).join('')||'<div class="runner-detail-empty">未发现支持的 Agent CLI</div>';
+  return `<div class="runner-detail-panel">
+    <div class="runner-detail-hero">
+      <span class="runner-detail-state ${runner.status==='online'?'online':'offline'}"><i></i>${escapeHTML(runner.status==='online'?'在线':runner.status==='offline'?'离线':'未知')}</span>
+      <span class="runner-detail-hero-note">最后心跳 ${escapeHTML(runnerAgo(runner.lastSeenAt)||'尚无心跳')}</span>
+    </div>
+    <dl class="runner-detail-grid">${rows.map(([label,value])=>`<div><dt>${escapeHTML(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    <div class="runner-detail-section"><h4>CLI 运行时</h4>${runtimeHTML}</div>
+    <div class="runner-detail-actions">
+      ${runner.id===state.defaultRunnerId?'<button class="button ghost" type="button" data-runner-detail-action="cloud">切回云端</button>':'<button class="button ghost" type="button" data-runner-detail-action="default" disabled title="机器需在线且 Runner 版本达标">设为默认</button>'}
+      ${runner.status==='online'?'':`<button class="button ghost" type="button" data-runner-detail-action="remove">移除机器</button>`}
+    </div>
+  </div>`;
+}
+function showRunnerDetail(runnerId){
+  const runner=(state.runners||[]).find(item=>item.id===runnerId);
+  if(!runner)return;
+  return afOpenDialog(modal=>{
+    const osLabel=runnerOSLabels[runner.os]||runner.os||'未知';
+    $('#confirmTitle').textContent=runner.name||runner.id;
+    $('#confirmMessage').textContent=`${osLabel} · ${runner.arch||'未知'} · Runner ${runner.runnerVersion||'未知'}`;
+    const ok=$('#confirmOkBtn'),cancel=$('#confirmCancelBtn'),card=modal.querySelector('.confirm-modal-card');
+    const panel=document.createElement('div');
+    panel.innerHTML=runnerDetailHTML(runner);
+    const host=panel.firstElementChild;
+    modal.querySelector('.confirm-modal-footer').before(host);
+    card.classList.add('runner-detail-card');
+    ok.textContent='关闭';ok.className='button primary';
+    cancel.hidden=true;
+    setConfirmIcon('info','monitor');
+    host.querySelectorAll('[data-runner-copy-id]').forEach(btn=>btn.onclick=()=>runnerCopyCommand(btn,btn.dataset.runnerCopyId,'机器 ID 已复制'));
+    const defaultBtn=host.querySelector('[data-runner-detail-action="default"]');
+    if(defaultBtn){
+      const blocker=runnerDefaultBlocker(runner);
+      defaultBtn.disabled=!!blocker;
+      if(blocker)defaultBtn.title=blocker;
+      else defaultBtn.removeAttribute('title');
+    }
+    host.querySelectorAll('[data-runner-detail-action]').forEach(btn=>btn.onclick=()=>{
+      const action=btn.dataset.runnerDetailAction;
+      ok.click();
+      setTimeout(()=>{
+        if(action==='cloud')setDefaultRunner('');
+        else if(action==='default')setDefaultRunner(runner.id);
+        else if(action==='remove')removeRunner(runner.id);
+      },0);
+    });
+    return {focus:ok,value:()=>{
+      host.remove();
+      card.classList.remove('runner-detail-card');
+    }};
+  });
 }
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
@@ -146,7 +272,27 @@ function renderRunnersView(){
   };
   const runners=state.runners||[];
   const defaultId=state.defaultRunnerId||'';
-  $('#runnerCount').textContent=String(runners.length);
+  const counts=runnerStatusCounts(runners);
+  if(!counts.total&&state.runnerFilter)state.runnerFilter='';
+  $('#runnerCount').textContent=counts.total?`${counts.online} / ${counts.total} 台在线`:'0 台';
+  const filters=$('#runnerFilters');
+  if(filters){
+    filters.hidden=counts.total===0;
+    filters.querySelectorAll('[data-runner-filter]').forEach(btn=>{
+      const key=btn.dataset.runnerFilter||'';
+      const active=key===(state.runnerFilter||'');
+      const count=key?(counts[key]??0):counts.total;
+      const countEl=btn.querySelector('[data-runner-filter-count]');
+      if(countEl)countEl.textContent=String(count);
+      btn.classList.toggle('is-active',active);
+      btn.setAttribute('aria-pressed',active?'true':'false');
+      btn.onclick=()=>{
+        state.runnerFilter=key;
+        renderRunnersView();
+        filters.querySelector(`[data-runner-filter="${key}"]`)?.focus({preventScroll:true});
+      };
+    });
+  }
   const poolStatus=$('#runnerPoolStatus');
   if(poolStatus){
     const def=runners.find(r=>r.id===defaultId),pool=state.cloudPool;
@@ -164,8 +310,9 @@ function renderRunnersView(){
   }
   const focusedMenu=document.activeElement?.dataset.runnerRuntimeMenu;
   const focusedUpdate=document.activeElement?.dataset.runnerCheckUpdate;
+  const visible=runnerVisibleList();
   closeRunnerRuntimeMenu();
-  list.innerHTML=runners.map(r=>{
+  list.innerHTML=visible.map(r=>{
     const isDefault=r.id===defaultId;
     const discoveredCLIs=(r.runtimes||[]).filter(rt=>runnerCLILabels[rt.provider]);
     const shared=!(Number(r.ownerUserId)>0);
@@ -173,12 +320,13 @@ function renderRunnersView(){
     const cliSection=cliRows||'<div class="runner-runtime-empty">未发现支持的 Agent CLI</div>';
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
     const defaultBlocker=isDefault?'':runnerDefaultBlocker(r);
+    const outdated=!!(state.minRunnerVersion&&!runnerVersionAtLeast(r.runnerVersion,state.minRunnerVersion));
     const checking=runnerMaintenancePending.has(r.id);
     return `<article class="runner-card panel ${isDefault?'is-default':''}">
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isDefault?'<span class="runner-tag default">默认</span>':''}${shared?'<span class="runner-tag">共享</span>':''}</div>
+          <div class="runner-card-name"><b title="${escapeHTML(r.name||r.id)}">${escapeHTML(r.name||r.id)}</b>${isDefault?'<span class="runner-tag default">默认</span>':''}${shared?'<span class="runner-tag">共享</span>':''}${outdated?`<span class="runner-tag warn" title="低于默认执行机器要求的 ${escapeHTML(state.minRunnerVersion)}，请在这台机器上更新 Runner">需升级</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||'未知')}</small>
         </div>
         <div class="runner-head-actions">${runnerStatusLabel(r.status,r.lastSeenAt)}${shared?'':`<button class="button ghost runner-check-update" type="button" data-runner-check-update="${escapeHTML(r.id)}" ${r.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?'处理中…':'检查更新'}</button>`}</div>
@@ -189,18 +337,20 @@ function renderRunnersView(){
       </div>
       <div class="runner-card-action">
         ${runnerRunLimitHTML(r)}
+        <button class="button ghost small runner-text-button" type="button" data-runner-detail="${escapeHTML(r.id)}" title="查看机器详情" aria-label="查看 ${escapeHTML(r.name||r.id)} 详情">详情</button>
         <span class="runner-card-spacer"></span>
         ${isDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">切回云端</button>':''}
         ${r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
         ${isDefault?'':`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为默认</button>`}
       </div>
     </article>`;
-  }).join('')||'<div class="runner-empty"><b>还没有机器</b><span>执行上方命令后自动出现</span></div>';
+  }).join('')||runnerEmptyHTML();
   // Bind click handlers via JS (CSP blocks inline onclick attributes).
   list.querySelectorAll('[data-set-default]').forEach(btn=>btn.onclick=()=>{
     setDefaultRunner(btn.dataset.setDefault||'');
   });
   list.querySelectorAll('[data-remove-runner]').forEach(btn=>btn.onclick=()=>removeRunner(btn.dataset.removeRunner));
+  list.querySelectorAll('[data-runner-detail]').forEach(btn=>btn.onclick=()=>showRunnerDetail(btn.dataset.runnerDetail));
   list.querySelectorAll('[data-runner-cli]').forEach(cb=>cb.onchange=()=>{
     cb.closest('.runner-runtime-row')?.classList.toggle('off',!cb.checked);
     const [runnerId,provider]=cb.dataset.runnerCli.split('|');

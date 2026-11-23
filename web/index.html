@@ -792,7 +792,16 @@
         </div>
       </div>
 
-      <div class="runner-list-heading"><h2>我的机器</h2><span class="runner-count" id="runnerCount">0</span><p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite"></p></div>
+      <div class="runner-list-heading">
+        <h2>我的机器</h2>
+        <span class="runner-count" id="runnerCount" aria-live="polite">0 台</span>
+        <div class="runner-filters" id="runnerFilters" role="group" aria-label="按状态筛选执行机器" hidden>
+          <button type="button" class="runner-filter is-active" data-runner-filter="" aria-pressed="true">全部<span data-runner-filter-count>0</span></button>
+          <button type="button" class="runner-filter" data-runner-filter="online" aria-pressed="false">在线<span data-runner-filter-count>0</span></button>
+          <button type="button" class="runner-filter" data-runner-filter="offline" aria-pressed="false">离线<span data-runner-filter-count>0</span></button>
+        </div>
+        <p class="runner-pool-status" id="runnerPoolStatus" aria-live="polite"></p>
+      </div>
       <div id="runnersList" class="runner-grid"></div>
     </section>
 
