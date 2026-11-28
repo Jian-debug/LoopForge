@@ -12,6 +12,7 @@
 | [registry.md](registry.md) | Agent、规则、Skill、MCP、执行器、Dockerfile、环境、沙箱、SOP 定义、MCP 市场、SkillHub |
 | [orchestration.md](orchestration.md) | SOP 运行、SSE 与日志、制品、人工动作、评测、工作区、预览、Agent 浏览器、指标与分析、定时任务 |
 | [shared-schedules.md](shared-schedules.md) | 共享 AI 定时任务的发布版本、业务参数与订阅 |
+| [evolution.md](evolution.md) | 资产进化：问题诊断、候选回放、项目内灰度、版本与回滚 |
 | [sync.md](sync.md) | 工蜂 / TAPD 同步 |
 | [runners.md](runners.md) | CLI 执行器注册、任务租约、控制通道、维护与二进制分发 |
 | [knowledge.md](knowledge.md) | 知识库接入、检索、沉淀队列、Agent 只读 MCP 代理 |
