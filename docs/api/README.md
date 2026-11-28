@@ -16,7 +16,6 @@
 | [sync.md](sync.md) | 工蜂 / TAPD 同步 |
 | [runners.md](runners.md) | CLI 执行器注册、任务租约、控制通道、维护与二进制分发 |
 | [knowledge.md](knowledge.md) | 知识库接入、检索、沉淀队列、Agent 只读 MCP 代理 |
-| [page-feedback.md](page-feedback.md) | 页面反馈提交、列表、详情与图片 |
 | [insights.md](insights.md) | 运营上报数据源与执行汇总接入 |
 
 机器可读的完整 OpenAPI 定义在 [openapi.yaml](openapi.yaml)，运行时可从 `GET /api/openapi.yaml` 取回；它由测试保证覆盖 `application.PublicOperations()` 的全部公共操作。
@@ -27,7 +26,7 @@
 - 除下载和 SSE 外，请求与响应均为 UTF-8 JSON。写请求使用 `Content-Type: application/json`。
 - 时间使用 RFC 3339，例如 `2026-09-02T12:00:00Z`。
 - 服务可能对普通响应启用 gzip；客户端可发送 `Accept-Encoding: gzip`。SSE、OTLP 和显式请求 `text/event-stream` 的响应不压缩。
-- 列表接口除运行日志/遥测外均为完整数组，没有通用分页（例外：页面反馈、需求（Issue，传 `limit` 才分页）、助手引用、Git 凭据类接口带 `limit`/`offset`）。
+- 列表接口除运行日志/遥测外均为完整数组，没有通用分页（例外：需求（Issue，传 `limit` 才分页）、助手引用、Git 凭据类接口带 `limit`/`offset`）。
 - **尾斜杠不重定向**（`RedirectTrailingSlash=false`）。`/api/<entity>/` 这类边缘路径由 `masterTrailingSlashCompat` 复刻旧 master 网关（net/http 前缀挂载）的行为：
   - `users`、`repositories`、`projects`、`tasks`、`auth/tokens`、`otel` 这些子树，若方法在 `apiTrailingSlash405` 白名单里（例如 `POST /api/projects/`）返回 `405 {"error":"method not allowed"}`；`DELETE /api/auth/tokens/` 未登录 `401`、登录后 `400 {"error":"Token ID 不能为空"}`。
   - 其余情况（方法被支持但 id 为空/含多段，或实体没有 405 语义）返回 `404 text/plain`。
@@ -44,7 +43,6 @@
 | `POST /api/assistant/*` | 32 MiB |
 | `POST /api/assistant/sessions/{id}/fork`、`/edit` | 128 KiB（消息内容 ≤ 64 KiB） |
 | `POST /api/assistant/attachments` | 10 MiB 文件 + 1 MiB 余量 |
-| `POST /api/page-feedback` | 27 MiB（图片单张 ≤ 5 MiB，最多 5 张） |
 | `POST /api/insights/v1/ingest` | 1 MiB |
 | `POST /api/runs/{id}/browser` | 256 KiB |
 | `PUT /api/runs/{id}/workspace/file` | 2 MiB |
@@ -91,7 +89,7 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 ```
 
 - `200 OK`：读取、更新、动作成功；部分写接口返回 `{"ok":true}`。注意**项目、仓库、需求（Issue）的保存恒为 200**，即使本次是新建。
-- `201 Created`：创建房间与房间消息、空间及空间内的需求/消息/产物/派发、Token、账户、运行、执行器任务、助手附件与会话分支、市场安装、页面反馈、运营数据源。
+- `201 Created`：创建房间与房间消息、空间及空间内的需求/消息/产物/派发、Token、账户、运行、执行器任务、助手附件与会话分支、市场安装、运营数据源。
 - `202 Accepted`：异步受理（生成、评测、工作区恢复、预览、定时任务立即运行）。
 - `204 No Content`：删除 SOP、CORS 预检、执行器无任务可取时成功。
 - `400 Bad Request`：JSON 无效、字段缺失、引用无效或业务参数错误。
@@ -489,7 +487,7 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 | `GET` | `/deploy/agentflow-runner` | 二进制（部署别名） |
 | `GET` | `/deploy/agentflow-gate-mcp` | 网关 MCP 二进制（部署别名） |
 
-### 知识库、页面反馈与运营上报
+### 知识库与运营上报
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -504,9 +502,6 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 | `GET`, `PUT`, `DELETE` | `/api/knowledge/submissions/{id}` | 条目读写 |
 | `POST` | `/api/knowledge/submissions/{id}/publish` | 发布 |
 | `POST` | `/api/knowledge/submissions/{id}/reject` | 驳回 |
-| `POST`, `GET` | `/api/page-feedback` | 提交 / 列表 |
-| `GET` | `/api/page-feedback/{id}` | 详情 |
-| `GET` | `/api/page-feedback/{id}/images/{imageId}` | 图片 |
 | `POST` | `/api/insights/v1/ingest` | 上报执行汇总 |
 | `GET`, `POST` | `/api/insights/v1/sources` | 数据源列表 / 新建 |
 | `DELETE` | `/api/insights/v1/sources/{id}` | 撤销数据源 |
@@ -526,7 +521,7 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 }
 ```
 
-`operations` 是同时供 HTTP 和 MCP 使用的能力清单，由 `internal/application/operations.go` 的 `PublicOperations()` 生成，`docs/api/openapi_test.go` 保证它与 `openapi.yaml` 完全一致。它明确排除了 signals、OTLP、lease、页面反馈、运营上报和沙箱维护。
+`operations` 是同时供 HTTP 和 MCP 使用的能力清单，由 `internal/application/operations.go` 的 `PublicOperations()` 生成，`docs/api/openapi_test.go` 保证它与 `openapi.yaml` 完全一致。它明确排除了 signals、OTLP、lease、运营上报和沙箱维护。
 
 ```bash
 curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" \

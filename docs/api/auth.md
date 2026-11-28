@@ -70,7 +70,7 @@
 
 | 凭据 | 载体 | 适用范围 |
 |---|---|---|
-| 登录会话 | HttpOnly Cookie（`agentflow_user`，签名载荷，超时后自动清理） | Studio、绑定/认领、Token 管理、页面反馈提交 |
+| 登录会话 | HttpOnly Cookie（`agentflow_user`，签名载荷，超时后自动清理） | Studio、绑定/认领、Token 管理 |
 | 个人 Token | `Authorization: Bearer afp_<token>` | REST 与 MCP；**不能**创建/撤销 Token、**不能**做 Bot 绑定 |
 
 `401` 响应统一携带 `WWW-Authenticate: Bearer realm="AgentFlow"`（Runner 面为 `Bearer realm="AgentFlow Runner"`，知识库代理为 `Bearer realm="AgentFlow Knowledge"`）。
