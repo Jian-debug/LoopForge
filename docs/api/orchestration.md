@@ -271,6 +271,333 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X POST \
   "$AGENTFLOW_URL/api/runs/run-1/approve"
 ```
 
+## Run 控制
+
+### `GET /api/runs/{runId}/control`
+
+读取一条运行记录的**控制面**：它处于哪种模式、为什么停在这里、允许哪些动作，以及交付验收状态。
+
+```json
+{
+  "runId": "run-1234",
+  "projectId": "proj-a",
+  "mode": "sop",
+  "status": "waiting",
+  "pauseRequested": false,
+  "waitingReason": "有节点等待人工审批",
+  "allowedActions": ["runs_approve", "runs_reject"],
+  "acceptance": {"status": "pending"},
+  "notice": "节点执行完成不等于测试通过或用户验收；以实际记录为准"
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `mode` | `sop`（执行 SOP 节点）或 `workspace`（对话工作区，按需使用、不跑节点） |
+| `waitingReason` | 人类可读的等待原因；`workspace` 为 `对话工作区按需使用，不执行 SOP 节点`，历史角色协作记录为 `历史角色协作记录，没有可继续的 SOP 节点`，有节点 `waiting_approval` 为 `有节点等待人工审批`，已暂停为 `SOP 已暂停` |
+| `allowedActions` | 当前允许的控制动作：`runs_approve`、`runs_reject`（存在等待审批节点时）、`runs_resume`（已暂停时） |
+| `acceptance` | `run.WorkflowSnapshot.GroupCompletion`，交付验收记录 |
+| `notice` | 固定提示：节点执行完成不等于测试通过或用户验收 |
+
+| 状态码 | 错误 |
+|---|---|
+| `200` | 控制面数据 |
+| `404` | `{"error":"任务不存在"}` |
+
+> 对 `mode=workspace` 或历史角色协作记录调用 SOP 控制端点（approve/pass/reject/retry 等）会得到 `409`：
+>
+> ```json
+> {"code": "NON_SOP_RUN", "error": "该记录不执行 SOP 节点，请使用普通对话工作区或新建 SOP 运行", "control": {...}}
+> ```
+
+## 工作区只读视图
+
+运行的工作区可能在这个进程、同集群的另一个 worker，或 CLI 执行机器上；平台会自动转发到正确的位置，调用方看到的响应格式一致。
+
+### `GET /api/runs/{runId}/workspace`
+
+「改动」视图：列出工作区里所有仓库的变更。
+
+```json
+{
+  "available": true,
+  "readOnly": false,
+  "runStatus": "succeeded",
+  "pauseRequested": false,
+  "changes": [
+    {"path": "internal/httpapi/server.go", "repository": "agentflow", "index": "M", "worktree": "M"}
+  ],
+  "repositories": ["agentflow"],
+  "warning": "",
+  "repositoryDetails": [
+    {"name": "agentflow", "cloneUrl": "https://git.example.com/agentflow.git", "baseBranch": "main", "workBranch": "feat-x"}
+  ],
+  "idleTimeoutSeconds": 3600,
+  "restorable": true,
+  "checkpointSavedAt": "2026-11-20T10:00:00Z"
+}
+```
+
+- 工作区已回收、执行机器 Daemon 已卸载、或工作区尚未创建时，该端点仍返回 `200`，但 `available=false` 且给出 `reason`（见下），面板渲染只读提示。
+- `cloneUrl` 会去掉 URL 里的账号密码（`ssh://` 只保留用户名）。
+- `restorable` 为真表示存在可恢复的已保存快照；`checkpointSavedAt` 是最近一次快照时间。
+- 存在正在恢复或恢复失败时附带 `restore`（`{status,error,...}`）；快照保存未完成时附带 `checkpointWarning` 与 `checkpointRetryAt`；`idleExpiresAt` 只在 `meta.FollowUp` 时出现。
+
+### `GET /api/runs/{runId}/workspace/tree?path=`
+
+```json
+{"entries": [{"path": "internal", "name": "internal", "type": "dir", "size": 0, "modifiedAt": "2026-11-20T10:00:00Z"}], "truncated": false}
+```
+
+`type` 为 `dir` 或 `file`；条目上限 `workspaceTreeLimit = 50000`，超过时 `truncated=true`。空目录会被剪掉。
+
+### `GET /api/runs/{runId}/workspace/file?path=&ref=`
+
+```json
+{"path": "README.md", "content": "# …", "size": 1024, "sha256": "…"}
+```
+
+带 `ref` 时读取该 Git 对象的内容（响应额外回显 `ref`）；文件上限 `workspaceFileLimit = 1 MiB`。`path` 缺失 `400` `{"error":"path is required"}`。
+
+### `GET /api/runs/{runId}/workspace/log?repository=`
+
+返回工作区仓库的提交历史（`workspaceLogLimit = 80` 条）。
+
+### `GET /api/runs/{runId}/workspace/commit?repository=&id=`
+
+```json
+{"id": "abc123", "files": [{"path": "a.go", "status": "M", "additions": 3, "deletions": 1}]}
+```
+
+### `GET /api/runs/{runId}/workspace/diff?path=`
+
+不带 `path` 时返回整仓 `{"diff":"…","truncated":false}`；带 `path` 时额外给出 `original` 与 `modified` 两侧内容，便于并排比较。
+
+### `GET /api/runs/{runId}/workspace/search?q=`
+
+```json
+{"results": [{"path": "a.go", "line": 12, "preview": "…"}], "truncated": false}
+```
+
+`q` 至少 2 个字符，否则 `400` `{"error":"q must contain at least 2 characters"}`。
+
+### 只读视图的失败语义
+
+| 情况 | 状态码 | 响应 |
+|---|---|---|
+| 运行不存在 | `404` | `{"error":"run not found"}` |
+| 工作区已回收 | `410` | `{"error":"工作区已回收；有保存的快照时可按需恢复，空闲 1 小时后再次回收"}` |
+| 执行机器 Daemon 已卸载 | `410` | `{"error":"执行机器 Daemon 已卸载，工作区已随之删除；重新连接执行机器也无法恢复此工作区"}` |
+| 工作区尚未创建或已被清理 | `409` | `{"error":"工作区尚未创建或已被清理"}` |
+| 未知子路径 | `404` | `{"error":"not found"}` |
+
+## 工作区编辑
+
+写操作要求「工作区编辑权限」（平台管理员、项目负责人、无成员项目的任意人、非 viewer 的项目成员；个人工作区仅本人），并持有编辑租约。
+
+### `POST /api/runs/{runId}/workspace/takeover`
+
+为兼容旧客户端保留：获取编辑租约，**不会暂停任何东西**（人在任何时候都可以编辑）。
+
+```json
+{"editorId": 12, "expiresAt": "2026-11-20T10:15:00Z"}
+```
+
+租约 15 分钟；被他人占用 `409`。
+
+### `POST /api/runs/{runId}/workspace/release`
+
+```json
+{"ok": true}
+```
+
+释放租约并结束该用户的全部终端会话。
+
+### `PUT /api/runs/{runId}/workspace/file`
+
+```json
+{"path": "README.md", "content": "# 新内容", "expectedSha256": "…"}
+```
+
+- 请求体上限 `2 MiB`。
+- `expectedSha256` 做乐观并发控制：文件已被改动时 `409`。
+- 成功 `200 {"sha256":"…"}`，并追加运行事件 `workspace.changed`（「工作区文件已修改，之前的检查仅供历史参考」）。
+- 写入失败（含执行端不可达、执行端报错）统一 `409 {"error":"…"}`。
+
+### `POST /api/runs/{runId}/workspace/terminal`
+
+在工作区里开终端/IDE 会话。请求体 `WorkspaceTerminalRequest`：
+
+```json
+{"operation": "open", "id": "term-1", "data": "", "cols": 120, "rows": 32}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `operation` | `open` / `input` / `close` / `close-all`（由执行端解释） |
+| `id` | 终端会话 ID（`input`/`close` 必填） |
+| `data` | 输入内容（`input`） |
+| `cols`/`rows` | 终端尺寸 |
+
+请求体上限 `64 KiB`；成功 `200` 返回执行端结果。工作区正被占用时 `409 {"code":"workspace_busy","error":"…"}`——这个响应**先于**任何 PTY 操作返回，重试不会重复输入。
+
+### 恢复与准备
+
+### `POST|GET /api/runs/{runId}/workspace/restore`
+
+恢复已保存的工作区快照。
+
+- `Prefer: respond-async` 且工作区已回收时走异步：无快照 `409` `{"error":"没有已保存的工作区快照，无法恢复"}`；已受理 `202 {"workspaceRestore":{...},"retryAfterMs":1000}` 并带 `Preference-Applied: respond-async`、`Retry-After: 1`；恢复失败 `409 {"error":…,"workspaceRestore":{...}}`；无需恢复时直接 `200 {"restored":true,"idleTimeoutSeconds":3600}`。
+- 非异步：占用中 `409`；成功 `200 {"restored":true,"idleTimeoutSeconds":3600}`。
+
+### `GET /api/runs/{runId}/workspace/restore`
+
+查询持久化恢复状态（`{status,error,...}`）。运行不存在 `404` `{"error":"运行不存在"}`；无权限沿用 `projectRunUser` 的响应。
+
+### `GET|POST /api/runs/{runId}/workspace/preparation`
+
+工作区准备（拉仓库、装依赖等）的进度。
+
+- `GET`：`200` 返回 `PublicWorkspacePreparationStatus`；准备状态查询失败 `409 {"status":"unprepared","error":…,"steps":[]}`。
+- `POST`：同步准备（整体超时 15 分钟）。占用中 `409 {"status":"busy","code":"workspace_busy","retryAfterMs":2000,"error":"工作区正在使用或保存，稍后自动重试","steps":[]}` 并带 `Retry-After: 2`；准备失败 `409`，`status="failed"` 且带 `error`。
+
+### `POST /api/runs/{runId}/workspace/use`
+
+记录一次工作区使用（刷新空闲计时），`200 {"idleTimeoutSeconds":3600}`。运行不存在 `404`；写入失败 `409`。
+
+> 只读浏览也会续期，但仅在调用者有项目访问权时生效。
+
+## 预览
+
+预览把一次运行的静态产物归档成可浏览站点，并可按需挂一个后端。
+
+### `GET /api/runs/{runId}/preview`
+
+```json
+{
+  "id": "preview-1234",
+  "runId": "run-1234",
+  "kind": "static",
+  "status": "ready",
+  "sourcePath": "dist",
+  "entryFile": "index.html",
+  "spaFallback": true,
+  "backendUrl": "https://api.example.com",
+  "fileCount": 42,
+  "compressedSize": 1048576,
+  "expandedSize": 3145728,
+  "expiresAt": "2026-11-27T10:00:00Z",
+  "lastAccessedAt": "2026-11-20T10:00:00Z",
+  "createdAt": "2026-11-20T09:00:00Z",
+  "updatedAt": "2026-11-20T09:30:00Z"
+}
+```
+
+- `status`：`pending` / `archiving` / `ready` / `failed` / `expired` / `deleted` / `deleting` / `skipped`；失败时附 `error`。
+- 未启用预览 `404` `{"error":"preview is not enabled"}`；运行不存在 `404` `{"error":"run not found"}`；没有预览 `404` `{"error":"preview not found"}`。
+
+### `PUT /api/runs/{runId}/preview/backend`
+
+```json
+{"backendUrl": "https://api.example.com"}
+```
+
+`backendUrl` 必须是 **不带凭据的 http(s) URL**，否则 `400`（`ErrInvalidPreviewBackendURL` = `preview backendUrl must be an http(s) URL without credentials`）；其它失败 `409`。成功 `200`：
+
+```json
+{"preview": {...}, "session": {"id": "…", "previewId": "…", "url": "https://…", "backendUrl": "https://api.example.com", "expiresAt": "…"}}
+```
+
+`session` 只在预览可服务（`Serveable()`）且会话创建成功时出现。
+
+### `POST /api/runs/{runId}/preview/session`
+
+```json
+{"backendUrl": "https://api.example.com"}
+```
+
+`backendUrl` 可省略（沿用预览已保存的值）；请求体为可选（空 body 等价于 `{}`）。
+
+```json
+{"id": "sess-1", "previewId": "preview-1234", "url": "https://…", "backendUrl": "https://api.example.com", "expiresAt": "2026-11-20T11:00:00Z"}
+```
+
+URL 非法 `400`，其它失败（含预览未就绪）`409`。
+
+### `DELETE /api/runs/{runId}/preview/session/{sid}`
+
+撤销一个预览会话；成功 `200`（空的成功响应）。
+
+### `DELETE /api/runs/{runId}/preview`
+
+删除预览归档；成功 `200`；没有预览 `404` `{"error":"preview not found"}`。
+
+### 预览网关
+
+启用预览后，`/preview/{token}/…` 由预览网关在路由之前接管（`previewHost` 中间件），不经过 `/api` 认证；访问已失效但看起来像预览的路径会被 `303` 重定向回应用。预览路径不是公共 API 的一部分。
+
+## Agent 浏览器
+
+任务面板里的「Agent 浏览器」直接驱动运行工作区中的浏览器（可能在本进程、另一个 worker，或 CLI 执行机器上）。
+
+### `POST /api/runs/{runId}/browser`
+
+请求体 `BrowserRequest`：
+
+| 字段 | 说明 |
+|---|---|
+| `operation` | 操作名；`""`/`status`/`frame` 是**只读**操作，其余需要浏览器控制权限 |
+| `after` | 只要更新的帧序号 |
+| `waitMs` | 长轮询等待毫秒数 |
+| `url` | 导航目标 |
+| `targetId` | 标签页 ID |
+| `width`/`height` | 视口尺寸 |
+| `frameWidth` | 帧宽度上限（按面板设备像素压缩） |
+| `events` | `BrowserInputEvent[]`，坐标是帧的相对值（0..1） |
+| `ref` | 快照里的元素 ref（`snapshot`/`click`/`type`/`press` 用） |
+| `text`/`key`/`submit` | 输入文本、按键、是否提交 |
+| `withSnapshot` | 导航后是否回传页面快照 |
+| `ensure` | 没有浏览器时启动一个 |
+| `http` | 向运行沙箱内 dev server 端口发一次请求（`operation="http"`） |
+| `file` | 工作区文件绝对路径，由用户浏览器原生渲染（`operation="file"`） |
+| `point`/`detail` | 面板取点检查（`operation="inspect"`），`point` 为视口相对坐标 |
+
+成功 `200` 返回 `BrowserState`：
+
+```json
+{
+  "available": true,
+  "kind": "chromium",
+  "seq": 128,
+  "frame": "<base64 jpeg>",
+  "width": 1280, "height": 720,
+  "url": "http://localhost:5173/",
+  "title": "首页",
+  "canGoBack": false, "canGoForward": false,
+  "tabs": [{"id": "t1", "title": "首页", "url": "http://localhost:5173/", "active": true}],
+  "snapshot": {"text": "…", "truncated": false, "elements": [{"ref": "e1", "role": "button", "name": "提交"}]},
+  "inspect": {...},
+  "http": {"status": 200, "body": "..."}
+}
+```
+
+- 请求体上限 `256 KiB`。
+- 未登录 `401` `{"error":"请先登录"}`；运行不存在 `404` `{"error":"运行不存在"}`。
+- 非只读操作需要控制权限（个人工作区仅本人；主对话工作区放行；平台管理员；项目负责人；非 viewer 的项目成员），否则 `403` `{"error":"无权操作该任务的浏览器"}`。
+- 操作失败（包括执行端不可达、版本过旧）返回 `409`，body 为 `{"error":"<原因>","state":{...}}`，`state.reason` 给出降级说明（如 `执行端版本过旧，暂不支持 Agent 浏览器`、`浏览器所在执行端不可达：…`）。
+- 超时：一般 15 秒；`http`/`file` 操作按 dev server 编译时间放宽到 90 秒（`devServerTimeout`）；`ensure=true` 首次启动（可能要构建 sidecar 镜像）放宽到 4 分钟。
+
+### `GET /api/runs/{runId}/browser/stream`
+
+WebSocket 帧流。
+
+- 先鉴权（未登录 `401`，运行不存在 `404`），升级后按控制权限决定是否接受输入。
+- **文本消息**：`{"type":"state","state":{...}}`（不含帧）或 `{"type":"error","error":"…"}`。
+- **二进制消息**：JPEG 帧。
+- 面板发送 `BrowserRequest` JSON 表达输入与导航；只读操作不会通过该通道执行。
+- 保活：服务端每 20 秒 ping，读超时 60 秒，写超时 10 秒；读上限 `256 KiB`。
+- 输入事件会合并批量提交，落后时不会逐个回放指针移动。
+
 ## Run 评测
 
 只评测终态 run（`succeeded|failed|cancelled`）。使用当前登录用户的 CodeBuddy Key 和助手模型目录，不自动触发。

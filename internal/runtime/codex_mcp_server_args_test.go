@@ -46,6 +46,23 @@ func TestCodexMCPServerArgsMinimalStdio(t *testing.T) {
 	}
 }
 
+func TestCodexMCPServerArgsGateAutoApproves(t *testing.T) {
+	got := codexMCPServerArgs(domain.MCPServerDefinition{
+		ID:          gateMCPServerID,
+		Transport:   "stdio",
+		Command:     ".agentflow/config/codex-runner/gate-mcp",
+		Environment: map[string]string{"AGENTFLOW_GATE_RESULT_PATH": ".agentflow/gate-results/codex/attempt-1.json"},
+	})
+	want := []string{
+		"-c", `mcp_servers.agentflow-gate.default_tools_approval_mode="approve"`,
+		"-c", `mcp_servers.agentflow-gate.command=".agentflow/config/codex-runner/gate-mcp"`,
+		"-c", `mcp_servers.agentflow-gate.env={ AGENTFLOW_GATE_RESULT_PATH = ".agentflow/gate-results/codex/attempt-1.json" }`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
 func TestCodexConfigArgsAppendsEachMCPServer(t *testing.T) {
 	servers := []domain.MCPServerDefinition{
 		{ID: "docs", Transport: "http", URL: "https://mcp.example/x"},

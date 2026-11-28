@@ -574,6 +574,18 @@ func workspaceImages(userID int64, since, until time.Time, projectIDs ...string)
 	return workspaceImagesIn(assistantCLIWorkspaceForUser(userID), userID, since, until, projectIDs...)
 }
 
+// runnerWorkspaceImages imports images a remote execution machine wrote into the
+// run workspace. The runner's workspace root is mounted on the control plane
+// (AGENTFLOW_RUNNER_WORKSPACE_ROOT), so the files stay readable here even though
+// the CLI itself ran elsewhere.
+func runnerWorkspaceImages(runID string, owner int64, since time.Time, projectIDs ...string) []domain.AssistantAttachment {
+	root := strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_WORKSPACE_ROOT"))
+	if root == "" || runID == "" || runID != filepath.Base(runID) {
+		return nil
+	}
+	return workspaceImagesIn(filepath.Join(root, "runs", runID, "workspace"), owner, since, time.Time{}, projectIDs...)
+}
+
 // workspaceImagesIn imports fresh generated images from a CLI workspace into
 // the attachment store of owner.
 func workspaceImagesIn(workspace string, owner int64, since, until time.Time, projectIDs ...string) []domain.AssistantAttachment {

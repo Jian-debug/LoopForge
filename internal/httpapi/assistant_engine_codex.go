@@ -32,7 +32,7 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 	}
 	argv := []string{o.Bin, "app-server", "-c", `web_search="disabled"`}
 	for _, feature := range codexAssistantDisabledFeatures {
-		if o.Workspace && (feature == "shell_tool" || feature == "unified_exec" || feature == "apply_patch_freeform" || feature == "view_image") {
+		if o.Workspace && (feature == "shell_tool" || feature == "unified_exec" || feature == "apply_patch_freeform" || feature == "view_image" || feature == "image_generation") {
 			continue
 		}
 		argv = append(argv, "-c", "features."+feature+"=false")

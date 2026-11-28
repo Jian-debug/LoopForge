@@ -221,3 +221,209 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 ```
 
 `/api/sandboxes` 仅管理供 SOP 引用的配置，不创建、查询或回收运行时沙箱；沙箱回收不是公共 API。
+
+## MCP 市场
+
+平台把内置的 MCP 目录（`mcp_market` 静态目录）暴露为只读市场，并支持一键安装到项目或安装自定义 MCP。
+
+### `GET /api/mcp-market`
+
+查询参数 `q`（空格分词，全部命中才算匹配；匹配 id/名称/描述/分类/URL/标签/别名）。
+
+```json
+{
+  "source": "builtin",
+  "fetchedAt": "2026-11-20T00:00:00Z",
+  "total": 24,
+  "items": [
+    {
+      "id": "gongfeng",
+      "name": "工蜂",
+      "description": "工蜂代码托管 MCP",
+      "category": "研发工具",
+      "url": "https://...",
+      "tags": ["git"],
+      "aliases": ["gongfeng-mcp"]
+    }
+  ]
+}
+```
+
+`total` 是目录总数（不受 `q` 影响），`items` 是过滤后的结果。
+
+### `POST /api/mcp-market/install`
+
+```json
+{"marketId": "gongfeng", "scope": "project", "projectId": "proj-a"}
+```
+
+| 状态码 | 错误 |
+|---|---|
+| `201` | 返回 `PublicMCPServer(server)` |
+| `400` | `{"error":"市场 MCP 只能添加到项目；个人范围请添加自定义 MCP"}`、`{"error":"项目级 MCP ..."}` |
+| `404` | `{"error":"MCP 市场条目不存在"}`、`{"error":"项目不存在"}` |
+| `409` | `{"error":"当前范围已经添加过这个 MCP"}` |
+
+安装成功后平台会重新加载同步配置（`configureSync`）。
+
+### `POST /api/mcp-servers/custom`
+
+安装一个自定义 MCP（不在市场目录里）。
+
+```json
+{
+  "server": {"id": "my-mcp", "name": "自建 MCP", "transport": "http", "url": "https://mcp.example.com"},
+  "scope": "project",
+  "projectId": "proj-a"
+}
+```
+
+- 服务端会清空 `marketId`，并用 `<scope 前缀>-<id>` 重写 `id`：项目级为 `<projectId>` 作用域、个人级为 `<userId>` 作用域；同范围重复安装 `409`。
+- `scope=project`：`projectId` 必填（`400` `{"error":"项目级 MCP 需要当前项目"}`），项目不存在 `404`。
+- `scope=personal`：需要登录（`401` `{"error":"添加个人 MCP 前请先登录"}`）。
+- 其它 `scope`：`400` `{"error":"请选择项目级或个人级"}`。
+- `server.id` 为空：`400` `{"error":"自定义 MCP 需要标识"}`。
+- 标识冲突：`409` `{"error":"当前范围已经存在相同标识的自定义 MCP"}`。
+- 成功 `201`。
+
+> 个人级 MCP 只在本人可见（`visibleMCPServersForUser`）；项目级对项目成员可见。
+
+## SkillHub
+
+SkillHub（`https://api.skillhub.cn`，站点 `https://skillhub.cn`）是团队技能市场。平台把它的公开接口代理成只读浏览 + 一键安装。
+
+### 配置
+
+| 环境变量 | 说明 |
+|---|---|
+| `SKILLHUB_BASE_URL` | 上游 API 地址，缺省 `https://api.skillhub.cn` |
+| `SKILLHUB_API_KEY` | 上游 API Key；**只存在服务端**，不会出现在任何响应里 |
+
+### 通用约定
+
+- `:slug` 只允许 `[A-Za-z0-9._-]`，且以字母或数字开头；`?namespace=` 同理。非法 `400` `{"error":"无效的 SkillHub 技能标识"}`。
+- 版本号非法：`400` `{"error":"无效的版本号"}`。
+- 上游错误统一映射：
+
+| 上游 | 返回 |
+|---|---|
+| `404` | `404` `{"error":"SkillHub 上未找到该技能或文件（可能已下架或不可见）"}` |
+| `413` | `422` `{"error":"文件超过 SkillHub 单文件上限"}` |
+| `429` | `429` `{"error":"SkillHub 请求过于频繁，请稍后重试"}` |
+| `5xx` | `502` `{"error":"SkillHub 服务暂时不可用（HTTP 503），请稍后重试"}` |
+| 其它 `4xx` | `502` `{"error":"SkillHub 请求失败（HTTP 4xx）"}`（带上游 `message`） |
+| 超时 | `504` `{"error":"SkillHub 响应超时，请稍后重试"}` |
+| 连接失败 | `502` `{"error":"无法连接 SkillHub，请检查网络后重试"}` |
+| 响应不可解析 | `502` `{"error":"SkillHub 返回了无法解析的数据"}` |
+| 响应超限 | `422` `{"error":"SkillHub 返回内容超过平台限额"}` |
+
+上游 `429`/`5xx` 会重试一次。
+
+### `GET /api/skillhub/skills`
+
+| 参数 | 说明 |
+|---|---|
+| `keyword` | 关键词，最多 100 字符（超出截断） |
+| `category` | 分类 slug |
+| `sortBy` | 白名单字段，非法值回落 `downloads` |
+| `page` | 从 1 开始，非法值按 1 |
+| `pageSize` | 默认 `skillhubDefaultPageSize`，上限 `skillhubMaxPageSize` |
+
+```json
+{
+  "total": 128,
+  "page": 1,
+  "pageSize": 20,
+  "items": [
+    {
+      "slug": "code-review",
+      "namespace": "team",
+      "name": "代码评审",
+      "description": "…",
+      "iconUrl": "https://...",
+      "category": "研发",
+      "version": "1.2.0",
+      "ownerName": "团队",
+      "homepage": "https://skillhub.cn/skills/team/code-review",
+      "downloads": 1024,
+      "stars": 32,
+      "labels": {"lang": "go"},
+      "verified": true,
+      "updatedAt": 1760000000
+    }
+  ]
+}
+```
+
+### `GET /api/skillhub/categories`
+
+`200` `{"items":[...]}`，直接透传上游分类列表。
+
+### `GET /api/skillhub/skills/:slug`
+
+```json
+{
+  "skill": {
+    "slug": "code-review", "namespace": "team", "name": "代码评审",
+    "summary": "…", "iconUrl": "https://...", "category": "研发",
+    "subCategories": ["review"], "labels": {"lang": "go"},
+    "createdAt": 1750000000, "downloads": 1024, "stars": 32,
+    "installs": 8, "versionCount": 12,
+    "homepage": "https://skillhub.cn/skills/team/code-review"
+  },
+  "latestVersion": {
+    "version": "1.2.0", "changelog": "…", "createdAt": 1760000000,
+    "securityReports": {"snyk": {"status": "pass", "statusText": "通过", "reportUrl": "https://...", "safe": true}}
+  },
+  "owner": {"displayName": "团队", "handle": "team"},
+  "securityReports": {}
+}
+```
+
+### `GET /api/skillhub/skills/:slug/versions`
+
+`200` `{"versions":[{"version","changelog","createdAt","securityReports"}]}`。
+
+### `GET /api/skillhub/skills/:slug/files?version=`
+
+`200` `{"version":"1.2.0","files":[{"path":"SKILL.md","size":1024}]}`。
+
+### `GET /api/skillhub/skills/:slug/file?path=&version=`
+
+预览单个文本文件。
+
+| 情况 | 响应 |
+|---|---|
+| 正常 | `200 {"path":"SKILL.md","size":1024,"previewable":true,"content":"…"}` |
+| 超过 1 MB | `200 {"path":"…","previewable":false,"reason":"文件超过 1MB，不支持预览"}` |
+| 二进制 | `200 {"path":"…","size":1024,"previewable":false,"reason":"二进制文件，不支持预览"}` |
+| 路径非法 | `400 {"error":"无效的文件路径"}` |
+
+### `GET /api/skillhub/skills/:slug/evaluation`
+
+`200` `{"available":true,"dimensions":{...},"summary":"…","userSummary":"…","updatedAt":1760000000}`；上游 `404` 或没有维度时 `200` `{"available":false}`。
+
+### `POST /api/skillhub/install`
+
+```json
+{"slug": "code-review", "namespace": "team", "version": "1.2.0", "projectId": "proj-a", "id": "code-review", "name": "代码评审"}
+```
+
+- `projectId` 必填：`400` `{"error":"请先选择项目"}`；项目不存在 `404`。
+- `id` 缺省用 `slug`；必须匹配 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`，否则 `400` `{"error":"技能标识只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 位）"}`。
+- `version` 为空时取上游最新版本；上游无版本 `502` `{"error":"SkillHub 未返回可安装的版本"}`。
+- 本项目已安装同一 slug：`409` `{"error":"本项目已安装该技能（标识 <id>），如需新版本请使用更新"}`。
+- 标识被占用：`409` `{"error":"技能标识「<id>」已被<本项目|项目「X」|其他项目>使用，请换一个"}`。
+- 技能包无法解析/超限：`422`，例如 `{"error":"技能包无法安装：包含 800 个文件，超过单个技能最多 500 个文件的限额"}`、`{"error":"技能包超过平台 64MB 总量限额"}`。
+- 成功 `201`，返回保存后的 `SkillDefinition`（`source` 含 `provider=skillhub`、`namespace`、`slug`、`version`、`homepage`、`installedAt`、`updatedAt`）。
+
+### `POST /api/skillhub/update`
+
+```json
+{"skillId": "code-review", "version": "1.3.0"}
+```
+
+- 技能不存在：`404` `{"error":"skill not found"}`。
+- 不是从 SkillHub 安装的：`400` `{"error":"该技能不是从 SkillHub 安装的，无法更新"}`。
+- 版本为空取最新；并发改动后技能已变：`409` `{"error":"技能已被删除或修改，请刷新后重试"}`。
+- 成功 `200`，返回更新后的技能（版本与文件快照一并替换）。

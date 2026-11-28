@@ -164,6 +164,13 @@ func codexConfigArgs(instructions string, skillPaths []string, servers []domain.
 func codexMCPServerArgs(m domain.MCPServerDefinition) []string {
 	var args []string
 	prefix := "mcp_servers." + safeID(m.ID) + "."
+	if m.ID == gateMCPServerID {
+		// The gate MCP is injected by the platform and must be callable in
+		// non-interactive runs: `codex exec` has no prompt, so an approval
+		// request would fail with "approval policy is never" and the node
+		// could never submit its terminal decision.
+		args = append(args, "-c", prefix+`default_tools_approval_mode="approve"`)
+	}
 	if m.Transport == "http" {
 		args = append(args, "-c", prefix+"url="+strconv.Quote(m.URL))
 	} else {
