@@ -422,25 +422,22 @@ func TestRunnerProjectSharing(t *testing.T) {
 	}
 	checkDefault(owner, "", runner.ID, "", "")
 
-	register := func(f cvBHTTPFixture) string {
+	register := func(f cvBHTTPFixture) *httptest.ResponseRecorder {
 		t.Helper()
 		var code struct{ Code string }
 		if err := json.Unmarshal(check(f, http.MethodPost, "/api/runners/bind-codes", nil, 200), &code); err != nil {
 			t.Fatal(err)
 		}
-		rec := requestWithHeaders(t, f.h, http.MethodPost, "/api/runners/register", selection,
+		return requestWithHeaders(t, f.h, http.MethodPost, "/api/runners/register", selection,
 			map[string]string{"X-Bootstrap-Token": code.Code})
-		var result struct{ RunnerID string }
-		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != 200 || result.RunnerID == "" {
-			t.Fatalf("register: %d %s", rec.Code, rec.Body.String())
-		}
-		return result.RunnerID
 	}
-	if got := register(member); got == runner.ID {
-		t.Fatal("another project member re-registered the machine's existing ID")
+	if rec := register(member); rec.Code != http.StatusForbidden {
+		t.Fatalf("another project member re-registered the machine: %d %s", rec.Code, rec.Body.String())
 	}
-	if got := register(owner); got != runner.ID {
-		t.Fatalf("owner re-registered as %s, want %s", got, runner.ID)
+	rec := register(owner)
+	var result struct{ RunnerID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || result.RunnerID != runner.ID {
+		t.Fatalf("owner re-registration: %d %s, want %s", rec.Code, rec.Body.String(), runner.ID)
 	}
 	if stored, ok := owner.s.Runner(runner.ID); !ok || !stored.SharedWithProject("two") || stored.SharedWithProject("one") {
 		t.Fatalf("re-registration changed the grants: %+v", stored)

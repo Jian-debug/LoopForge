@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -175,6 +177,7 @@ func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink Even
 }
 
 func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink EventSink) (out string, err error) {
+	command = s.conversationCommand(command)
 	command, err = projectCommandEnvironment(ctx, command, s.profile.Environment)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
@@ -214,14 +217,44 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			`cd "$1" && shift && exec "$@"`, "conversation", command.WorkingDir}, dropShellLoginFlag(command.Argv)...)
 	}
 	processFile := ""
-	if command.OwnProcessGroup {
-		processFile = filepath.Join(s.requirements.ConversationRoot, "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
-		argv = dockerConversationProcessArgv(processFile, argv)
+	if command.OwnProcessGroup || goruntime.GOOS == "windows" {
+		processFile = path.Join(filepath.ToSlash(conversationExecutionRoot(s.requirements.ConversationRoot, true)), "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
+		if goruntime.GOOS == "windows" {
+			if s.requirements.ConversationRoot == "" {
+				identity, identityErr := dockerProcessToken()
+				if identityErr != nil {
+					return "", identityErr
+				}
+				processFile = "/tmp/loopforge-agent-process-" + identity + ".pid"
+			}
+			lease, releaseLease, leaseErr := startDockerOwnerLease(ctx, s.name)
+			if leaseErr != nil {
+				return "", leaseErr
+			}
+			defer releaseLease()
+			if command.Provider == "script" {
+				argv = dockerScriptProcessArgv(processFile, lease, argv)
+			} else {
+				argv = dockerConversationLeasedProcessArgv(processFile, lease, argv)
+			}
+		} else {
+			argv = dockerConversationProcessArgv(processFile, argv)
+		}
 		defer func() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			stopArgs := append(append(append([]string{"exec"}, toolchain...), s.name), dockerConversationStopArgv(processFile)...)
-			if stopErr := exec.CommandContext(stopCtx, "docker", stopArgs...).Run(); stopErr != nil {
+			stopArgv := dockerConversationStopArgv(processFile)
+			if goruntime.GOOS == "windows" {
+				stopArgv = dockerConversationLeasedStopArgv(processFile)
+			}
+			stopArgs := append(append(append([]string{"exec"}, toolchain...), s.name), stopArgv...)
+			var stopErr error
+			if goruntime.GOOS == "windows" {
+				stopErr = runDockerOwnerControl(stopCtx, stopArgs...)
+			} else {
+				stopErr = exec.CommandContext(stopCtx, "docker", stopArgs...).Run()
+			}
+			if stopErr != nil {
 				err = errors.Join(err, fmt.Errorf("停止 CLI 子进程失败: %w", stopErr))
 			}
 		}()
@@ -232,7 +265,11 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 		cmd.Env = appendEnvironment(os.Environ(), command.projectCredentialEnv)
 	}
 	cmd.Stdin = command.Stdin
-	return runCommand(cmd, sink, command)
+	out, err = runCommand(cmd, sink, command)
+	if goruntime.GOOS == "windows" && err != nil && strings.Contains(out, dockerWindowsPythonRequired) {
+		err = errors.New(dockerWindowsPythonRequired)
+	}
+	return out, err
 }
 
 // dockerWorkspaceExecArgv runs argv inside /workspace without docker exec -w.
@@ -924,10 +961,9 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	args = append(args, "--mount", "type=bind,src="+gitTools+",dst="+dockerGitToolsMount+",readonly")
 	// Native installs own private (0700) workspaces as the service user.
-	// Run default/root images as that user so both modes can use the same
-	// workspace and leave files the service can clean up. Keep explicit
-	// non-root image users.
-	if os.Geteuid() != 0 {
+	// A root image without DAC capabilities cannot access another UID's bind.
+	// Run default/root images as that user; retain explicit non-root image users.
+	if os.Geteuid() > 0 {
 		configured, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Config.User}}", image).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("inspect sandbox image user: %w: %s", err, strings.TrimSpace(string(configured)))
@@ -952,7 +988,8 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		args = append(args, "--network", network)
 	}
 	if root := s.requirements.ConversationRoot; root != "" {
-		args = append(args, "-v", root+":"+root+":ro", "-v", filepath.Join(root, "home")+":"+filepath.Join(root, "home"), "-v", workspace+":"+filepath.Join(root, "ws"))
+		executionRoot := filepath.ToSlash(conversationExecutionRoot(root, true))
+		args = append(args, "-v", root+":"+executionRoot+":ro", "-v", filepath.Join(root, "home")+":"+path.Join(executionRoot, "home"), "-v", workspace+":"+path.Join(executionRoot, "ws"))
 		guards, err := conversationGuardMounts(root)
 		if err != nil {
 			return err

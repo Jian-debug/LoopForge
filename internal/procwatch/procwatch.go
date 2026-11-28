@@ -101,11 +101,10 @@ func WithinTimeout(ctx context.Context, opts Options, work func(context.Context)
 func Run(ctx context.Context, build func(context.Context) *exec.Cmd, opts Options) (string, error) {
 	return RunWithOutput(ctx, func(ctx context.Context, out io.Writer) error {
 		cmd := build(ctx)
-		killGroup(cmd)
 		cmd.Stdout, cmd.Stderr = out, out
 		// Git and Docker helpers can keep pipes open after cancellation.
 		cmd.WaitDelay = waitDelay
-		return cmd.Run()
+		return runWatchedCommand(cmd)
 	}, opts)
 }
 
@@ -147,9 +146,6 @@ func RunWithOutput(ctx context.Context, run func(context.Context, io.Writer) err
 	close(done)
 	out.flush()
 	elapsed := time.Since(started)
-	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil
-	}
 	tail := out.tail()
 	if err == nil {
 		emit(Completed, fmt.Sprintf("%s 完成，耗时 %s", opts.Label, roundDuration(elapsed)), elapsed)

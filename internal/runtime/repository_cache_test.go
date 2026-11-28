@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -19,7 +18,7 @@ func TestWithRepositoryCacheForOnlyNativeDrivers(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := RepositoryCacheRoot()
-	if !strings.HasPrefix(root, "/tmp/.loopforge-repository-cache-") {
+	if filepath.Dir(root) != repositoryCacheParent() {
 		t.Fatalf("cache root = %q", root)
 	}
 	for driver, want := range map[string]string{

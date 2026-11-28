@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 const dockerGitToolsMount = "/run/loopforge-git"
@@ -40,18 +39,7 @@ func nativeGitToolsRoot() (string, error) {
 }
 
 func ensureRunnerGitDir(dir string) error {
-	if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
-		return err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(owner.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("Git helper directory must be owned by the Runner: %s", dir)
-	}
-	return nil
+	return ensureRunnerDirectory(dir, 0o755)
 }
 
 func dockerGitToolsDirectory(workspace, name string) (string, error) {

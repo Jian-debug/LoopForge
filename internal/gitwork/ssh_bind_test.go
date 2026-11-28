@@ -79,12 +79,12 @@ func TestStartSSHWithoutAssignedKeyOnlyRewritesURLs(t *testing.T) {
 // by host:port instead of by registered remote.
 func TestStartSSHHostsBindsByEndpoint(t *testing.T) {
 	env := map[string]string{}
-	stop, err := StartSSHHosts(t.Context(), env, map[string]string{"git.example.org:22": "", "other.example.org:2222": " "}, t.TempDir(), "")
+	stop, err := StartSSHHosts(t.Context(), env, map[string]string{"git.example.org:22": "", "other.example.org:2222": " "}, t.TempDir(), "", nil)
 	if err != nil || len(env) != 0 {
 		t.Fatalf("keys without content must bind nothing: env=%v err=%v", env, err)
 	}
 	stop()
-	if _, err := StartSSHHosts(t.Context(), map[string]string{}, map[string]string{"git.example.org": "KEY"}, t.TempDir(), ""); err == nil {
+	if _, err := StartSSHHosts(t.Context(), map[string]string{}, map[string]string{"git.example.org": "KEY"}, t.TempDir(), "", nil); err == nil {
 		t.Fatal("an endpoint without a port was accepted")
 	}
 	if got := (sshBinding{alias: "lf-x", match: "git.example.org"}).matchHost(); got != "git.example.org" {

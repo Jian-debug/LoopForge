@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
@@ -67,9 +66,9 @@ func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSess
 	if err != nil {
 		return nil, runtime.NewConversationStateError("打开共享会话锁", "session.lock", err)
 	}
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = lockAssistantNativeFile(lock); err != nil {
 		_ = lock.Close()
-		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
+		if errors.Is(err, errAssistantNativeBusy) {
 			return nil, errAssistantNativeBusy
 		}
 		return nil, runtime.NewConversationStateError("获取共享会话锁", "session.lock", err)
@@ -110,7 +109,7 @@ func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSess
 
 func (n *assistantNativeSession) Close() {
 	if n != nil && n.lock != nil {
-		_ = syscall.Flock(int(n.lock.Fd()), syscall.LOCK_UN)
+		_ = unlockAssistantNativeFile(n.lock)
 		_ = n.lock.Close()
 		n.lock = nil
 	}

@@ -4,8 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
+
+	"agentflow/internal/filelock"
 )
 
 const sandboxLockDir = ".locks"
@@ -31,11 +32,11 @@ func (m *Manager) acquireLock(ctx context.Context, id string) (*os.File, error) 
 
 func flockExclusive(ctx context.Context, f *os.File) error {
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := filelock.TryExclusive(f)
 		if err == nil {
 			return nil
 		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN {
+		if !filelock.Contended(err) {
 			return err
 		}
 		select {
@@ -50,7 +51,7 @@ func unlockFile(f *os.File) error {
 	if f == nil {
 		return nil
 	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	_ = filelock.Release(f)
 	return f.Close()
 }
 
@@ -64,10 +65,10 @@ func (m *Manager) workspaceInUse(name string) bool {
 		return false
 	}
 	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	err = filelock.TryExclusive(f)
 	if err != nil {
 		return true
 	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	_ = filelock.Release(f)
 	return false
 }

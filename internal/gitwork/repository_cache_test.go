@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +169,28 @@ func TestRepositoryCacheRefreshFollowsRemoteDefaultBranch(t *testing.T) {
 	}
 }
 
+// The timeout test invokes this test binary as git so the slow clone also
+// works on hosts that cannot launch an extensionless shell script.
+func init() {
+	realGit := os.Getenv("LOOPFORGE_TEST_REAL_GIT")
+	if realGit == "" || strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != "git" {
+		return
+	}
+	if strings.Contains(strings.Join(os.Args[1:], " "), "clone --progress --no-local --branch") {
+		if err := os.WriteFile(os.Getenv("LOOPFORGE_TEST_CACHE_CLONE"), nil, 0600); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(8 * time.Second)
+		os.Exit(0)
+	}
+	cmd := exec.Command(realGit, os.Args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
 func TestRepositoryCacheCheckoutUsesOneTimeout(t *testing.T) {
 	ctx := context.Background()
 	root, origin := t.TempDir(), t.TempDir()
@@ -198,13 +221,19 @@ func TestRepositoryCacheCheckoutUsesOneTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "local-clone")
-		script := `#!/bin/sh
-case "$*" in
-  *"clone --progress --no-local --branch"*) touch "$LOOPFORGE_TEST_CACHE_CLONE"; exec sleep 8 ;;
-esac
-exec "$LOOPFORGE_TEST_REAL_GIT" "$@"
-`
-		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		shim := "git"
+		if runtime.GOOS == "windows" {
+			shim += ".exe"
+		}
+		binary, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, shim), binary, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("LOOPFORGE_TEST_CACHE_CLONE", marker)

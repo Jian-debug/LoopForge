@@ -849,8 +849,11 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		LastSeenAt:             &now,
 	}
 	existing, found := h.repo.Runner(strings.TrimSpace(input.RunnerID))
-	renew := found && existing.OwnerUserID == owner
-	if renew {
+	if found && existing.OwnerUserID != owner {
+		c.JSON(http.StatusForbidden, map[string]string{"error": "execution machine owner does not match the registration credential"})
+		return
+	}
+	if found {
 		runner.ID = existing.ID
 		runner.CreatedAt = existing.CreatedAt
 		runner.Runtimes = normalizeRunnerRuntimes(input.Runtimes, existing.Runtimes)
@@ -865,7 +868,7 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	expires := now.Add(runnerSessionTTL)
 	runner.SessionTokenHash = hash
 	runner.SessionExpiresAt = &expires
-	if err := h.repo.RegisterRunner(runner, renew); err != nil {
+	if err := h.repo.RegisterRunner(runner, found); err != nil {
 		if errors.Is(err, repo.ErrRunnerNotFound) {
 			c.JSON(http.StatusConflict, gin.H{"error": "runner registration changed; retry"})
 			return

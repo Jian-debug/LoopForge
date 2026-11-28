@@ -25,7 +25,7 @@ func BindGitSSH(ctx context.Context, sandbox Sandbox, workspace string, environm
 		clientRoot = "/workspace/.agentflow/runtime"
 	}
 	environment["GIT_ALLOW_PROTOCOL"] = gitwork.AllowedProtocols
-	return gitwork.StartSSH(ctx, environment, keys, root, clientRoot)
+	return gitwork.StartSSHWithAgentFactory(ctx, environment, keys, root, clientRoot, gitSSHAgentFactory(ctx, sandbox))
 }
 
 func bindCommandGitSSH(ctx context.Context, sandbox Sandbox, workspace string, command CommandSpec, credentials RunCredentials) (func(), error) {
@@ -55,7 +55,7 @@ func bindWorkspaceGitSSH(ctx context.Context, sandbox Sandbox, workspace string,
 		clientRoot = "/workspace/.agentflow/runtime"
 	}
 	environment["GIT_ALLOW_PROTOCOL"] = gitwork.AllowedProtocols
-	stop, err := gitwork.StartSSHHosts(ctx, environment, keys, root, clientRoot)
+	stop, err := gitwork.StartSSHHosts(ctx, environment, keys, root, clientRoot, gitSSHAgentFactory(ctx, sandbox))
 	if err != nil {
 		environment["GIT_SSH_VARIANT"] = "ssh"
 		environment["GIT_SSH_COMMAND"] = "sh -c 'echo " + shellSingleQuoted("个人 Git SSH 密钥不可用："+err.Error()+"；可改用 HTTPS 地址（使用个人 Git Token）") + " >&2; exit 1' --"

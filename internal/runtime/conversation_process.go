@@ -172,6 +172,7 @@ type conversationProcess struct {
 	lastPoll        time.Time
 	closeRelay      func()
 	finished        chan struct{}
+	executionRoot   string
 	root            string
 	bytes           int
 	notStarted      bool
@@ -262,7 +263,7 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 			}
 			data := file.Data
 			if file.Rewrite && req.SourceRoot != "" {
-				data = []byte(strings.ReplaceAll(string(data), req.SourceRoot, root))
+				data = []byte(conversationRemap(string(data), req.SourceRoot, conversationExecutionRoot(root, sandbox != nil && sandbox.Profile.Driver == domain.SandboxDriverDocker)))
 			}
 			if err := os.WriteFile(target, data, os.FileMode(file.Mode)&0777); err != nil {
 				return ConversationProcessResult{}, err
@@ -321,7 +322,7 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 				err = nil
 			}
 		} else {
-			data := remapConversationStdin(req.Data, req.SourceRoot, root, workspace, proc.stdinProvider)
+			data := remapConversationStdin(req.Data, req.SourceRoot, proc.executionRoot, workspace, proc.stdinProvider)
 			_, err = io.WriteString(input, data)
 			if err != nil && background != nil && background.isDrained() {
 				// A terminal error can race the first prompt write. The
@@ -461,6 +462,7 @@ func (p *ConversationProcessPool) reapProcessAfter(id string, proc *conversation
 }
 
 func (p *ConversationProcessPool) start(ctx context.Context, root, workspace string, spec *domain.RunnerSandboxSpec, req ConversationProcessRequest, forward ConversationToolForward, factories ...ConversationSandboxFactory) (result ConversationProcessResult, err error) {
+	executionRoot := conversationExecutionRoot(root, spec != nil && spec.Profile.Driver == domain.SandboxDriverDocker)
 	if req.Command == nil || len(req.Command.Argv) == 0 {
 		return ConversationProcessResult{}, fmt.Errorf("missing conversation command")
 	}
@@ -476,7 +478,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		return ConversationProcessResult{}, err
 	}
 	procCtx, cancel := context.WithCancel(ctx)
-	proc := &conversationProcess{cancel: cancel, wake: make(chan struct{}, 1), finished: make(chan struct{}), root: root, lastPoll: time.Now(), stdinProvider: req.Command.Provider}
+	proc := &conversationProcess{cancel: cancel, wake: make(chan struct{}, 1), finished: make(chan struct{}), root: root, executionRoot: executionRoot, lastPoll: time.Now(), stdinProvider: req.Command.Provider}
 	p.mu.Lock()
 	// Expiry and reservation share the same lock as stop's expired-ID reply.
 	// A start paused across its deadline must not register after stop said Done.
@@ -692,9 +694,14 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	}
 	// Some CLIs continue after a hook interpreter cannot be spawned. Both
 	// the platform guard and the native approval hook must fail closed.
+	if spec == nil {
+		command, err = adaptPlatformConversationApproval(root, command)
+		if err != nil {
+			return ConversationProcessResult{}, err
+		}
+	}
 	if (spec == nil || spec.Profile.Driver != domain.SandboxDriverDocker) && (command.Provider == AgentCLIKimi || command.Provider == "codex" || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode) {
-		check := exec.CommandContext(procCtx, "python3", "-c", "import json,urllib.request")
-		if err = check.Run(); err != nil {
+		if err = checkConversationApprovalRuntime(procCtx); err != nil {
 			return ConversationProcessResult{}, fmt.Errorf("原生工具审批需要 Python3：%w", err)
 		}
 	}
@@ -702,20 +709,26 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	// mode too. Refresh them on every start so returning from a workspace never
 	// runs a stale hook (Pi's codemode wrapper must reach its concrete tools).
 	if spec != nil || command.Provider == AgentCLIKimi || command.Provider == AgentCLIPi || command.Provider == AgentCLIOpenCode || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode {
-		command, err = InstallConversationApproval(root, command.Provider, command)
+		command, err = installConversationApproval(root, filepath.ToSlash(executionRoot), command.Provider, command)
 		if err != nil {
 			return ConversationProcessResult{}, err
 		}
 	}
 	if spec != nil {
-		binary, err := ensureConversationCLI(procCtx, sb, command.Provider, filepath.Join(root, "home"))
+		binary, err := ensureConversationCLI(procCtx, sb, command.Provider, filepath.ToSlash(filepath.Join(executionRoot, "home")))
 		if err != nil {
 			return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: err}
 		}
 		command.Argv[0] = binary
 	}
 	if sb == nil {
-		binary, lookupErr := exec.LookPath(command.Argv[0])
+		var binary string
+		var lookupErr error
+		if goruntime.GOOS == "windows" && (command.Argv[0] == "sh" || command.Argv[0] == "bash") {
+			binary, lookupErr = findWindowsHostShell(command.Argv[0])
+		} else {
+			binary, lookupErr = exec.LookPath(command.Argv[0])
+		}
 		if lookupErr != nil {
 			return ConversationProcessResult{}, fmt.Errorf("执行机器未安装 CLI %s：%w", command.Provider, lookupErr)
 		}
@@ -1042,6 +1055,11 @@ func replaceConversationGateway(root, source, target string) error {
 func conversationRemap(value, source, target string) string {
 	if source == "" {
 		return value
+	}
+	if goruntime.GOOS == "windows" {
+		// Serialized JSON/TOML frames must not receive unescaped backslashes.
+		// Windows APIs and native CLIs accept drive paths using forward slashes.
+		target = filepath.ToSlash(target)
 	}
 	return strings.ReplaceAll(value, source, target)
 }
