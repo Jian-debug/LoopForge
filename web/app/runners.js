@@ -308,13 +308,10 @@ function runnerDetailHTML(runner,shared){
     </div>
     <dl class="runner-detail-grid">${rows.map(([label,value])=>`<div><dt>${escapeHTML(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>
     <div class="runner-detail-section"><h4>CLI 运行时</h4>${runtimeHTML}</div>
-    <div class="runner-detail-actions">
-      ${runner.id===state.defaultRunnerId?'<button class="button ghost" type="button" data-runner-detail-action="cloud">切回云端</button>':'<button class="button ghost" type="button" data-runner-detail-action="default" disabled title="机器需在线且 Runner 版本达标">设为默认</button>'}
-      ${runner.status==='online'?'':`<button class="button ghost" type="button" data-runner-detail-action="remove">移除机器</button>`}
-    </div>
+    <div class="runner-detail-actions"></div>
   </div>`;
 }
-function showRunnerDetail(runnerId){
+function showRunnerDetail(runnerId,sourceCard){
   const runner=(state.runners||[]).find(item=>item.id===runnerId);
   if(!runner)return;
   return afOpenDialog(modal=>{
@@ -331,22 +328,14 @@ function showRunnerDetail(runnerId){
     cancel.hidden=true;
     setConfirmIcon('info','monitor');
     host.querySelectorAll('[data-runner-copy-id]').forEach(btn=>btn.onclick=()=>runnerCopyCommand(btn,btn.dataset.runnerCopyId,'机器 ID 已复制'));
-    const defaultBtn=host.querySelector('[data-runner-detail-action="default"]');
-    if(defaultBtn){
-      const blocker=runnerDefaultBlocker(runner);
-      defaultBtn.disabled=!!blocker;
-      if(blocker)defaultBtn.title=blocker;
-      else defaultBtn.removeAttribute('title');
-    }
-    host.querySelectorAll('[data-runner-detail-action]').forEach(btn=>btn.onclick=()=>{
-      const action=btn.dataset.runnerDetailAction;
-      ok.click();
-      setTimeout(()=>{
-        if(action==='cloud')setDefaultRunner('');
-        else if(action==='default')setDefaultRunner(runner.id);
-        else if(action==='remove')removeRunner(runner.id);
-      },0);
+    // Use the same scoped actions, labels and version checks as this machine's card.
+    const actions=host.querySelector('.runner-detail-actions');
+    sourceCard.querySelectorAll('[data-set-default],[data-set-project-default],[data-remove-runner]').forEach(source=>{
+      const button=source.cloneNode(true);
+      button.onclick=()=>{ok.click();source.click()};
+      actions.append(button);
     });
+    actions.hidden=!actions.childElementCount;
     return {focus:ok,value:()=>{
       host.remove();
       card.classList.remove('runner-detail-card');
@@ -455,10 +444,10 @@ function renderRunnersView(){
   }
   const poolStatus=$('#runnerPoolStatus');
   if(poolStatus){
-    const def=runners.find(r=>r.id===defaultId),pool=state.cloudPool;
+    const def=baseRunners.find(r=>r.id===defaultId),pool=state.cloudPool;
     let text='',warn=false;
     if(projectMode==='auto'){
-      const usable=runners.filter(r=>r.canUseInProject&&!runnerDefaultBlocker(r)).length+(platform?.status==='online'?1:0);
+      const usable=baseRunners.filter(r=>r.canUseInProject&&!runnerDefaultBlocker(r)).length+(platform?.status==='online'?1:0);
       text=`此项目 LOOP 自动分配 · ${usable} 台在线机器可用`;
       warn=usable===0;
     }else if(projectMode==='platform'){
@@ -497,7 +486,7 @@ function renderRunnersView(){
     const shared=!own(r);
     const isPersonalDefault=r.id===personalDefaultId;
     const isProjectDefault=r.id===projectDefaultId;
-    const canSetProjectDefault=projectLoaded&&projectId&&r.canUseInProject&&!isProjectDefault;
+    const canSetProjectDefault=canSetMode&&r.canUseInProject&&!isProjectDefault;
     const cliRows=discoveredCLIs.map(rt=>runnerRuntimeHTML(r,rt,shared)).join('');
     const cliSection=cliRows||'<div class="runner-runtime-empty">未发现支持的 Agent CLI</div>';
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
@@ -524,10 +513,10 @@ function renderRunnersView(){
         <button class="button ghost small runner-text-button" type="button" data-runner-detail="${escapeHTML(r.id)}" title="查看机器详情" aria-label="查看 ${escapeHTML(r.name||r.id)} 详情">详情</button>
         <span class="runner-card-spacer"></span>
         ${shared?'':`<button class="button ghost small runner-text-button" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">共享项目${r.sharedProjectIds?.length?`（${r.sharedProjectIds.length}）`:''}</button>`}
-        ${isPersonalDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">清除个人默认</button>':''}
+        ${!shared&&isPersonalDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">清除个人默认</button>':''}
         ${shared||r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
         ${!shared&&!isPersonalDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为个人默认</button>`:''}
-        ${isProjectDefault?'<button class="button ghost small runner-text-button" type="button" data-set-project-default="">清除项目默认</button>':''}
+        ${canSetMode&&isProjectDefault?'<button class="button ghost small runner-text-button" type="button" data-set-project-default="">清除项目默认</button>':''}
         ${canSetProjectDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-project-default="${escapeHTML(r.id)}">设为项目默认</button>`:''}
       </div>
     </article>`;
@@ -550,7 +539,7 @@ function renderRunnersView(){
     if(btn.dataset.runnerShare===focusedShare)btn.focus({preventScroll:true});
   });
   list.querySelectorAll('[data-remove-runner]').forEach(btn=>btn.onclick=()=>removeRunner(btn.dataset.removeRunner));
-  list.querySelectorAll('[data-runner-detail]').forEach(btn=>btn.onclick=()=>showRunnerDetail(btn.dataset.runnerDetail));
+  list.querySelectorAll('[data-runner-detail]').forEach(btn=>btn.onclick=()=>showRunnerDetail(btn.dataset.runnerDetail,btn.closest('.runner-card')));
   list.querySelectorAll('[data-runner-cli]').forEach(cb=>cb.onchange=()=>{
     cb.closest('.runner-runtime-row')?.classList.toggle('off',!cb.checked);
     const [runnerId,provider]=cb.dataset.runnerCli.split('|');
