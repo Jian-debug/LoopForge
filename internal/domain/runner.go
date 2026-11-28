@@ -203,6 +203,9 @@ func (r Runner) SupportsGitPlainHTTP() bool {
 
 const RunnerGitPlainHTTPUpgradeMessage = "Git HTTP 仓库需要 Runner " + RunnerVersionGitPlainHTTP + " 或更新版本，请先升级执行机器"
 
+// RunnerVersionGeneratedImages adds workspace image reads over the control connection.
+const RunnerVersionGeneratedImages = "0.13.3"
+
 // RunnerVersionPrivilegedSandbox is the minimum version that enforces the
 // execution machine's saved permission for privileged Docker sandboxes.
 const RunnerVersionPrivilegedSandbox = "0.13.2"

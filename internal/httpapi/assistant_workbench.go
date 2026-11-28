@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -840,60 +841,68 @@ func workspaceImages(userID int64, since, until time.Time, projectIDs ...string)
 	return workspaceImagesIn(assistantCLIWorkspaceForUser(userID), userID, since, until, projectIDs...)
 }
 
-// runnerWorkspaceImages imports images a remote execution machine wrote into the
-// run workspace. The runner's workspace root is mounted on the control plane
-// (AGENTFLOW_RUNNER_WORKSPACE_ROOT), so the files stay readable here even though
-// the CLI itself ran elsewhere.
-func runnerWorkspaceImages(runID string, owner int64, since time.Time, projectIDs ...string) []domain.AssistantAttachment {
-	root := strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_WORKSPACE_ROOT"))
-	if root == "" || runID == "" || runID != filepath.Base(runID) {
+// Read from the machine that executed the turn, using the server-resolved workspace owner.
+func (h *assistantHandlers) runnerWorkspaceImages(ctx context.Context, s *AgentToolSession, owner int64, since time.Time) []domain.AssistantAttachment {
+	run, ok := h.repo.RunState(s.workspaceRun())
+	if !ok || s.RuntimeMode != domain.AssistantModeWorkspace || run.ExecutionContext.ProjectID != s.ProjectID || run.ExecutionContext.ExecutionRunnerID != s.ExecutionRunnerID {
 		return nil
 	}
-	return workspaceImagesIn(filepath.Join(root, "runs", runID, "workspace"), owner, since, time.Time{}, projectIDs...)
+	if _, err := h.conversationRunner(ctx, s, true); err != nil {
+		return nil
+	}
+	req := domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationGeneratedImage, ImageSince: &since, RunID: runnerWorkspaceRunID(run), WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return collectWorkspaceImages(owner, s.ProjectID, func(after string) runtime.GeneratedImage {
+		req.Path = after
+		resp, err := h.runnerControls.requestWorkspace(ctx, s.ExecutionRunnerID, req)
+		if err != nil {
+			return runtime.GeneratedImage{}
+		}
+		if resp.Status == http.StatusBadRequest && resp.Error == "unsupported workspace operation" {
+			// Older machines can still deliver through an explicitly configured read-only mount.
+			base := strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_WORKSPACE_ROOT"))
+			id := req.RunID
+			if base != "" && filepath.IsLocal(id) && id != "." && filepath.Base(id) == id {
+				rel := filepath.Join("runs", id)
+				if req.WorkspaceLayout == domain.RunnerWorkspaceLayoutShared {
+					rel = filepath.Join(rel, "workspace")
+				}
+				return runtime.NextGeneratedImage(base, rel, after, since, time.Time{})
+			}
+		}
+		var img runtime.GeneratedImage
+		if resp.Status != http.StatusOK || resp.Error != "" || json.Unmarshal(resp.Payload, &img) != nil {
+			return runtime.GeneratedImage{}
+		}
+		return img
+	})
 }
 
-// workspaceImagesIn imports fresh generated images from a CLI workspace into
-// the attachment store of owner.
 func workspaceImagesIn(workspace string, owner int64, since, until time.Time, projectIDs ...string) []domain.AssistantAttachment {
-	userID := owner
-	dir := filepath.Join(workspace, "generated-images")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
+	projectID := ""
+	if len(projectIDs) > 0 {
+		projectID = projectIDs[0]
 	}
+	return collectWorkspaceImages(owner, projectID, func(after string) runtime.GeneratedImage {
+		return runtime.NextGeneratedImage(filepath.Dir(workspace), filepath.Base(workspace), after, since, until)
+	})
+}
+
+func collectWorkspaceImages(owner int64, projectID string, next func(string) runtime.GeneratedImage) []domain.AssistantAttachment {
 	var out []domain.AssistantAttachment
-	for _, entry := range entries {
-		if entry.IsDir() || len(out) >= 4 {
-			continue
+	after := ""
+	for i := 0; i < 4; i++ {
+		img := next(after)
+		mime := img.MIME()
+		if mime == "" || img.Name <= after {
+			break
 		}
-		name := entry.Name()
-		if name != filepath.Base(name) || strings.Contains(name, "..") {
-			continue
+		after = img.Name
+		item, err := saveWorkbenchImage(owner, img.Name, mime, img.Data, projectID)
+		if err == nil {
+			out = append(out, item)
 		}
-		ext := strings.ToLower(filepath.Ext(name))
-		mime := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[ext]
-		if mime == "" {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil || info.Size() == 0 || info.Size() > 8<<20 {
-			continue
-		}
-		if !since.IsZero() && info.ModTime().Before(since.Add(-3*time.Second)) {
-			continue
-		}
-		if !until.IsZero() && info.ModTime().After(until) {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil || !strings.HasPrefix(http.DetectContentType(data), "image/") {
-			continue
-		}
-		item, err := saveWorkbenchImage(userID, name, mime, data, projectIDs...)
-		if err != nil {
-			continue
-		}
-		out = append(out, item)
 	}
 	return out
 }

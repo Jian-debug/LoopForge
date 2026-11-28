@@ -24,6 +24,7 @@ const (
 	RunnerWorkspaceOperationWrite             = "write"
 	RunnerWorkspaceOperationInfo              = "info"
 	RunnerWorkspaceOperationTree              = "tree"
+	RunnerWorkspaceOperationGeneratedImage    = "generated_image"
 	RunnerWorkspaceOperationFile              = "file"
 	RunnerWorkspaceOperationDiff              = "diff"
 	RunnerWorkspaceOperationSearch            = "search"
@@ -63,6 +64,7 @@ type GitSSHKnownHosts struct {
 // runner's outbound control socket. Responses are transient and are never
 // persisted in runner_tasks or the run record.
 type RunnerWorkspaceRequest struct {
+	ImageSince        *time.Time                `json:"imageSince,omitempty"`
 	Maintenance       *RunnerMaintenanceRequest `json:"maintenance,omitempty"`
 	ModelProvider     string                    `json:"modelProvider,omitempty"`
 	SSHHostKeyAddress string                    `json:"sshHostKeyAddress,omitempty"`

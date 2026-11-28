@@ -518,3 +518,8 @@ Cache-Control: no-store
 | `internal/httpapi/runner_binary.go` | 二进制分发与构建缓存 |
 | `internal/domain/runner.go` | `Runner` / `RunnerTask` / `RunnerRuntime` 模型与版本门槛 |
 | `internal/repo/runners.go` | 存储层（注册表、任务、事件） |
+
+
+### 工作区对话的生成图片
+
+本分支的 Runner 0.13.3 支持通过已有的认证控制连接回传当前工作区 `generated-images/` 中新生成的 PNG、JPEG、GIF 和 WebP。每轮最多 4 张，每张最多 8 MiB。控制面将图片保存到原会话所属用户和项目，两台机器可以使用独立磁盘。旧 Runner 如需回传，需在控制面通过 `AGENTFLOW_RUNNER_WORKSPACE_ROOT` 提供对应执行机工作区的只读挂载。

@@ -325,6 +325,19 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			return runnerWorkspacePayload(map[string]any{"checkouts": checkouts})
 		}
 		return runnerWorkspacePayload(map[string]any{"checkouts": gitwork.Checkouts(ctx, root)})
+	case domain.RunnerWorkspaceOperationGeneratedImage:
+		if request.ImageSince == nil || request.ImageSince.IsZero() {
+			return runnerWorkspaceError(fmt.Errorf("image timestamp is required"))
+		}
+		base, err := filepath.Abs(d.cfg.DefaultWorkspaceRoot)
+		if err != nil {
+			return runnerWorkspaceError(err)
+		}
+		rel, err := filepath.Rel(base, root)
+		if err != nil {
+			return runnerWorkspaceError(err)
+		}
+		return runnerWorkspacePayload(runtime.NextGeneratedImage(base, rel, request.Path, *request.ImageSince, time.Time{}))
 	case domain.RunnerWorkspaceOperationTree:
 		entries, truncated, readErr := runnerReadWorkspaceTree(root, request.Path)
 		if readErr != nil {

@@ -1,13 +1,17 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
@@ -226,5 +230,40 @@ func TestRunnerReadWorkspaceBaseFileForIntentToAdd(t *testing.T) {
 		if err != nil || truncated || got != want {
 			t.Fatalf("%s: base=%q truncated=%v err=%v", path, got, truncated, err)
 		}
+	}
+}
+
+func TestGeneratedImageReadUsesRunnerWorkspace(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "runs", "parent", "workspace", "generated-images")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"old.png", "a.png", "b.png"} {
+		if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "old.png"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root}}
+	since := time.Now()
+	req := domain.RunnerWorkspaceRequest{RunID: "child", WorkspaceRunID: "parent", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared, Operation: domain.RunnerWorkspaceOperationGeneratedImage, ImageSince: &since}
+	for _, want := range []string{"a.png", "b.png", ""} {
+		resp := d.readRunnerWorkspace(t.Context(), req)
+		var got runtime.GeneratedImage
+		if resp.Status != 200 || json.Unmarshal(resp.Payload, &got) != nil || got.Name != want {
+			t.Fatalf("after %q: status %d, image %q, error %q", req.Path, resp.Status, got.Name, resp.Error)
+		}
+		if want != "" && !bytes.Equal(got.Data, buf.Bytes()) {
+			t.Fatal("image bytes changed in transit")
+		}
+		req.Path = got.Name
 	}
 }

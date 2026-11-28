@@ -908,10 +908,8 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			mediaOwner = ownerID
 		}
 		reply.Images = workspaceImagesIn(filepath.Join(mediaRoot, "ws"), mediaOwner, startedAt, time.Time{}, req.ProjectID)
-		// A conversation running on an execution machine writes into that
-		// machine's run workspace, which is mounted here read-only.
-		if toolSession.ExecutionRunnerID != "" {
-			reply.Images = append(reply.Images, runnerWorkspaceImages(toolSession.workspaceRun(), mediaOwner, startedAt, req.ProjectID)...)
+		if toolSession.ExecutionRunnerID != "" && toolSession.RuntimeMode == domain.AssistantModeWorkspace {
+			reply.Images = append(reply.Images, h.runnerWorkspaceImages(modelCtx, toolSession, mediaOwner, startedAt)...)
 		}
 		reply.Images = append(reply.Images, saveAgentReplyFiles(mediaOwner, toolSession.takeReplyFiles(), req.ProjectID)...)
 		if decks := workspaceDecksIn(mediaRoot, mediaOwner, startedAt, time.Time{}); len(decks.Files) > 0 || decks.Slides != "" {
