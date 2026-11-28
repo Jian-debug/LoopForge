@@ -227,3 +227,49 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 		t.Fatal("measured against main the release commit is unpushed work and must block")
 	}
 }
+
+func TestGstackMigrationRepairsOnlyMissingLegacySandbox(t *testing.T) {
+	st, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	sql, err := os.ReadFile("../../migrations/050_gstack_product_planning_default_sandbox.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := GenericTemplate{Workflow: domain.WorkflowDefinition{ID: "generic-gstack-product-planning", SandboxProfileID: "local"}}
+	if err := st.PutGenericTemplate(template); err != nil {
+		t.Fatal(err)
+	}
+	other := template
+	other.Workflow.ID = "other-template"
+	if err := st.PutGenericTemplate(other); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(want string) {
+		t.Helper()
+		if err := st.DB.Exec(string(sql)).Error; err != nil {
+			t.Fatal(err)
+		}
+		wf, ok := st.Workflow(template.Workflow.ID)
+		if !ok || wf.SandboxProfileID != want {
+			t.Fatalf("sandbox %q, want %q", wf.SandboxProfileID, want)
+		}
+	}
+	if err := st.PutSandbox(domain.SandboxProfile{ID: "local", Name: "Configured native", Driver: "native"}); err != nil {
+		t.Fatal(err)
+	}
+	apply("local")
+	if err := st.DeleteSandbox("local"); err != nil {
+		t.Fatal(err)
+	}
+	apply(DefaultSandboxProfileID)
+	apply(DefaultSandboxProfileID)
+	if _, ok := st.Sandbox(DefaultSandboxProfileID); !ok {
+		t.Fatal("repaired profile cannot be resolved")
+	}
+	if wf, ok := st.Workflow(other.Workflow.ID); !ok || wf.SandboxProfileID != "local" {
+		t.Fatal("modified unrelated template")
+	}
+}
