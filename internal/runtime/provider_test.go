@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,6 +87,28 @@ func TestClaudePrintModeAddsVerboseForStreamJSONCompatibility(t *testing.T) {
 	}
 	if !hasArg(command.Argv, "--verbose") {
 		t.Fatalf("Claude print-mode argv missing --verbose: %v", command.Argv)
+	}
+}
+
+func TestCodexGateApprovalIsScopedToNodeAndPrecedesResume(t *testing.T) {
+	const setting = `mcp_servers.agentflow-gate.tools.submit_gate_result.approval_mode="approve"`
+	for _, resume := range []string{"", "session-123"} {
+		for _, path := range []string{"", ".agentflow/gate.json"} {
+			cmd, err := (codexProvider{}).Prepare(providerInvocation{
+				Executor: domain.ExecutorDefinition{Binary: "codex", Args: []string{"exec", "--json"}},
+				Options:  InvocationOptions{ResumeSessionID: resume, GateResultPath: path},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.Index(cmd.Argv, setting)
+			if (i >= 0) != (path != "") || (i >= 0 && (i == 0 || cmd.Argv[i-1] != "-c")) {
+				t.Fatalf("unexpected Gate configuration for path %q: %v", path, cmd.Argv)
+			}
+			if i >= 0 && resume != "" && slices.Index(cmd.Argv, "resume") <= i {
+				t.Fatalf("Gate configuration must precede resume: %v", cmd.Argv)
+			}
+		}
 	}
 }
 
