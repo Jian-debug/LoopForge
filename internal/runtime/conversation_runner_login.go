@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 )
@@ -79,7 +80,7 @@ func PrepareRunnerAgentCLILogin(sandbox Sandbox, command CommandSpec) (map[strin
 		return nil, nil, fmt.Errorf("该 CLI 不支持使用执行机器的本机登录")
 	}
 	home := WorkspaceAgentCLIHome(sandbox.Workspace(), PrivateHomeName(command))
-	cleanup, env, err := prepareRunnerLogin(home, login, true)
+	cleanup, env, err := prepareRunnerLogin(home, login, true, sandboxDriver(sandbox) == "docker")
 	if err != nil {
 		if cleanup != nil {
 			err = errors.Join(err, cleanup())
@@ -103,6 +104,7 @@ func PrepareRunnerAgentCLILogin(sandbox Sandbox, command CommandSpec) (map[strin
 }
 
 func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled bool, docker ...bool) (func() error, map[string]string, error) {
+	privateHome := home.Path()
 	home.Rel = filepath.Join(home.Rel, login.dir)
 	target, err := openAgentCLIHome(home)
 	if err != nil {
@@ -214,6 +216,11 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 		// The official CLI selects file storage in remote sessions. This also
 		// prevents a sandbox from trying to open the host's OS credential store.
 		env := map[string]string{"SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0"}
+		if goruntime.GOOS == "windows" && !(len(docker) > 0 && docker[0]) {
+			// Native agy resolves file storage via USERPROFILE on Windows.
+			env["USERPROFILE"] = privateHome
+			env["HOME"] = privateHome
+		}
 		for _, key := range agentCLIHostEnv {
 			env[key] = ""
 		}
