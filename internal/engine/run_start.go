@@ -204,6 +204,17 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	var sandboxSelection string
 	var candidates []autoAssignCandidate
 	switch {
+	case executionContext.DispatchSandbox != nil:
+		profile = *executionContext.DispatchSandbox
+		executionContext.DispatchSandbox = nil
+		if workspace || workspaceSandboxID != "" || !executionContext.ExecutionPinned || executionContext.ExecutionRunnerID == "" {
+			return domain.Run{}, fmt.Errorf("须为独立的 SOP 运行选择执行机器")
+		}
+		if err := domain.ValidateFrozenSandbox(profile, executionContext.ExecutionRunnerID); err != nil {
+			return domain.Run{}, err
+		}
+		wf.AutoSelectSandbox = false
+		wf.SandboxProfileID = profile.ID
 	case workspace:
 		profile, err = e.repo.ConversationSandbox(executionContext.ProjectID, wf.SandboxProfileID)
 	case autoAssign:

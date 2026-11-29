@@ -2462,6 +2462,9 @@ paths:
                 rerun:
                   type: boolean
                   default: false
+                workflowId: {type: string}
+                runnerId: {type: string, description: "For manual dispatch, an owned online Windows runner shared with this project. Supply with sandboxDriver."}
+                sandboxDriver: {type: string, enum: [local, docker], description: "One-run execution override. Omit both fields to use the workflow and runner defaults."}
       responses:
         "201":
           description: Task created

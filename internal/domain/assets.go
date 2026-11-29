@@ -135,13 +135,15 @@ type DockerfileDefinition struct {
 }
 
 type SandboxProfile struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Description    string            `json:"description,omitempty"`
-	Toolchain      string            `json:"toolchain,omitempty"`
-	ProjectID      string            `json:"projectId,omitempty"`
-	Shared         bool              `json:"shared,omitempty"`
-	Driver         string            `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Toolchain   string `json:"toolchain,omitempty"`
+	ProjectID   string `json:"projectId,omitempty"`
+	Shared      bool   `json:"shared,omitempty"`
+	Driver      string `json:"driver"` // native, docker (seatbelt / bwrap are resolved native values)
+	// DirectRunnerID binds an explicitly selected host execution to its machine.
+	DirectRunnerID string            `json:"directRunnerId,omitempty"`
 	ReadOnlyRootFS bool              `json:"readOnlyRootFS"`
 	Privileged     bool              `json:"privileged,omitempty"`
 	CPUMillicores  int64             `json:"cpuMillicores,omitempty"`
@@ -258,9 +260,9 @@ func ConversationSandboxDriver(driver string) bool {
 }
 
 // ValidateFrozenSandbox validates settings carried by a frozen run or task.
-// The removed local driver would run unisolated.
-func ValidateFrozenSandbox(profile SandboxProfile) error {
-	if strings.TrimSpace(profile.Driver) == SandboxDriverLocal {
+// Historical local snapshots without an explicit machine binding stay disabled.
+func ValidateFrozenSandbox(profile SandboxProfile, runnerID string) error {
+	if strings.TrimSpace(profile.Driver) == SandboxDriverLocal && (runnerID == "" || runnerID != profile.DirectRunnerID) {
 		return fmt.Errorf("沙箱 %s 使用已移除的 local 类型，请改用 native 沙箱后重新发起", profile.ID)
 	}
 	return profile.ValidateResourceLimits()

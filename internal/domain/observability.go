@@ -25,12 +25,14 @@ type TelemetrySource struct {
 
 // TelemetryContext correlates all three platform layers plus product context.
 type TelemetryContext struct {
-	ExecutionPinned bool   `json:"executionPinned,omitempty"`
-	ProjectID       string `json:"projectId,omitempty"`
-	IssueID         string `json:"issueId,omitempty"`
+	// DispatchSandbox is a server-resolved, per-launch override. Only the validated snapshot is persisted.
+	DispatchSandbox *SandboxProfile `json:"-"`
+	ExecutionPinned bool            `json:"executionPinned,omitempty"`
+	ProjectID       string          `json:"projectId,omitempty"`
+	IssueID         string          `json:"issueId,omitempty"`
 	// TAPDID is the external requirement key; local IssueID may differ across imports.
 	TAPDID            string `json:"tapdId,omitempty"`
-	ResponsibleUserID int64 `json:"responsibleUserId,omitempty"`
+	ResponsibleUserID int64  `json:"responsibleUserId,omitempty"`
 	// KnowledgeRefs optionally pins the running user's connector bindings for
 	// this SOP Run (nil = follow node KnowledgeRefs / role toggle).
 	KnowledgeRefs *[]KnowledgeRef `json:"knowledgeRefs,omitempty"`

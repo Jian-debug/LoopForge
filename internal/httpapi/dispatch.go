@@ -16,6 +16,7 @@ import (
 
 type dispatchRequest struct {
 	IssueID, WorkflowID, ScheduleJobID, TriggerOrigin string
+	RunnerID, SandboxDriver                           string
 	WorkspaceRunID                                    string
 	Rerun                                             bool
 	TriggerUserID                                     int64
@@ -107,6 +108,35 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			if user, found := d.repo.User(binding.AssigneeUserID); found && user.ID > 0 {
 				runUserID = user.ID
 			}
+		}
+	}
+	var dispatchSandbox *domain.SandboxProfile
+	if req.RunnerID != "" || req.SandboxDriver != "" {
+		if scheduled || req.WorkspaceRunID != "" {
+			return domain.Task{}, HTTPError{http.StatusConflict, "复用工作区或定时运行不能覆盖执行方式"}
+		}
+		runner, ok := d.repo.Runner(req.RunnerID)
+		if !ok || runner.OwnerUserID == 0 || runner.OwnerUserID != req.TriggerUserID || !d.repo.CanUseRunner(runner, issue.ProjectID, runUserID) {
+			return domain.Task{}, HTTPError{http.StatusForbidden, "请选择自己的执行机器，并确认责任人有使用权限"}
+		}
+		if runner.OS != "windows" || runner.Status != domain.RunnerStatusOnline {
+			return domain.Task{}, HTTPError{http.StatusConflict, "请选择在线的 Windows 执行机器"}
+		}
+		switch req.SandboxDriver {
+		case domain.SandboxDriverLocal:
+			dispatchSandbox = &domain.SandboxProfile{ID: "runner-local", Name: "本机直接运行", Driver: domain.SandboxDriverLocal, DirectRunnerID: runner.ID}
+		case domain.SandboxDriverDocker:
+			wf, _ := d.repo.Workflow(workflowID)
+			profile, ok := d.repo.Sandbox(wf.SandboxProfileID)
+			if !ok || profile.Driver != domain.SandboxDriverDocker || wf.AutoSelectSandbox {
+				profile, ok = d.repo.Sandbox(repo.DefaultSandboxProfileID)
+			}
+			if !ok || profile.Driver != domain.SandboxDriverDocker {
+				return domain.Task{}, HTTPError{http.StatusConflict, "找不到 Docker 沙箱配置"}
+			}
+			dispatchSandbox = &profile
+		default:
+			return domain.Task{}, HTTPError{http.StatusBadRequest, "请选择本机直接运行或 Docker 容器"}
 		}
 	}
 	hasSameSOP := d.repo.IssueHasTaskForWorkflow(issue.ID, workflowID)
@@ -234,6 +264,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	exec := domain.TelemetryContext{
 		ProjectID: issue.ProjectID, IssueID: issue.ID, TAPDID: tapdID, ResponsibleUserID: runUserID, IssueNumber: issue.Number,
 		TaskID: taskID, ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), WorkspaceRunID: req.WorkspaceRunID,
+	}
+	if dispatchSandbox != nil {
+		exec.ExecutionPinned, exec.ExecutionRunnerID, exec.DispatchSandbox = true, req.RunnerID, dispatchSandbox
 	}
 	origin := req.ChatOrigin
 	if origin != nil && origin.ProjectID == issue.ProjectID {

@@ -443,3 +443,41 @@ func TestRunnerProjectSharing(t *testing.T) {
 		t.Fatalf("re-registration changed the grants: %+v", stored)
 	}
 }
+
+func TestIssueDispatchPinsWindowsRunnerAndSandbox(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	f.e.ConfigureExecution("api", "api", time.Minute, false)
+	project := domain.Project{ID: "windows-modes", Name: "Modes", OwnerID: f.user.ID}
+	wf := domain.WorkflowDefinition{ID: "mode-flow", Name: "Mode flow", ProjectID: project.ID, SandboxProfileID: repo.DefaultSandboxProfileID,
+		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "approval"}}}
+	machine := domain.Runner{ID: "mode-runner", Name: "Windows", OS: "windows", Status: domain.RunnerStatusOnline, OwnerUserID: f.user.ID}
+	issue := domain.Issue{ID: "mode-issue", ProjectID: project.ID, Title: "Choose a mode", AssigneeUserID: f.user.ID, WorkflowID: wf.ID}
+	for _, err := range []error{f.s.PutProject(project), f.s.PutWorkflow(wf), f.s.PutRunner(machine), f.s.PutIssue(issue)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/issues/" + issue.ID + "/dispatch"
+	body := map[string]any{"runnerId": machine.ID, "sandboxDriver": "local"}
+	if rec := cvBRequest(t, f, http.MethodPost, path, body, true); rec.Code != http.StatusForbidden {
+		t.Fatalf("unshared machine: %d %s", rec.Code, rec.Body)
+	}
+	if err := f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, driver := range []string{"local", "docker"} {
+		body["sandboxDriver"], body["rerun"] = driver, driver == "docker"
+		rec := cvBRequest(t, f, http.MethodPost, path, body, true)
+		var result domain.Task
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &result) != nil {
+			t.Fatalf("%s: %d %s", driver, rec.Code, rec.Body)
+		}
+		run, ok := f.s.RunState(result.RunID)
+		if !ok || run.WorkflowSnapshot.SandboxSnapshot == nil || run.WorkflowSnapshot.SandboxSnapshot.Profile.Driver != driver || run.ExecutionContext.ExecutionRunnerID != machine.ID || !run.ExecutionContext.ExecutionPinned {
+			t.Fatalf("%s: incorrect run target or sandbox", driver)
+		}
+	}
+	if stored, _ := f.s.Workflow(wf.ID); stored.SandboxProfileID != wf.SandboxProfileID {
+		t.Fatal("dispatch rewrote the project workflow")
+	}
+}

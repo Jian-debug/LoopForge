@@ -221,6 +221,11 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	if run.ExecutionContext.IsEvolutionReplay() && !runner.SupportsEvolutionReplayDisableBrowser() {
 		return "", fmt.Errorf("进化回放需要执行机器升级至 %s 或更新版本以禁用浏览器 MCP", domain.RunnerVersionEvolutionReplay)
 	}
+	// A task-private Codex home does not inherit the Windows sandbox setting.
+	// Use the Windows workspace-write backend that supports editing existing Git files.
+	if spec := run.WorkflowSnapshot.SandboxSnapshot; spec != nil && spec.Profile.Driver == domain.SandboxDriverLocal && runner.OS == "windows" && ex.Kind == "codex" {
+		ex.Args = append(append([]string(nil), ex.Args...), "-c", `windows.sandbox="elevated"`)
+	}
 	resumeSessionID := resolveRunnerResumeSessionID(run, node.ID, options)
 	invocation := &domain.RunnerInvocation{
 		RunID:                         run.ID,

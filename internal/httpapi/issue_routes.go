@@ -311,8 +311,10 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 
 func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
-		Rerun      bool   `json:"rerun"`
-		WorkflowID string `json:"workflowId"`
+		RunnerID      string `json:"runnerId"`
+		SandboxDriver string `json:"sandboxDriver"`
+		Rerun         bool   `json:"rerun"`
+		WorkflowID    string `json:"workflowId"`
 	}
 	if !decodeOptional(c, &request) {
 		return
@@ -322,7 +324,7 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 		triggerUserID = current.ID
 	}
 	req := dispatchRequest{
-		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
+		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID, RunnerID: request.RunnerID, SandboxDriver: request.SandboxDriver,
 		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if origin, ok := botStartOriginFrom(c.Request.Context()); ok {

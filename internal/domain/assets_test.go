@@ -76,3 +76,19 @@ func TestValidateMCPPathEntries(t *testing.T) {
 		t.Fatal("absolute MCP pathEntries should be rejected")
 	}
 }
+
+func TestLocalSnapshotRequiresExplicitRunner(t *testing.T) {
+	profile := SandboxProfile{Driver: SandboxDriverLocal, DirectRunnerID: "this-runner"}
+	if err := ValidateFrozenSandbox(profile, "this-runner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{"", "other-runner"} {
+		if err := ValidateFrozenSandbox(profile, other); err == nil {
+			t.Fatalf("accepted local snapshot on %q", other)
+		}
+	}
+	profile.DirectRunnerID = ""
+	if err := ValidateFrozenSandbox(profile, "this-runner"); err == nil {
+		t.Fatal("accepted historical unbound local snapshot")
+	}
+}

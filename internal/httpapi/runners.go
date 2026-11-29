@@ -1072,7 +1072,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			case profile.HasResourceLimits() && !input.SupportsDockerSandboxLimits:
 				err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 			case task.RunID != "" && task.Action == "":
-				err = domain.ValidateFrozenSandbox(profile)
+				err = domain.ValidateFrozenSandbox(profile, runner.ID)
 				if err == nil {
 					task.ProjectCredentialEnv, err = h.runnerTaskProjectCredentialEnv(c.Request.Context(), task, runner)
 				}

@@ -464,7 +464,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 	}
-	if err := domain.ValidateFrozenSandbox(profile); err != nil {
+	if err := domain.ValidateFrozenSandbox(profile, e.defaultExecutionRunner(current)); err != nil {
 		failNode(err, false)
 		return
 	}
