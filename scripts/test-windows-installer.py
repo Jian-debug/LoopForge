@@ -339,9 +339,9 @@ Assert-RestoredEnvironment
     def test_standalone_downloads_match_platform_and_keep_local_login(self):
         self.assert_standalone_installation()
 
-    def test_http_remote_platform_is_rejected_before_downloads_or_installation(self):
+    def test_http_public_platform_is_rejected_before_downloads_or_installation(self):
         self.run_ps(r'''
-foreach($url in @('http://platform.example.test','http://192.168.1.10:8080/api','http://10.0.0.1','http://172.16.0.1','http://localhost.example.test','http://127.0.0.1.example.test','http://[::2]')){
+foreach($url in @('http://platform.example.test','http://192.169.1.10','http://172.15.255.255','http://172.32.0.1','http://10.0.0.1.example.test','http://[fe80::1]','http://localhost.example.test','http://127.0.0.1.example.test','http://[::2]')){
  $initial.ServerUrl=$url
  $rejected=$false
  try { & $installer @initial -NoStart }
@@ -352,10 +352,10 @@ foreach($url in @('http://platform.example.test','http://192.168.1.10:8080/api',
 if($global:testDownloads -ne 0 -or $global:testLaunches -ne 0){throw 'insecure URL reached downloads or process startup'}
 ''')
 
-    def test_https_and_http_loopback_platforms_install_with_matching_endpoints(self):
+    def test_https_and_http_private_and_loopback_platforms_install_with_matching_endpoints(self):
         self.run_ps(r'''
 $index=0
-foreach($url in @('https://platform.example.test','https://192.168.1.10:8443/api','http://localhost:8080/api','http://127.0.0.1:8080','http://127.42.1.2:8080/api','http://[::1]:8080/api')){
+foreach($url in @('https://platform.example.test','https://192.168.1.10:8443/api','http://localhost:8080/api','http://127.0.0.1:8080','http://127.42.1.2:8080/api','http://[::1]:8080/api','http://172.30.0.5:8090','http://10.0.0.1','http://192.168.1.10:8080/api','http://172.16.0.1','http://172.31.255.255','http://[fd00::1]:8090')){
  $index++
  $global:testServerUrl=([Uri]$url).AbsoluteUri.TrimEnd('/')
  $initial.ServerUrl=$url
@@ -364,7 +364,7 @@ foreach($url in @('https://platform.example.test','https://192.168.1.10:8443/api
  $config=Get-Content -LiteralPath (Join-Path $initial.InstallDirectory 'config.json') -Raw|ConvertFrom-Json
  if($config.ServerUrl -cne $global:testServerUrl){throw 'accepted platform URL or API prefix changed'}
 }
-if($global:testDownloads -ne 24 -or $global:testLaunches -ne 0){throw 'accepted URL did not use all validated artifact endpoints'}
+if($global:testDownloads -ne (4*$index) -or $global:testLaunches -ne 0){throw 'accepted URL did not use all validated artifact endpoints'}
 ''')
 
     def test_legacy_http_configuration_allows_only_offline_stop_and_local_cleanup(self):
@@ -372,7 +372,7 @@ if($global:testDownloads -ne 24 -or $global:testLaunches -ne 0){throw 'accepted 
 & $installer @initial
 $configPath=Join-Path $install 'config.json'
 $config=Get-Content -LiteralPath $configPath -Raw|ConvertFrom-Json
-$config.ServerUrl='http://192.168.1.10:8080/api'
+$config.ServerUrl='http://203.0.113.10:8080/api'
 $config|ConvertTo-Json|Set-Content -LiteralPath $configPath
 $original=[IO.File]::ReadAllBytes($configPath)
 $workspace=$config.WorkspaceRoot
@@ -401,7 +401,7 @@ if($global:testDownloads -ne 4 -or $global:testLaunches -ne 1 -or $global:testDe
 & $installer @initial
 $configPath=Join-Path $install 'config.json'
 $config=Get-Content -LiteralPath $configPath -Raw|ConvertFrom-Json
-$legacyUrl='http://192.168.1.10:8080/api'
+$legacyUrl='http://203.0.113.10:8080/api'
 $config.ServerUrl=$legacyUrl
 $config|ConvertTo-Json|Set-Content -LiteralPath $configPath
 $original=[IO.File]::ReadAllBytes($configPath)

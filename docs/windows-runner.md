@@ -28,8 +28,10 @@ Windows account that owns the CLI login. Once the machine is online, select it
 as the responsible user's default for project workflows. For manual installation,
 use the same platform URL and one-time binding code as shown below.
 
-Use HTTPS for remote platform connections. Plain HTTP is accepted only for
-loopback addresses when developing locally.
+On a trusted LAN, open the platform using its private IP address (for example,
+`http://172.30.0.5:8090`) and copy the Windows command directly. HTTP supports
+RFC 1918 IPv4 addresses, IPv6 unique-local addresses and loopback. Use HTTPS
+for other addresses or to encrypt the installer download and registration.
 
 ```powershell
 $server = 'https://loopforge.example.com'

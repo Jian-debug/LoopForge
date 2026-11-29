@@ -55,8 +55,17 @@ function Get-PlatformUrl {
     }
     if ($uri.Scheme -eq 'http' -and -not $OfflineCleanup) {
         $address = $null
-        $loopback = $uri.DnsSafeHost -ieq 'localhost' -or ([Net.IPAddress]::TryParse($uri.DnsSafeHost, [ref]$address) -and [Net.IPAddress]::IsLoopback($address))
-        if (-not $loopback) { throw 'ServerUrl requires HTTPS unless its host is a loopback address (localhost, 127.0.0.0/8 or ::1).' }
+        $allowed = $uri.DnsSafeHost -ieq 'localhost'
+        if ([Net.IPAddress]::TryParse($uri.DnsSafeHost, [ref]$address)) {
+            $bytes = $address.GetAddressBytes()
+            $private = if ($bytes.Length -eq 4) {
+                $bytes[0] -eq 10 -or ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) -or ($bytes[0] -eq 192 -and $bytes[1] -eq 168)
+            } else {
+                ($bytes[0] -band 0xfe) -eq 0xfc
+            }
+            $allowed = [Net.IPAddress]::IsLoopback($address) -or $private
+        }
+        if (-not $allowed) { throw 'ServerUrl requires HTTPS outside localhost, loopback and private IP addresses.' }
     }
     return $uri.AbsoluteUri.TrimEnd('/')
 }

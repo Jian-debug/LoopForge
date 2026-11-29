@@ -211,7 +211,7 @@ function runnerLastSeen(value){
   if(seconds<3600)return `${Math.floor(seconds/60)} 分钟前`;
   return new Date(value).toLocaleString();
 }
-function runnerCopyCommand(btn,text,message){
+async function runnerCopyCommand(btn,text,message){
   const done=()=>{
     toast(message,'ok');
     if(!btn.dataset.label)btn.dataset.label=btn.textContent;
@@ -219,8 +219,10 @@ function runnerCopyCommand(btn,text,message){
     clearTimeout(btn._copiedTimer);
     btn._copiedTimer=setTimeout(()=>{btn.textContent=btn.dataset.label;btn.classList.remove('copied')},1400);
   };
-  if(!navigator.clipboard){toast('复制失败，请手动选择复制');return}
-  navigator.clipboard.writeText(text).then(done).catch(()=>toast('复制失败，请手动选择复制'));
+  if(navigator.clipboard){
+    try{await navigator.clipboard.writeText(text);done();return}catch{}
+  }
+  if(fallbackCopyText(text))done();else toast('复制失败，请手动选择复制');
 }
 function runnerProjectWritable(project){
   const userId=Number(state.currentUser?.id)||0;
@@ -247,6 +249,15 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
     </div>
   </article>`;
 }
+function windowsRunnerOriginAllowed({protocol,hostname}){
+  if(protocol==='https:')return true;
+  if(protocol!=='http:')return false;
+  // location.hostname is the browser's canonical host, including brackets for IPv6.
+  if(hostname==='localhost'||hostname==='[::1]'||/^\[f[cd][0-9a-f]{2}:/.test(hostname))return true;
+  if(!/^\d+\.\d+\.\d+\.\d+$/.test(hostname))return false;
+  const [first,second]=hostname.split('.').map(Number);
+  return first===127||first===10||(first===172&&second>=16&&second<=31)||(first===192&&second===168);
+}
 function windowsRunnerBindCommand(origin,code){
   const quote=value=>"'"+value.replaceAll("'","''")+"'";
   return `& { $ErrorActionPreference='Stop'; $server=${quote(origin)}; $file=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()+'.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri "$server/runners/install.ps1" -OutFile $file; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file -ServerUrl $server -BindCode ${quote(code)} -Name ([Environment]::MachineName+'-Windows'); if ($LASTEXITCODE -ne 0) { throw "Runner 安装失败 ($LASTEXITCODE)" } } finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } } }`;
@@ -265,15 +276,15 @@ function renderRunnersView(){
     bindPlatform.onchange=renderRunnersView;
     unixCmd.hidden=windows;winCmd.hidden=!windows;
     const origin=location.origin;
-    const secure=location.protocol==='https:'||/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(location.hostname);
+    const allowed=windowsRunnerOriginAllowed(location);
     const code=state.runnerBindCode?.code;
     const valid=code&&new Date(state.runnerBindCode.expiresAt).getTime()>Date.now();
     if(windows){
-      if(!secure)winCmd.textContent='请通过 HTTPS 打开平台，生成 Windows 接入命令。';
+      if(!allowed)winCmd.textContent='请通过 HTTPS 或内网 IP 地址打开平台，生成 Windows 接入命令。';
       else if(!valid)winCmd.textContent='正在获取绑定码…';
       else winCmd.textContent=windowsRunnerBindCommand(origin,code);
     }
-    copyBtn.disabled=!valid||(windows&&!secure);
+    copyBtn.disabled=!valid||(windows&&!allowed);
     copyBtn.onclick=()=>runnerCopyCommand(copyBtn,(windows?winCmd:unixCmd).textContent,'已复制，10 分钟内有效');
   }
   const uninstallHTTPS=$('#uninstallHttpsOrigin'),uninstallHTTP=$('#uninstallHttpOrigin');
