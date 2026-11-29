@@ -247,6 +247,10 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
     </div>
   </article>`;
 }
+function windowsRunnerBindCommand(origin,code){
+  const quote=value=>"'"+value.replaceAll("'","''")+"'";
+  return `& { $ErrorActionPreference='Stop'; $server=${quote(origin)}; $file=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()+'.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri "$server/runners/install.ps1" -OutFile $file; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file -ServerUrl $server -BindCode ${quote(code)} -Name ([Environment]::MachineName+'-Windows'); if ($LASTEXITCODE -ne 0) { throw "Runner 安装失败 ($LASTEXITCODE)" } } finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } } }`;
+}
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
   const host=location.host;
@@ -255,11 +259,23 @@ function renderRunnersView(){
   if(bindHTTPS)bindHTTPS.textContent=httpsOrigin;if(bindHTTP)bindHTTP.textContent=httpOrigin;if(bindHost)bindHost.textContent=host;
   const tokenSpan=$('#bindToken');
   if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||'生成中…';
-  const copyBtn=$('#copyBindCommand');
-  if(copyBtn)copyBtn.onclick=()=>{
-    const text=$('#bindCliCommand')?.innerText||'';
-    runnerCopyCommand(copyBtn,text,'已复制，10 分钟内有效');
-  };
+  const bindPlatform=$('#bindPlatform'),unixCmd=$('#bindCliCommand'),winCmd=$('#bindWindowsCommand'),copyBtn=$('#copyBindCommand');
+  if(bindPlatform&&unixCmd&&winCmd&&copyBtn){
+    const windows=bindPlatform.value==='windows';
+    bindPlatform.onchange=renderRunnersView;
+    unixCmd.hidden=windows;winCmd.hidden=!windows;
+    const origin=location.origin;
+    const secure=location.protocol==='https:'||/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(location.hostname);
+    const code=state.runnerBindCode?.code;
+    const valid=code&&new Date(state.runnerBindCode.expiresAt).getTime()>Date.now();
+    if(windows){
+      if(!secure)winCmd.textContent='请通过 HTTPS 打开平台，生成 Windows 接入命令。';
+      else if(!valid)winCmd.textContent='正在获取绑定码…';
+      else winCmd.textContent=windowsRunnerBindCommand(origin,code);
+    }
+    copyBtn.disabled=!valid||(windows&&!secure);
+    copyBtn.onclick=()=>runnerCopyCommand(copyBtn,(windows?winCmd:unixCmd).textContent,'已复制，10 分钟内有效');
+  }
   const uninstallHTTPS=$('#uninstallHttpsOrigin'),uninstallHTTP=$('#uninstallHttpOrigin');
   if(uninstallHTTPS)uninstallHTTPS.textContent=httpsOrigin;if(uninstallHTTP)uninstallHTTP.textContent=httpOrigin;
   const copyUnBtn=$('#copyUninstallCommand');

@@ -804,7 +804,7 @@
       </div>
 
       <div class="runner-onboarding panel">
-        <div class="panel-heading"><h2>接入新机器</h2><span class="runner-platforms">macOS / Linux</span></div>
+        <div class="panel-heading"><h2>接入新机器</h2><select id="bindPlatform" aria-label="接入命令平台"><option value="unix">macOS / Linux</option><option value="windows">Windows（PowerShell）</option></select></div>
         <ol class="runner-steps">
           <li><span class="runner-step-no">1</span><div><b>安装 CLI</b><small>claude / codex 等</small></div></li>
           <li><span class="runner-step-no">2</span><div><b>执行接入命令</b><small>绑定码 10 分钟有效</small></div></li>
@@ -812,12 +812,13 @@
         </ol>
         <div class="runner-command-box">
           <pre id="bindCliCommand" class="mono">(curl -fsSL --connect-timeout 5 <span id="bindHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="bindHttpOrigin">http://</span>/runners/install.sh) | bash -s -- --server <span id="bindServerHost"></span> --token <span id="bindToken">生成中…</span> --service</pre>
+          <pre id="bindWindowsCommand" class="mono" hidden></pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
         </div>
         <div class="runner-command-foot">
           <p class="runner-command-note"><span aria-hidden="true">✓</span>仅主动连接平台，不开放本机端口</p>
           <details class="runner-uninstall">
-            <summary>卸载执行器</summary>
+            <summary>卸载 macOS / Linux 执行器</summary>
             <div class="runner-command-box compact">
               <pre class="mono">(curl -fsSL --connect-timeout 5 <span id="uninstallHttpsOrigin">https://</span>/runners/install.sh || curl -fsSL <span id="uninstallHttpOrigin">http://</span>/runners/install.sh) | bash -s -- --uninstall</pre>
               <button id="copyUninstallCommand" class="button ghost small" type="button">复制</button>

@@ -65,7 +65,9 @@ function Get-PlatformUrl {
 function Get-WindowsArchitecture {
     $architecture = $env:PROCESSOR_ARCHITEW6432
     if (-not $architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
+    if (-not $architecture) { $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() }
     switch ($architecture.ToLowerInvariant()) {
+        'x64' { return 'amd64' }
         'amd64' { return 'amd64' }
         'arm64' { return 'arm64' }
         default { throw 'Only Windows amd64 and arm64 are supported.' }

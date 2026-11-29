@@ -22,9 +22,11 @@ Store App Execution Aliases are not treated as an installed interpreter.
 
 ## Connect
 
-Generate a one-time binding code on the Linux platform's **Settings > Execution
-machines** page. Download the installer from that same platform and run it under
-the Windows account that will own the Runner.
+On the platform's **Settings > Execution machines** page, select **Windows
+(PowerShell)** and copy the connection command. Run it in PowerShell under the
+Windows account that owns the CLI login. Once the machine is online, select it
+as the responsible user's default for project workflows. For manual installation,
+use the same platform URL and one-time binding code as shown below.
 
 Use HTTPS for remote platform connections. Plain HTTP is accepted only for
 loopback addresses when developing locally.
