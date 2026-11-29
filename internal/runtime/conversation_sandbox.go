@@ -94,10 +94,10 @@ func conversationDockerValue(value, root string) string {
 	return strings.ReplaceAll(value, filepath.ToSlash(root), target)
 }
 
-func (s *dockerSandbox) conversationCommand(command CommandSpec) CommandSpec {
+func (s *dockerSandbox) conversationCommand(command CommandSpec) (CommandSpec, error) {
 	root := s.requirements.ConversationRoot
 	if root == "" || conversationExecutionRoot(root, true) == root {
-		return command
+		return command, nil
 	}
 	command.Argv = append([]string(nil), command.Argv...)
 	for i, arg := range command.Argv {
@@ -107,9 +107,22 @@ func (s *dockerSandbox) conversationCommand(command CommandSpec) CommandSpec {
 	for key, value := range command.environment {
 		env[key] = conversationDockerValue(value, root)
 	}
+	if command.Provider == "codex" {
+		// Native Windows and Linux builds can have different SQLx migration
+		// checksums. Share the conversation transcript, but keep the Linux DBs separate.
+		state := AgentCLIHome{Base: root, Rel: filepath.Join("home", ".codex-sqlite-linux")}
+		dir, err := openAgentCLIHome(state)
+		if err != nil {
+			return command, err
+		}
+		if err := dir.Close(); err != nil {
+			return command, err
+		}
+		env["CODEX_SQLITE_HOME"] = conversationDockerValue(state.Path(), root)
+	}
 	command.environment = env
 	command.WorkingDir = conversationDockerValue(command.WorkingDir, root)
-	return command
+	return command, nil
 }
 
 func conversationGuardMounts(root string) ([]string, error) {

@@ -120,7 +120,7 @@ func TestWindowsDockerConversationSeparatesHostAndContainerPaths(t *testing.T) {
 	if err := sandbox.ensureStarted(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	command := WithCommandEnvironment(CommandSpec{Argv: []string{"codex", "--settings", filepath.Join(root, "current-settings.json")}, WorkingDir: workspace, OwnProcessGroup: true},
+	command := WithCommandEnvironment(CommandSpec{Provider: "codex", Argv: []string{"codex", "--settings", filepath.Join(root, "current-settings.json")}, WorkingDir: workspace, OwnProcessGroup: true},
 		map[string]string{"HOME": filepath.Join(root, "home"), "TMPDIR": filepath.Join(root, "home", "tmp")})
 	if _, err := sandbox.Exec(context.Background(), command, nil); err != nil {
 		t.Fatal(err)
@@ -151,10 +151,13 @@ func TestWindowsDockerConversationSeparatesHostAndContainerPaths(t *testing.T) {
 	if containsArg(create, "--user") || strings.Contains(joinedCreate, "dst=C:") || strings.Contains(joinedCreate, "dst=\\") {
 		t.Fatalf("Windows host identity/path leaked into container options: %v", create)
 	}
-	for _, value := range []string{"HOME=/loopforge/conversation/home", "TMPDIR=/loopforge/conversation/home/tmp", "/loopforge/conversation/ws", "/loopforge/conversation/current-settings.json"} {
+	for _, value := range []string{"CODEX_SQLITE_HOME=/loopforge/conversation/home/.codex-sqlite-linux", "HOME=/loopforge/conversation/home", "TMPDIR=/loopforge/conversation/home/tmp", "/loopforge/conversation/ws", "/loopforge/conversation/current-settings.json"} {
 		if !containsArg(execute, value) {
 			t.Errorf("missing execution path %q in %v", value, execute)
 		}
+	}
+	if info, err := os.Stat(filepath.Join(root, "home", ".codex-sqlite-linux")); err != nil || !info.IsDir() {
+		t.Fatal("Linux Codex SQLite directory was not prepared")
 	}
 	if strings.Contains(strings.Join(execute, "\n"), root) {
 		t.Fatalf("native host root reached Linux process: %v", execute)
