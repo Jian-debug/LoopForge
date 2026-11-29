@@ -215,7 +215,7 @@ function Start-Process {
  if($failed){$global:testRunning=$false}
  $global:testRegistrationStatePath=$env:AGENTFLOW_RUNNER_STATE_PATH
  $savedRaw=if(Test-Path -LiteralPath $global:testRegistrationStatePath){[IO.File]::ReadAllText($global:testRegistrationStatePath)}else{''}
- $global:testLaunchInputs+=@{state=$savedRaw;bootstrap=$env:AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN}
+ $global:testLaunchInputs+=@{state=$savedRaw;bootstrap=$env:AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN;path=$env:PATH}
  $savedState=if($savedRaw){$savedRaw|ConvertFrom-Json}else{$null}
  $runnerId=if($savedState -and $savedState.PSObject.Properties['runnerId'] -and $savedState.runnerId){$savedState.runnerId}else{'fixture-runner'}
  $hasSession=$savedState -and $savedState.PSObject.Properties['sessionToken'] -and $savedState.sessionToken
@@ -308,6 +308,32 @@ function Set-NewArtifact {
             finally:
                 server.shutdown()
                 worker.join(timeout=5)
+
+    def test_desktop_codex_fallback_is_limited_to_runner_path(self):
+        self.run_ps(r"""
+$resources = [IO.Path]::GetFullPath((Join-Path $env:LOOPFORGE_TEST_ROOT 'desktop/app/resources'))
+$null = New-Item -ItemType Directory -Force $resources
+$null = New-Item -ItemType File (Join-Path $resources 'codex.exe')
+function Get-AppxPackage {
+    param($Name)
+    if ($Name -ne 'OpenAI.Codex') { throw 'unexpected package' }
+    [pscustomobject]@{PackageFamilyName='OpenAI.Codex_2p2nqsd0c76g0'; InstallLocation=(Join-Path $env:LOOPFORGE_TEST_ROOT 'desktop')}
+}
+$env:PATH = "$env:SystemRoot\System32"
+$beforePath = $env:PATH
+& $installer @initial
+if ($global:testLaunchInputs[-1].path.Split(';').ForEach({[IO.Path]::GetFullPath($_)}) -notcontains $resources) {
+    throw 'Runner did not inherit the desktop CLI directory'
+}
+Assert-RestoredEnvironment
+& $installer -InstallDirectory $install -Stop
+$null = New-Item -ItemType File (Join-Path $initial.CliDirectory 'codex.exe')
+& $installer -InstallDirectory $install
+if ($global:testLaunchInputs[-1].path.Split(';').ForEach({[IO.Path]::GetFullPath($_)}) -contains $resources) {
+    throw 'desktop fallback ran despite an explicitly configured native CLI'
+}
+Assert-RestoredEnvironment
+""")
 
     def test_standalone_downloads_match_platform_and_keep_local_login(self):
         self.assert_standalone_installation()

@@ -233,6 +233,19 @@ function Start-ConfiguredRunner {
     try {
         $directories = @($Settings.CliDirectory) + @($Settings.PathEntries) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_) }
         $env:PATH = (@($directories) + @($env:PATH)) -join [IO.Path]::PathSeparator
+        # The desktop app bundles codex.exe outside a normal PowerShell session's PATH.
+        if (-not (Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue) -and
+            (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) {
+            $package = Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue |
+                Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.InstallLocation } |
+                Select-Object -First 1
+            if ($package) {
+                $resources = Join-Path $package.InstallLocation 'app/resources'
+                if (Test-Path -LiteralPath (Join-Path $resources 'codex.exe') -PathType Leaf) {
+                    $env:PATH += [IO.Path]::PathSeparator + $resources
+                }
+            }
+        }
         $env:AGENTFLOW_SERVER_URL = $Settings.ServerUrl
         $env:AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN = $Settings.bootstrapToken
         $env:AGENTFLOW_RUNNER_STATE_PATH = $statePath
