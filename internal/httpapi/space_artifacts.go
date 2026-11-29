@@ -349,8 +349,8 @@ func publishArtifactDescriptor(s *AgentToolSession, workspace bool) agentToolDes
 	props := map[string]any{"title": map[string]any{"type": "string"}}
 	var parts []string
 	if workspace {
-		props["path"] = map[string]any{"type": "string", "description": "工作区里的文本文件，相对工作区根目录"}
-		parts = append(parts, "传 path 把工作区里的文本文件（HTML demo、Markdown/文本报告、JSON、CSV 等，单个不超过 1MB）附在本轮回复里：HTML 在产物栏以沙箱方式可交互预览，其他文件可查看和下载。每轮最多 4 个；同名文件以最新内容为准，改完文件后重新发布即可。工作区地址只在工作区存活时能在侧栏「浏览器」页签打开，要让用户留存的文件就用它发布")
+		props["path"] = map[string]any{"type": "string", "description": "工作区里的文本文件或图片，相对工作区根目录"}
+		parts = append(parts, "传 path 把工作区里的文本文件（HTML demo、Markdown/文本报告、JSON、CSV 等，单个不超过 1MB）或 PNG/JPEG 图片（单张不超过 8 MiB）附在本轮回复里：HTML 在产物栏以沙箱方式可交互预览，其他文件可查看和下载。每轮最多 4 个；同名文件以最新内容为准，改完文件后重新发布即可。工作区地址只在工作区存活时能在侧栏「浏览器」页签打开，要让用户留存的文件就用它发布")
 	}
 	if space {
 		props["kind"] = map[string]any{"type": "string", "enum": []string{"doc", "prototype", "api", "diff", "report", "ppt", "browser", "file"}}

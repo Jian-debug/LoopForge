@@ -342,6 +342,17 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 			}
 			return runnerWorkspacePayload(map[string]any{"path": filepath.ToSlash(request.Path), "content": content, "size": size, "ref": request.Ref})
 		}
+		if request.Image {
+			_, rel, err := runnerResolveWorkspacePath(root, request.Path, false)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			image, err := runtime.ReadWorkspaceImage(root, rel)
+			if err != nil {
+				return runnerWorkspaceError(err)
+			}
+			return runnerWorkspacePayload(map[string]any{"image": image})
+		}
 		content, size, readErr := runnerReadWorkspaceFile(root, request.Path)
 		if readErr != nil {
 			return runnerWorkspaceError(readErr)

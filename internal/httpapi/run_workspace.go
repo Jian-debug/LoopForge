@@ -225,6 +225,20 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"path": filepath.ToSlash(path), "content": content, "size": size, "ref": ref})
 			return
 		}
+		if c.Query("format") == "image" {
+			_, rel, err := resolveWorkspacePath(root, path, false)
+			if err != nil {
+				respondWorkspaceError(c, err)
+				return
+			}
+			image, err := runtime.ReadWorkspaceImage(root, rel)
+			if err != nil {
+				respondWorkspaceError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"image": image})
+			return
+		}
 		content, size, err := readWorkspaceFile(root, path)
 		if err != nil {
 			respondWorkspaceError(c, err)
@@ -376,7 +390,7 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 	}
 	request := domain.RunnerWorkspaceRequest{
 		RunID: runnerWorkspaceRunID(run), RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: operation,
-		Path: path, Query: c.Query("q"), Ref: ref, Repositories: run.RepositoryContexts(),
+		Path: path, Query: c.Query("q"), Ref: ref, Repositories: run.RepositoryContexts(), Image: operation == domain.RunnerWorkspaceOperationFile && c.Query("format") == "image",
 	}
 	response, status, reason := h.requestRunnerWorkspace(c.Request.Context(), runnerID, request)
 	if status == http.StatusServiceUnavailable {

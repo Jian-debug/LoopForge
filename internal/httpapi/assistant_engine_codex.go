@@ -391,6 +391,8 @@ func (s *codexAppServer) item(item codexAppItem, completed bool) []string {
 		name, input = "Bash", map[string]string{"command": item.Command}
 	case "fileChange":
 		name, input = "apply_patch", map[string]any{"changes": item.Changes}
+	case "imageGeneration":
+		name, input = "image_generation", map[string]any{}
 	case "webSearch":
 		name, input = "WebSearch", map[string]string{"query": item.Query}
 	default:

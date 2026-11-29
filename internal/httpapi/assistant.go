@@ -624,6 +624,13 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				}
 				system := assistantSystemPromptForRequest(req, approvalMode)
 				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine)
+				if turnEngine == assistantEngineCodex {
+					if req.workspaceMode {
+						phasePrompt = "用户要求生图且当前有 image_gen 工具时，调用生图模型。将工具本轮实际生成的图片复制到当前工作区，用 workbench_publish_artifact 的相对 path 交付图片。\n" + phasePrompt
+					} else {
+						phasePrompt = "用户要求生图时，用 workbench_workspace_open 进入 Docker 工作区，在里面生成并交付。\n" + phasePrompt
+					}
+				}
 				projectCredentialNote := projectCredentialNotes.changes
 				if !resume && projectCredentialNote == "" {
 					projectCredentialNote = projectCredentialNotes.initial

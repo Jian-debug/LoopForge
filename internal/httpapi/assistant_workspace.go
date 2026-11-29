@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	pathpkg "path"
+	"path/filepath"
 	"strings"
 
 	"agentflow/internal/application"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/mcpserver"
+	"agentflow/internal/runtime"
 )
 
 type mainBotWorkspaceKey struct{}
@@ -236,7 +238,7 @@ var workspaceAttachmentTypes = map[string]string{
 	".json": "application/json", ".xml": "application/xml",
 }
 
-// attachWorkspaceFile hands a workspace text file to the user as an
+// attachWorkspaceFile hands a workspace file to the user as an
 // attachment of this turn's reply: the user cannot reach the execution
 // machine, so a workspace path or localhost link opens nothing for them.
 func (h *agentToolGateway) attachWorkspaceFile(ctx context.Context, s *AgentToolSession, args map[string]any) (string, error) {
@@ -246,6 +248,9 @@ func (h *agentToolGateway) attachWorkspaceFile(ctx context.Context, s *AgentTool
 	}
 	raw, _ := args["path"].(string)
 	rel := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(raw), "file://"), "/workspace/")
+	if filepath.IsAbs(rel) {
+		rel = filepath.ToSlash(strings.TrimPrefix(rel, filepath.VolumeName(rel)))
+	}
 	if marker := "/" + runID + "/"; runID != "" && pathpkg.IsAbs(rel) && strings.Contains(rel, marker) {
 		rel = rel[strings.LastIndex(rel, marker)+len(marker):]
 	}
@@ -254,10 +259,15 @@ func (h *agentToolGateway) attachWorkspaceFile(ctx context.Context, s *AgentTool
 	}
 	name := pathpkg.Base(strings.ReplaceAll(rel, "\\", "/"))
 	mimeType := workspaceAttachmentTypes[strings.ToLower(pathpkg.Ext(name))]
-	if mimeType == "" {
-		return "", fmt.Errorf("path 只能是文本文件（html、md、txt、log、py、csv、yaml、json、xml）；要给用户看页面效果，用 workbench_browser_screenshot 截图")
+	query := map[string]string{"path": rel}
+	if imageType := runtime.WorkspaceImageMIME(name); imageType != "" {
+		mimeType = imageType
+		query["format"] = "image"
 	}
-	result, err := (mcpserver.LocalInvoker{Handler: h.api}).Invoke(ctx, application.Operation{Method: "GET", Path: "/api/runs/{id}/workspace/file"}, mcpserver.ToolInput{Path: map[string]string{"id": runID}, Query: map[string]string{"path": rel}})
+	if mimeType == "" {
+		return "", fmt.Errorf("不支持该附件格式，可发布工作区文本文件或 PNG、JPEG 图片")
+	}
+	result, err := (mcpserver.LocalInvoker{Handler: h.api}).Invoke(ctx, application.Operation{Method: "GET", Path: "/api/runs/{id}/workspace/file"}, mcpserver.ToolInput{Path: map[string]string{"id": runID}, Query: query})
 	if err != nil {
 		return "", err
 	}
@@ -266,14 +276,23 @@ func (h *agentToolGateway) attachWorkspaceFile(ctx context.Context, s *AgentTool
 	}
 	var file struct {
 		Content string `json:"content"`
+		Image   []byte `json:"image"`
 	}
 	if err := json.Unmarshal(result.Body, &file); err != nil {
 		return "", err
 	}
-	// Same redaction as any tool result, without its length cap.
-	content := redactAuthorizationValues(redactAssistantSecrets(file.Content, s.User))
+	var data []byte
+	if query["format"] == "image" {
+		if err := runtime.ValidateWorkspaceImage(name, file.Image); err != nil {
+			return "", err
+		}
+		data = file.Image
+	} else {
+		// Same redaction as any text tool result, without its length cap.
+		data = []byte(redactAuthorizationValues(redactAssistantSecrets(file.Content, s.User)))
+	}
 	_, deliverable := ctx.Value(roleDeliverableKey{}).(bool)
-	if err := s.addReplyFile(name, mimeType, []byte(content), !deliverable); err != nil {
+	if err := s.addReplyFile(name, mimeType, data, !deliverable); err != nil {
 		return "", err
 	}
 	out, _ := json.Marshal(map[string]any{"attached": name, "notice": "已附在本轮回复里，用户可在对话和产物栏打开；回复里提文件名即可，不要再给路径。"})

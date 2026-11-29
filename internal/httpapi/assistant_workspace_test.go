@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,6 +157,22 @@ func TestMainBotAttachesWorkspaceFilesToReply(t *testing.T) {
 	saved := saveAgentReplyFiles(owner.ID, files, s.ProjectID)
 	if len(saved) != 3 {
 		t.Fatalf("saved=%+v", saved)
+	}
+	var img bytes.Buffer
+	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	write("beach.png", img.String())
+	if _, err := attach(s, "beach.png"); err != nil {
+		t.Fatal(err)
+	}
+	pictures := s.takeReplyFiles()
+	if len(pictures) != 1 || pictures[0].MimeType != "image/png" || !bytes.Equal(pictures[0].Data, img.Bytes()) {
+		t.Fatal("published PNG changed")
+	}
+	write("fake.jpg", img.String())
+	if _, err := attach(s, "fake.jpg"); err == nil {
+		t.Fatal("accepted PNG renamed to JPEG")
 	}
 	record, _, err := loadWorkbenchAttachment(owner.ID, saved[0].ID)
 	if err != nil || record.ProjectID != s.ProjectID || record.MimeType != "text/html" || record.Name != "demo.html" {

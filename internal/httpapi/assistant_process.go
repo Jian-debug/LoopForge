@@ -153,6 +153,14 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			if request.Sandbox == nil || !domain.ConversationSandboxDriver(request.Sandbox.Profile.Driver) {
 				return "", fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")
 			}
+			if request.Sandbox.Profile.Driver == domain.SandboxDriverDocker && command.Provider == "codex" {
+				// The workspace profile is trusted here. Platform turns keep the guarded
+				// app-server configuration and never receive the native image tool.
+				if i := slices.Index(command.Argv, "features.image_generation=false"); i > 0 && command.Argv[i-1] == "-c" {
+					command.Argv = slices.Clone(command.Argv)
+					command.Argv[i] = "features.image_generation=true"
+				}
+			}
 			if len(s.projectCredentialIDs) > 0 {
 				project, ok := h.repo.Project(s.ProjectID)
 				platformAdmin := h.repo.IsPlatformAdmin(s.User.LoginName)
