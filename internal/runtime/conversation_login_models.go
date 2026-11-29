@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -41,6 +42,17 @@ func DiscoverRunnerLoginModels(ctx context.Context, provider, binary string) ([]
 	}
 	home := filepath.Join(root, "home")
 	env := map[string]string{"NO_COLOR": "1", "CI": "1"}
+	if goruntime.GOOS == "windows" {
+		// Native CLIs use USERPROFILE and AppData to find their account and cache.
+		env["USERPROFILE"] = home
+		for key, rel := range map[string]string{"APPDATA": "AppData/Roaming", "LOCALAPPDATA": "AppData/Local", "TEMP": "tmp", "TMP": "tmp"} {
+			dir := filepath.Join(home, filepath.FromSlash(rel))
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return nil, fmt.Errorf("无法创建模型查询目录")
+			}
+			env[key] = dir
+		}
+	}
 	if login.configEnv != "" {
 		env[login.configEnv] = filepath.Join(home, login.dir)
 	}
