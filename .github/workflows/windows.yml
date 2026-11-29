@@ -66,6 +66,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:GOOS = 'linux'
           try {
+            go build -o (Join-Path (Split-Path $env:LOOPFORGE_TEST_RUNNER_BINARY) 'agentflow-runner-linux-amd64') ./cmd/agentflow-runner
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             go build -o $env:LOOPFORGE_TEST_LINUX_GATE_BINARY ./cmd/agentflow-gate-mcp
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Remove-Item Env:GOOS }

@@ -1,7 +1,7 @@
 """Run actual Windows Runner tasks in a local Linux Docker daemon.
 
 Prerequisites: Docker Desktop/another local Linux daemon, Go, Node.js, Git for
-Windows, and the three helper paths used by test-windows-runner-lifecycle.py.
+Windows, and the binary paths used by test-windows-runner-lifecycle.py.
 The default fixture image installs a pinned real Codex CLI. Model responses use
 an in-process, zero-cost gateway; no provider account or real key is used.
 
@@ -202,6 +202,7 @@ class WindowsDockerRunnerTest(fixture.WindowsRunnerLifecycleTest):
         self.workspace.mkdir(parents=True)
         shutil.copy2(self.source_gate, self.binary.with_name("agentflow-gate-mcp.exe"))
         shutil.copy2(self.source_linux_gate, self.binary.with_name("agentflow-gate-mcp-linux-" + self.arch))
+        shutil.copy2(self.source_linux_runner, self.binary.with_name("agentflow-runner-linux-" + self.arch))
         self.gateway = ModelGateway()
         self.gateway_worker = threading.Thread(target=self.gateway.serve_forever, daemon=True)
         self.gateway_worker.start()

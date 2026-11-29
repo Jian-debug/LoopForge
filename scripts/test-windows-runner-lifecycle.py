@@ -292,6 +292,10 @@ class WindowsRunnerLifecycleTest(unittest.TestCase):
         if not cls.source_gate.is_file():
             raise RuntimeError("set LOOPFORGE_TEST_GATE_BINARY to a compiled Windows agentflow-gate-mcp.exe")
         cls.arch = (os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ["PROCESSOR_ARCHITECTURE"]).lower()
+        linux_runner = os.environ.get("LOOPFORGE_TEST_LINUX_RUNNER_BINARY")
+        cls.source_linux_runner = Path(linux_runner) if linux_runner else cls.source_binary.with_name("agentflow-runner-linux-" + cls.arch)
+        if not cls.source_linux_runner.is_file():
+            raise RuntimeError("missing Linux runner companion for Docker Git/MCP")
         linux_gate = os.environ.get("LOOPFORGE_TEST_LINUX_GATE_BINARY")
         cls.source_linux_gate = Path(linux_gate) if linux_gate else cls.source_gate.with_name("agentflow-gate-mcp-linux-" + cls.arch)
         if not cls.source_linux_gate.is_file() or not cls.source_linux_gate.read_bytes().startswith(b"\x7fELF"):
@@ -669,6 +673,7 @@ console.error("EXPECTED_NATIVE_FAILURE"); process.exit(7);
             ("windows", "agentflow-runner"): self.source_binary.read_bytes(),
             ("windows", "agentflow-gate-mcp"): self.source_gate.read_bytes(),
             ("linux", "agentflow-gate-mcp"): self.source_linux_gate.read_bytes(),
+            ("linux", "agentflow-runner"): self.source_linux_runner.read_bytes(),
         }
         sentinel = self.workspace / "user-work.txt"
         sentinel.write_text("retain the user's workspace", encoding="utf-8")
@@ -771,6 +776,7 @@ console.log("INSTALLED_UPDATE_RESUMED");
             ("windows", "agentflow-runner"): self.source_binary.read_bytes(),
             ("windows", "agentflow-gate-mcp"): self.source_gate.read_bytes(),
             ("linux", "agentflow-gate-mcp"): self.source_linux_gate.read_bytes(),
+            ("linux", "agentflow-runner"): self.source_linux_runner.read_bytes(),
         }
         sentinel = self.workspace / "retained-on-rebind.txt"
         sentinel.write_text("identity and workspace survive session renewal", encoding="utf-8")
@@ -867,6 +873,7 @@ console.log("REBOUND_TASK_EXECUTED");
             ("windows", "agentflow-runner"): self.source_binary.read_bytes(),
             ("windows", "agentflow-gate-mcp"): self.source_gate.read_bytes(),
             ("linux", "agentflow-gate-mcp"): self.source_linux_gate.read_bytes(),
+            ("linux", "agentflow-runner"): self.source_linux_runner.read_bytes(),
         }
         self.server.registration_delay = 6
         self.server.registration_status = 401
@@ -887,6 +894,7 @@ console.log("REBOUND_TASK_EXECUTED");
             ("windows", "agentflow-runner"): self.source_binary.read_bytes(),
             ("windows", "agentflow-gate-mcp"): self.source_gate.read_bytes(),
             ("linux", "agentflow-gate-mcp"): self.source_linux_gate.read_bytes(),
+            ("linux", "agentflow-runner"): self.source_linux_runner.read_bytes(),
         }
         self.run_installer(
             powershell, install, "-ServerUrl", "http://127.0.0.1:%d/api" % self.server.server_port,
