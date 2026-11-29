@@ -136,6 +136,14 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
               : "正在加载执行机器"
         }
         actions={[
+          ...(!chat.session && chat.projectId && chat.machines?.some((row) =>
+            row.ownerUserId === chat.user?.id && row.supportsConversation && !row.canUseInConversation
+          ) ? [{
+            id: "personal-machines",
+            label: "在个人对话中使用我的机器",
+            icon: "user",
+            onSelect: () => chat.selectProject(""),
+          }] : []),
           {
             id: "refresh-machines",
             label: chat.machineError ? "重新加载" : "刷新机器列表",

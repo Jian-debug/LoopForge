@@ -14,9 +14,9 @@ func (d *deps) conversationSandboxChoice(s domain.AssistantSession, userID int64
 	}
 	target := s.Execution()
 	runner, ok := d.repo.Runner(target.RunnerID)
-	if !ok || target.Pool != domain.ExecutionModeRunner || userID <= 0 || s.Shared || s.RunID != "" || s.ProjectID == "" ||
+	if !ok || target.Pool != domain.ExecutionModeRunner || userID <= 0 || s.Shared || s.RunID != "" ||
 		runner.OwnerUserID != userID || runner.OS != "windows" || !d.repo.CanUseConversationRunner(runner, s.ProjectID, userID) {
-		return domain.SandboxProfile{}, fmt.Errorf("本机直接运行需要在个人项目对话中选择自己的 Windows 执行机器")
+		return domain.SandboxProfile{}, fmt.Errorf("本机直接运行需要在自己的对话中选择自己的 Windows 执行机器")
 	}
 	return domain.DirectRunnerSandbox(runner.ID), nil
 }
@@ -46,8 +46,8 @@ func (h *assistantHandlers) sessionSandbox(c *gin.Context) {
 		return
 	}
 	s, ok := h.repo.AssistantSession(ownerID, c.Param("id"))
-	if !ok || s.ProjectID == "" || s.Shared || s.RunID != "" {
-		c.JSON(403, gin.H{"error": "仅普通项目会话可以选择运行环境"})
+	if !ok || s.Shared || s.RunID != "" || (s.ProjectID == "" && s.UserID != u.ID) {
+		c.JSON(403, gin.H{"error": "仅个人对话或普通项目会话可以选择运行环境"})
 		return
 	}
 	var body struct {

@@ -41,6 +41,20 @@ describe("conversation environment selection", () => {
       .toEqual([["", "由 Agent 选择"], ["runner-local", "本机直接运行"], ["generic-docker", "Docker 容器"]]);
   });
 
+  test("personal Windows chat offers direct execution without exposing private sandboxes", async () => {
+    const select = vi.fn();
+    render(<SandboxPicker chat={{ projectId: "", projects: [], windowsWorkspace: true,
+      sandboxes: [{ id: "private", name: "Private", driver: "docker" }], selectSandbox: select,
+    }} />);
+    const user = userEvent.setup();
+    const trigger = screen.getByRole("button", { name: /^运行环境/ });
+    trigger.getBoundingClientRect = () => ({top:500,bottom:528,left:200,right:450,width:250,height:28});
+    await user.click(trigger);
+    expect(screen.queryByText("Private")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /^本机直接运行/ }));
+    expect(select).toHaveBeenCalledWith("runner-local");
+  });
+
   test("lists native sandboxes after the Docker ones", () => {
     const rows = [{ id: "light", name: "轻量沙箱", projectId: "p", driver: "native" }, ...sandboxes];
     const options = conversationSandboxOptions(rows, project, "");

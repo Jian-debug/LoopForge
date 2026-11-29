@@ -22,7 +22,7 @@ function sandboxKind(sandbox) {
 
 export function conversationSandboxOptions(sandboxes, project, selected = "", windowsWorkspace = false) {
   const available = (sandboxes || [])
-    .filter((s) => (s.projectId === project?.id || s.shared) && (!windowsWorkspace || sandboxKind(s) === "docker"))
+    .filter((s) => ((project && s.projectId === project.id) || s.shared) && (!windowsWorkspace || sandboxKind(s) === "docker"))
     .sort((a, b) => SANDBOX_KINDS.indexOf(sandboxKind(a)) - SANDBOX_KINDS.indexOf(sandboxKind(b)));
   const options = [
     { value: "", label: "由 Agent 选择" },
@@ -50,7 +50,7 @@ export default function SandboxPicker({ chat, onCreate }) {
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
-  if (!chat.projectId) return null;
+  if (!chat.projectId && !chat.windowsWorkspace) return null;
   if (chat.sandboxLocked) {
     return (
       <span
@@ -106,7 +106,7 @@ export default function SandboxPicker({ chat, onCreate }) {
         anchorRef={trigger}
         searchable
         actions={
-          onCreate
+          onCreate && chat.projectId
             ? [
                 {
                   id: "new-sandbox",

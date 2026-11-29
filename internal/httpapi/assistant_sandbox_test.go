@@ -59,6 +59,10 @@ func TestConversationDirectSandboxRequiresOwnersExplicitChoice(t *testing.T) {
 	if h.conversationProfileAllowed(profile, session, user.ID) {
 		t.Fatal("accepted without explicit preference")
 	}
+	session.ProjectID = ""
+	if _, err := h.conversationSandboxChoice(session, user.ID, domain.DirectRunnerSandboxID); err != nil {
+		t.Fatalf("personal chat on own Windows runner: %v", err)
+	}
 	session.SandboxProfileID = profile.ID
 	if !h.conversationProfileAllowed(profile, session, user.ID) {
 		t.Fatal("rejected owner")
