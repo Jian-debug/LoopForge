@@ -259,6 +259,16 @@ func ConversationSandboxDriver(driver string) bool {
 	}
 }
 
+const DirectRunnerSandboxID = "runner-local"
+
+func DirectRunnerSandbox(runnerID string) SandboxProfile {
+	return SandboxProfile{ID: DirectRunnerSandboxID, Name: "本机直接运行", Driver: SandboxDriverLocal, DirectRunnerID: runnerID}
+}
+
+func (p SandboxProfile) SupportsConversation(runnerID string) bool {
+	return ConversationSandboxDriver(p.Driver) || (p.Driver == SandboxDriverLocal && p.ID == DirectRunnerSandboxID && runnerID != "" && p.DirectRunnerID == runnerID)
+}
+
 // ValidateFrozenSandbox validates settings carried by a frozen run or task.
 // Historical local snapshots without an explicit machine binding stay disabled.
 func ValidateFrozenSandbox(profile SandboxProfile, runnerID string) error {

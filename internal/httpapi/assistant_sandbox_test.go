@@ -44,6 +44,34 @@ func chatSandboxFixture(t *testing.T) (*assistantHandlers, domain.User, *AgentTo
 	return h, user, s
 }
 
+func TestConversationDirectSandboxRequiresOwnersExplicitChoice(t *testing.T) {
+	h, user, tool := chatSandboxFixture(t)
+	runner := domain.Runner{ID: "windows", OS: "windows", OwnerUserID: user.ID}
+	if err := h.repo.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	session, _ := h.repo.AssistantSession(user.ID, tool.ChatSessionID)
+	session.ExecutionTarget = &domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: runner.ID}
+	profile, err := h.conversationSandboxChoice(session, user.ID, domain.DirectRunnerSandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.conversationProfileAllowed(profile, session, user.ID) {
+		t.Fatal("accepted without explicit preference")
+	}
+	session.SandboxProfileID = profile.ID
+	if !h.conversationProfileAllowed(profile, session, user.ID) {
+		t.Fatal("rejected owner")
+	}
+	if h.conversationProfileAllowed(profile, session, user.ID+1) {
+		t.Fatal("accepted another speaker")
+	}
+	session.ExecutionTarget.RunnerID = "different"
+	if h.conversationProfileAllowed(profile, session, user.ID) {
+		t.Fatal("accepted another machine")
+	}
+}
+
 func TestConversationSandboxSelectionFreezesIndependentWorkspace(t *testing.T) {
 	h, user, s := chatSandboxFixture(t)
 	gateway := agentToolGateway{deps: h.deps}

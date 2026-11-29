@@ -397,7 +397,7 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			conv.SandboxProfileID = existing.SandboxProfileID
 		}
 		if existing.ID == "" && conv.SandboxProfileID != "" {
-			profile, err := h.repo.ConversationSandbox(conv.ProjectID, conv.SandboxProfileID)
+			profile, err := h.conversationSandboxChoice(conv, current.ID, conv.SandboxProfileID)
 			if err != nil {
 				c.JSON(400, gin.H{"error": err.Error()})
 				return

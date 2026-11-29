@@ -628,7 +628,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					if req.workspaceMode {
 						phasePrompt = "用户要求生图且当前有 image_gen 工具时，调用生图模型。将工具本轮实际生成的图片复制到当前工作区，用 workbench_publish_artifact 的相对 path 交付图片。\n" + phasePrompt
 					} else {
-						phasePrompt = "用户要求生图时，用 workbench_workspace_open 进入 Docker 工作区，在里面生成并交付。\n" + phasePrompt
+						phasePrompt = "用户要求生图时，用 workbench_workspace_open 进入对话所选的工作区，在里面生成并交付。\n" + phasePrompt
 					}
 				}
 				projectCredentialNote := projectCredentialNotes.changes
@@ -665,7 +665,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				}
 				cliReq := assistantCLIRequest{Executor: req.Executor, Prompt: phasePrompt, Model: cliModel, Effort: req.Effort, SessionID: cliSessionID, Resume: resume, UserID: u.ID, Native: true, MCPConfig: mcp, Settings: settings, SystemPrompt: system, SessionRoot: cliRoot, RunnerLogin: runnerLogin, OnUsage: func(usage domain.TokenUsage) {
 					turnUsage.add(domain.PriceScheduleExecutionUsage(replyModel, usage))
-				}, Workspace: req.workspaceMode, RemoteBinary: req.workspaceMode || toolSession.ExecutionRunnerID != "", Execute: h.conversationExecutor(toolSession, cliRoot)}
+				}, Workspace: req.workspaceMode, DirectWorkspace: req.workspaceMode && toolSession.SandboxProfileID == domain.DirectRunnerSandboxID, RemoteBinary: req.workspaceMode || toolSession.ExecutionRunnerID != "", Execute: h.conversationExecutor(toolSession, cliRoot)}
 				cliReq.ImageInput = conversationHasImageAttachments(req)
 				// Mode handoffs resume a journal which already has the user turn.
 				if switches == 0 || !resume {
@@ -1616,7 +1616,7 @@ func stripAssistantSecretValue(value any) {
 }
 
 type assistantCLIRequest struct {
-	Workspace                                      bool
+	Workspace, DirectWorkspace                     bool
 	Execute                                        func(context.Context, string, runtime.CommandSpec, runtime.RunCredentials, runtime.EventSink) (string, error)
 	RemoteBinary, RunnerLogin                      bool
 	Prompt, Model, Effort, SessionID, SystemPrompt string
@@ -1699,7 +1699,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 		Bin: bin, Root: root, Config: config, Prompt: req.Prompt, Model: engineModel, Effort: req.Effort,
 		SessionID: sessionID, Resume: req.Resume, SystemPrompt: req.SystemPrompt,
 		ReviewOnly: req.ReviewOnly, ReportOnly: req.ReportOnly,
-		Workspace: req.Workspace, RunnerLogin: req.RunnerLogin, ImagePaths: req.ImagePaths, ImageInput: req.ImageInput,
+		Workspace: req.Workspace, DirectWorkspace: req.DirectWorkspace, RunnerLogin: req.RunnerLogin, ImagePaths: req.ImagePaths, ImageInput: req.ImageInput,
 	}
 	switch engine {
 	case assistantEngineClaude:

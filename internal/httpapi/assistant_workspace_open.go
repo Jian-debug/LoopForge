@@ -482,7 +482,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		reuse := false
 		if s.workspaceRunID != "" {
 			run, ok := h.repo.RunState(s.workspaceRunID)
-			if ok && conversationMayBind(conv, run, s.ProjectID) && (wanted == "" || h.workspaceSandboxIDsMatch(wanted, run.WorkflowSnapshot.SandboxProfileID) || !run.IsWorkspace() && choice.SandboxID == "") {
+			if ok && conversationMayBind(conv, run, s.ProjectID) && (run.WorkflowSnapshot.SandboxProfileID != domain.DirectRunnerSandboxID || wanted == domain.DirectRunnerSandboxID) && (wanted == "" || h.workspaceSandboxIDsMatch(wanted, run.WorkflowSnapshot.SandboxProfileID) || !run.IsWorkspace() && choice.SandboxID == "") {
 				binding.Run, reuse = run, true
 			}
 		}
@@ -516,7 +516,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		convMachine := h.executionMachineLabel(conv.Execution().RunnerID)
 		return binding, fmt.Errorf("工作区 %s 位于%s，与当前对话绑定的%s不在同一执行机器上；如需直接操作该工作区，请在「%s」下新建对话后再接入", binding.Run.ID, srcMachine, convMachine, srcMachine)
 	}
-	if snapshot := binding.Run.WorkflowSnapshot.SandboxSnapshot; snapshot != nil && !domain.ConversationSandboxDriver(snapshot.Profile.Driver) {
+	if snapshot := binding.Run.WorkflowSnapshot.SandboxSnapshot; snapshot != nil && !h.conversationProfileAllowed(snapshot.Profile, conv, s.UserID) {
 		return binding, fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱（工作区 %s 使用的是 %s）", binding.Run.ID, snapshot.Profile.Driver)
 	}
 	if binding.Run.ID == s.workspaceRunID {
@@ -581,7 +581,10 @@ func (h *agentToolGateway) workspaceSandboxIDsMatch(a, b string) bool {
 }
 
 func (h *agentToolGateway) startConversationWorkspace(s *AgentToolSession, conv domain.AssistantSession, sandboxID string) (domain.Run, error) {
-	sandbox, err := h.repo.ResolveConversationSandbox(s.ProjectID, sandboxID)
+	if sandboxID == domain.DirectRunnerSandboxID && (s.SandboxProfileID != sandboxID || conv.SandboxProfileID != sandboxID || s.UserID != conv.UserID) {
+		return domain.Run{}, fmt.Errorf("请先在对话中选择本机直接运行")
+	}
+	sandbox, err := h.conversationSandboxChoice(conv, s.UserID, sandboxID)
 	if err != nil {
 		return domain.Run{}, err
 	}
@@ -590,7 +593,11 @@ func (h *agentToolGateway) startConversationWorkspace(s *AgentToolSession, conv 
 	}
 	title := "对话工作区：" + truncateRunes(sandbox.Name, 80)
 	target := conv.Execution()
-	return h.engine.StartConversationWorkspace(title, domain.TelemetryContext{
+	var direct *domain.SandboxProfile
+	if sandbox.Driver == domain.SandboxDriverLocal {
+		direct = &sandbox
+	}
+	return h.engine.StartConversationWorkspace(title, domain.TelemetryContext{DispatchSandbox: direct,
 		ProjectID: s.ProjectID, ResponsibleUserID: s.UserID,
 		ExecutionPinned: true, ExecutionMode: target.Pool, ExecutionRunnerID: target.RunnerID,
 	}, sandbox.ID)

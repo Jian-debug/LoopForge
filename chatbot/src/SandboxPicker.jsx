@@ -6,6 +6,7 @@ import "./sandbox-picker.css";
 const SANDBOX_KINDS = ["docker", "native"];
 const SANDBOX_KIND_LABELS = {
   docker: "Docker",
+  local: "在所选 Windows 执行机的工作目录中运行",
   native: "系统轻量隔离",
 };
 
@@ -19,15 +20,16 @@ function sandboxKind(sandbox) {
   return !sandbox.driver || sandbox.driver === "docker" ? "docker" : "native";
 }
 
-export function conversationSandboxOptions(sandboxes, project, selected = "") {
+export function conversationSandboxOptions(sandboxes, project, selected = "", windowsWorkspace = false) {
   const available = (sandboxes || [])
-    .filter((s) => s.projectId === project?.id || s.shared)
+    .filter((s) => (s.projectId === project?.id || s.shared) && (!windowsWorkspace || sandboxKind(s) === "docker"))
     .sort((a, b) => SANDBOX_KINDS.indexOf(sandboxKind(a)) - SANDBOX_KINDS.indexOf(sandboxKind(b)));
   const options = [
     { value: "", label: "由 Agent 选择" },
-    ...available.map((s) => ({ value: s.id, label: s.name || s.id, kind: sandboxKind(s) })),
+    ...(windowsWorkspace ? [{ value: "runner-local", label: "本机直接运行", kind: "local" }] : []),
+    ...available.map((s) => ({ value: s.id, label: windowsWorkspace && s.id === "generic-docker" ? "Docker 容器" : s.name || s.id, kind: sandboxKind(s) })),
   ];
-  if (selected && !available.some((s) => s.id === selected)) {
+  if (selected && !options.some((o) => o.value === selected)) {
     options.push({
       value: selected,
       label: `环境已不可用 · ${selected}`,
@@ -65,6 +67,7 @@ export default function SandboxPicker({ chat, onCreate }) {
     chat.sandboxes,
     project,
     chat.sandboxProfileId,
+    chat.windowsWorkspace,
   );
   const label =
     options.find((o) => o.value === chat.sandboxProfileId)?.label ||

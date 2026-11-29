@@ -38,7 +38,7 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 			response.Code = domain.WorkspaceErrorConversationSetup
 			return response
 		}
-		if request.Sandbox == nil || !domain.ConversationSandboxDriver(request.Sandbox.Profile.Driver) {
+		if request.Sandbox == nil || !request.Sandbox.Profile.SupportsConversation(d.runnerID()) {
 			return domain.RunnerWorkspaceResponse{Status: 400, Code: domain.WorkspaceErrorConversationSetup, Error: "对话工作区只支持 Docker 或 native 沙箱"}
 		}
 	}
@@ -49,40 +49,41 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 		return domain.RunnerWorkspaceResponse{Status: 400, Code: domain.WorkspaceErrorConversationProcess, Error: "conversation control channel unavailable"}
 	}
 	var factory runtime.ConversationSandboxFactory
-	if request.RunID == "" {
-		factory = func(envCtx context.Context, _ string) (runtime.Sandbox, func(), error) {
-			var lease *managedcli.ClaimLease
-			var err error
-			var inventory managedcli.Inventory
-			if d.cfg.ManagedCLIRoot != "" {
-				lease, err = managedcli.BeginClaim(envCtx, d.cfg.ManagedCLIRoot)
-				if err == nil {
-					inventory, err = managedcli.ReadInventory(d.cfg.ManagedCLIRoot)
-				}
-				if err != nil {
-					_ = lease.Close()
-					return nil, nil, err
-				}
+	hostCLI := func(envCtx context.Context, _ string) (runtime.Sandbox, func(), error) {
+		var lease *managedcli.ClaimLease
+		var err error
+		var inventory managedcli.Inventory
+		if d.cfg.ManagedCLIRoot != "" {
+			lease, err = managedcli.BeginClaim(envCtx, d.cfg.ManagedCLIRoot)
+			if err == nil {
+				inventory, err = managedcli.ReadInventory(d.cfg.ManagedCLIRoot)
 			}
-			release := func() { _ = lease.Close() }
-			provider := req.Command.Provider
-			binary := strings.TrimSpace(d.cfg.ExtraBinaries[provider])
-			if binary == "" {
-				binary, _ = inventory.BinaryFor(provider)
+			if err != nil {
+				_ = lease.Close()
+				return nil, nil, err
 			}
-			if binary == "" {
-				binary, _ = providerBinaryPath(d.currentRuntimes(), provider)
-			}
-			if binary == "" {
-				binary, _ = lookupCLI(defaultProviderBinary(provider))
-			}
-			if binary == "" {
-				release()
-				return nil, nil, fmt.Errorf("执行机器未安装 CLI %s", provider)
-			}
-			req.Command.Argv[0] = binary
-			return nil, release, nil
 		}
+		release := func() { _ = lease.Close() }
+		provider := req.Command.Provider
+		binary := strings.TrimSpace(d.cfg.ExtraBinaries[provider])
+		if binary == "" {
+			binary, _ = inventory.BinaryFor(provider)
+		}
+		if binary == "" {
+			binary, _ = providerBinaryPath(d.currentRuntimes(), provider)
+		}
+		if binary == "" {
+			binary, _ = lookupCLI(defaultProviderBinary(provider))
+		}
+		if binary == "" {
+			release()
+			return nil, nil, fmt.Errorf("执行机器未安装 CLI %s", provider)
+		}
+		req.Command.Argv[0] = binary
+		return nil, release, nil
+	}
+	if request.RunID == "" {
+		factory = hostCLI
 	} else {
 		factory = func(envCtx context.Context, nativeRoot string) (runtime.Sandbox, func(), error) {
 			gate := d.requestGate(request)
@@ -116,6 +117,14 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 			gate.Unlock()
 			gate.RLock()
 			finish := onceRelease(release, gate.RUnlock)
+			if request.Sandbox.Profile.Driver == domain.SandboxDriverLocal {
+				_, releaseCLI, err := hostCLI(envCtx, nativeRoot)
+				if err != nil {
+					finish()
+					return nil, nil, err
+				}
+				return sb, onceRelease(finish, releaseCLI), nil
+			}
 			return sb, finish, nil
 		}
 	}

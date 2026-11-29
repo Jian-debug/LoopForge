@@ -1587,6 +1587,7 @@ export function useChat() {
   async function bindExecutionMachine(runnerId) {
     if (submittingRef.current || executionLocked(sessionRef.current)) throw new Error("会话执行机器已固定，请新建对话。");
     if (currentId.current && !sessionRef.current) throw new Error("会话仍在加载，请稍后选择。");
+    if (!currentId.current && sandboxProfileId === "runner-local" && runnerId !== executionMachines.defaultRunnerId) setSandboxProfileId("");
     return {runnerId};
   }
   async function selectSandbox(id) {
@@ -1681,6 +1682,7 @@ export function useChat() {
     projects,
     sandboxes,
     sandboxProfileId: activeId ? session?.sandboxProfileId || "" : sandboxProfileId,
+    windowsWorkspace: !!runner && runner.os === "windows" && (!session || session.userId === user?.id) && !session?.shared && !session?.runId,
     sandboxLocked: !!session?.runId,
     sandboxBusy,
     workspaceSandbox: workspaceSandbox || null,

@@ -207,7 +207,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	case executionContext.DispatchSandbox != nil:
 		profile = *executionContext.DispatchSandbox
 		executionContext.DispatchSandbox = nil
-		if workspace || workspaceSandboxID != "" || !executionContext.ExecutionPinned || executionContext.ExecutionRunnerID == "" {
+		if workspaceSandboxID != "" || !executionContext.ExecutionPinned || executionContext.ExecutionRunnerID == "" {
 			return domain.Run{}, fmt.Errorf("须为独立的 SOP 运行选择执行机器")
 		}
 		if err := domain.ValidateFrozenSandbox(profile, executionContext.ExecutionRunnerID); err != nil {

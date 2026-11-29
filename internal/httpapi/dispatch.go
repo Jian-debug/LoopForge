@@ -124,7 +124,8 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		switch req.SandboxDriver {
 		case domain.SandboxDriverLocal:
-			dispatchSandbox = &domain.SandboxProfile{ID: "runner-local", Name: "本机直接运行", Driver: domain.SandboxDriverLocal, DirectRunnerID: runner.ID}
+			profile := domain.DirectRunnerSandbox(runner.ID)
+			dispatchSandbox = &profile
 		case domain.SandboxDriverDocker:
 			wf, _ := d.repo.Workflow(workflowID)
 			profile, ok := d.repo.Sandbox(wf.SandboxProfileID)

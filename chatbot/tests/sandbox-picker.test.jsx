@@ -35,6 +35,12 @@ describe("conversation environment selection", () => {
     expect(missing).toMatchObject({ value: "deleted", disabled: true });
   });
 
+  test("offers direct Windows execution alongside Docker and keeps Agent selection first", () => {
+    const rows = [{ id: "generic-docker", shared: true, driver: "docker" }, { id: "light", shared: true, driver: "native" }];
+    expect(conversationSandboxOptions(rows, project, "runner-local", true).map(({value, label}) => [value, label]))
+      .toEqual([["", "由 Agent 选择"], ["runner-local", "本机直接运行"], ["generic-docker", "Docker 容器"]]);
+  });
+
   test("lists native sandboxes after the Docker ones", () => {
     const rows = [{ id: "light", name: "轻量沙箱", projectId: "p", driver: "native" }, ...sandboxes];
     const options = conversationSandboxOptions(rows, project, "");

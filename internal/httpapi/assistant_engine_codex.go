@@ -31,6 +31,9 @@ func prepareAssistantCodexInvocation(o assistantEngineInvocationOpts) (assistant
 		return assistantCLIInvocation{}, err
 	}
 	argv := []string{o.Bin, "app-server", "-c", `web_search="disabled"`}
+	if o.DirectWorkspace {
+		argv = append(argv, "-c", `windows.sandbox="elevated"`)
+	}
 	for _, feature := range codexAssistantDisabledFeatures {
 		if o.Workspace && (feature == "shell_tool" || feature == "unified_exec" || feature == "apply_patch_freeform" || feature == "view_image") {
 			continue
@@ -198,7 +201,9 @@ func (s *codexAppServer) response(message codexRPCMessage) []string {
 		if s.opts.Model != "" {
 			params["model"] = s.opts.Model
 		}
-		if s.opts.Workspace {
+		if s.opts.DirectWorkspace {
+			params["sandbox"] = "workspace-write"
+		} else if s.opts.Workspace {
 			params["sandbox"] = "danger-full-access"
 		}
 		if s.resume != "" {

@@ -26,6 +26,9 @@ func ConfigureConversationSandbox(ctx context.Context, sandbox Sandbox, root str
 	if err = os.MkdirAll(filepath.Join(root, "ws"), 0700); err != nil {
 		return err
 	}
+	if _, ok := unwrapSandbox(sandbox).(*localSandbox); ok {
+		return os.MkdirAll(filepath.Join(root, "home"), 0700)
+	}
 	if p, ok := unwrapSandbox(sandbox).(*processSandbox); ok {
 		return configureProcessConversationSandbox(p, root)
 	}

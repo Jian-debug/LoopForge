@@ -15,7 +15,11 @@ import (
 // BeginAssistantGeneration, so a selection cannot race workspace creation.
 func (r *AssistantRepo) SetAssistantSessionSandbox(userID int64, id, sandboxID string) error {
 	return r.updateAssistantWorkspaceSettings(userID, id, func(s *domain.AssistantSession) error {
-		s.SandboxProfileID = strings.TrimSpace(sandboxID)
+		id := strings.TrimSpace(sandboxID)
+		if s.SandboxProfileID != id && (id == domain.DirectRunnerSandboxID || s.SandboxProfileID == domain.DirectRunnerSandboxID) {
+			s.RuntimeMode = domain.AssistantModePlatform
+		}
+		s.SandboxProfileID = id
 		return nil
 	})
 }

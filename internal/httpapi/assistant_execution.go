@@ -169,7 +169,7 @@ func (h *assistantHandlers) sessionMode(c *gin.Context) {
 			return
 		}
 		request, err := h.engine.TrustedWorkspaceRequest(runID, domain.RunnerWorkspaceRequest{})
-		if err != nil || request.Sandbox == nil || !domain.ConversationSandboxDriver(request.Sandbox.Profile.Driver) {
+		if err != nil || request.Sandbox == nil || !h.conversationProfileAllowed(request.Sandbox.Profile, saved, user.ID) {
 			c.JSON(409, gin.H{"error": "对话工作区只支持 Docker 或 native 沙箱"})
 			return
 		}

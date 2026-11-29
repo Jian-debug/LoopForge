@@ -611,7 +611,8 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: err}
 			}
 		}
-		if profile.Driver != domain.SandboxDriverDocker && profile.Driver != domain.SandboxDriverBwrap && profile.Driver != domain.SandboxDriverSeatbelt {
+		direct := profile.Driver == domain.SandboxDriverLocal && goruntime.GOOS == "windows" && profile.SupportsConversation(profile.DirectRunnerID) && len(factories) > 0 && factories[0] != nil
+		if !domain.ConversationSandboxDriver(profile.Driver) && !direct {
 			return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: errors.New("对话工作区只支持 Docker 或 native 沙箱")}
 		}
 		resolved := *spec
@@ -657,7 +658,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	command.AgentCLI.SystemPromptFile = conversationRemap(command.AgentCLI.SystemPromptFile, req.SourceRoot, root)
 	command.AgentCLI.PromptFile = conversationRemap(command.AgentCLI.PromptFile, req.SourceRoot, root)
 	command.WorkingDir = filepath.Join(root, "ws")
-	if spec != nil && spec.Profile.Driver == domain.SandboxDriverSeatbelt {
+	if spec != nil && (spec.Profile.Driver == domain.SandboxDriverSeatbelt || spec.Profile.Driver == domain.SandboxDriverLocal) {
 		// macOS seatbelt has no mount namespace to map <root>/ws onto the run
 		// workspace, so point the sandboxed CLI directly at the run workspace.
 		switch {
@@ -673,7 +674,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		}
 	}
 	command.OwnProcessGroup = true
-	if spec != nil {
+	if spec != nil && spec.Profile.Driver != domain.SandboxDriverLocal {
 		command.Argv[0] = conversationBinary(command.Provider)
 	}
 	if forward != nil && req.Token != "" {
@@ -714,7 +715,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 			return ConversationProcessResult{}, err
 		}
 	}
-	if spec != nil {
+	if spec != nil && spec.Profile.Driver != domain.SandboxDriverLocal {
 		binary, err := ensureConversationCLI(procCtx, sb, command.Provider, filepath.ToSlash(filepath.Join(executionRoot, "home")))
 		if err != nil {
 			return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: err}
@@ -1076,9 +1077,14 @@ func ConversationStdinPath(path, provider string) string {
 }
 
 func remapConversationStdin(data, source, root, workspace, provider string) string {
-	data = conversationRemap(data, ConversationStdinPath(source, provider), ConversationStdinPath(root, provider))
-	if workspace != "" {
-		data = conversationRemap(data, ConversationStdinPath(filepath.Join(root, "ws"), provider), ConversationStdinPath(workspace, provider))
+	if workspace != "" && source != "" {
+		// The API host and the runner may use different path separators.
+		for _, ws := range []string{filepath.Join(source, "ws"), source + "/ws", source + `\ws`} {
+			data = strings.ReplaceAll(data, ConversationStdinPath(ws, provider), ConversationStdinPath(workspace, provider))
+		}
+	}
+	if source != "" {
+		data = strings.ReplaceAll(data, ConversationStdinPath(source, provider), ConversationStdinPath(root, provider))
 	}
 	return data
 }

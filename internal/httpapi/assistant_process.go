@@ -150,10 +150,16 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			if err != nil {
 				return "", err
 			}
-			if request.Sandbox == nil || !domain.ConversationSandboxDriver(request.Sandbox.Profile.Driver) {
-				return "", fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")
+			if request.Sandbox == nil || !request.Sandbox.Profile.SupportsConversation(s.ExecutionRunnerID) {
+				return "", fmt.Errorf("当前工作区不支持所选执行机器")
 			}
-			if request.Sandbox.Profile.Driver == domain.SandboxDriverDocker && command.Provider == "codex" {
+			if request.Sandbox.Profile.Driver == domain.SandboxDriverLocal {
+				saved, ok := h.repo.AssistantSession(s.ChatOwnerID, s.ChatSessionID)
+				if !ok || !h.conversationProfileAllowed(request.Sandbox.Profile, saved, s.UserID) {
+					return "", fmt.Errorf("当前对话没有授权在这台机器直接运行")
+				}
+			}
+			if (request.Sandbox.Profile.Driver == domain.SandboxDriverDocker || request.Sandbox.Profile.Driver == domain.SandboxDriverLocal) && command.Provider == "codex" {
 				// The workspace profile is trusted here. Platform turns keep the guarded
 				// app-server configuration and never receive the native image tool.
 				if i := slices.Index(command.Argv, "features.image_generation=false"); i > 0 && command.Argv[i-1] == "-c" {
