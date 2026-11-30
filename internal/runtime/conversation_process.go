@@ -1088,6 +1088,11 @@ func ConversationStdinPath(path, provider string) string {
 }
 
 func remapConversationStdin(data, source, root, workspace, provider string) string {
+	// Plain stdin may also carry JSON lines. Match the source as sent, but
+	// insert slash paths on Windows. Codex frames encode native paths as JSON.
+	if provider != "codex" {
+		root, workspace = filepath.ToSlash(root), filepath.ToSlash(workspace)
+	}
 	if workspace != "" && source != "" {
 		// The API host and the runner may use different path separators.
 		for _, ws := range []string{filepath.Join(source, "ws"), source + "/ws", source + `\ws`} {
