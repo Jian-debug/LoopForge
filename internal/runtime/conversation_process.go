@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/managedcli"
 	"agentflow/internal/mcpserver"
 )
 
@@ -722,7 +723,14 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		}
 		command.Argv[0] = binary
 	}
-	if sb == nil {
+	var dshNode, dshEntry string
+	if command.Provider == AgentCLIDeepSeek && (spec == nil || spec.Profile.Driver == domain.SandboxDriverLocal) {
+		// The runner may report the npm package entrypoint instead of a native exe.
+		if filepath.IsAbs(command.Argv[0]) {
+			dshNode, dshEntry, _ = managedcli.WindowsNPMDSH(command.Argv[0])
+		}
+	}
+	if sb == nil && dshNode == "" {
 		var binary string
 		var lookupErr error
 		if goruntime.GOOS == "windows" && (command.Argv[0] == "sh" || command.Argv[0] == "bash") {
@@ -768,6 +776,9 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	command, err = bindCommand(procCtx, bindSandbox, bindWorkspace, command, req.Command.Credentials)
 	if err != nil {
 		return ConversationProcessResult{}, err
+	}
+	if dshNode != "" {
+		command.Argv = append([]string{dshNode, dshEntry}, command.Argv[1:]...)
 	}
 	command = WithCommandEnvironment(command, localEnv)
 	if command.Provider == AgentCLIZCode {
