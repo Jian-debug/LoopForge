@@ -81,9 +81,11 @@ test('manual LOOP start shows sandbox selection while admission is pending', asy
 test('issue dispatch shows sandbox selection until admission returns', async t=>{
   const app=await loadApp();t.after(app.close);
   app.evaluate(`state.data.workflows[0].autoSelectSandbox=true;state.data.issues[0].workflowId='flow-1'`);
-  const reply=Promise.withResolvers();
-  app.router.post('/api/issues/issue-1/dispatch',()=>reply.promise);
+  app.router.get('/api/runners?projectId=project-1',[]);
+  const reply=Promise.withResolvers(),admitted=Promise.withResolvers();
+  app.router.post('/api/issues/issue-1/dispatch',()=>{admitted.resolve();return reply.promise});
   const pending=app.evaluate(`dispatchIssueById('issue-1')`);
+  await Promise.race([admitted.promise,pending]);
   const notice=[...app.document.querySelectorAll('#toastContainer .toast-item')]
     .find(item=>item.querySelector('.toast-item-msg')?.textContent==='正在选择沙箱…');
   assert.ok(notice);
