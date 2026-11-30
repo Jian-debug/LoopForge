@@ -25,6 +25,8 @@ type compiledConfig struct {
 	// SystemPrompt is the agent-system.md body for providers that send it
 	// with the task.
 	SystemPrompt string
+
+	codexMCPHeaderEnv map[string]string
 }
 
 // managedBinding describes a role-scoped view of a platform-managed asset.
