@@ -20,6 +20,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/managedcli"
 	"agentflow/internal/procwatch"
 	"agentflow/internal/runtime"
 )
@@ -1034,6 +1035,11 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	}
 	var result execResult
 	command := prepared.Command
+	if command.Provider == runtime.AgentCLIDeepSeek && (sandbox == nil || task.Sandbox.Profile.Driver == domain.SandboxDriverLocal) {
+		if node, entry, ok := managedcli.WindowsNPMDSH(argv[0]); ok {
+			argv = append([]string{node, entry}, argv[1:]...)
+		}
+	}
 	command.Argv = argv
 	if sandbox != nil {
 		command = runtime.WithCommandEnvironment(command, commandEnv)

@@ -89,7 +89,11 @@ func extraSearchPaths() []string {
 // user-local installation directories.
 func lookupCLI(binary string) (string, bool) {
 	if goruntime.GOOS == "windows" {
-		return lookupWindowsCLI(binary)
+		if path, ok := lookupWindowsCLI(binary); ok {
+			return path, true
+		}
+		_, entry, ok := managedcli.WindowsNPMDSH(binary)
+		return entry, ok
 	}
 	if path, err := exec.LookPath(binary); err == nil && strings.TrimSpace(path) != "" {
 		return path, true
@@ -251,7 +255,11 @@ func builtinRuntimes() []domain.RunnerRuntime {
 func probeVersion(ctx context.Context, path string, flags []string, environments ...map[string]string) string {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, path, append(append([]string{}, flags...), "--version")...)
+	args := append(slices.Clone(flags), "--version")
+	if node, entry, ok := managedcli.WindowsNPMDSH(path); ok {
+		path, args = node, append([]string{entry}, args...)
+	}
+	cmd := exec.CommandContext(probeCtx, path, args...)
 	if len(environments) > 0 && len(environments[0]) > 0 {
 		cmd.Env = os.Environ()
 		for key, value := range environments[0] {
