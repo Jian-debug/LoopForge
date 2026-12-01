@@ -109,7 +109,7 @@ func WriteArtifactInput(workspace, rel, digest string, source io.Reader) error {
 	if err := base.Chmod(temp, 0o444); err != nil {
 		return err
 	}
-	return base.Rename(temp, target)
+	return publishArtifactInput(base, temp, target)
 }
 
 func copyArtifact(out io.Writer, source io.Reader, digest string) error {
