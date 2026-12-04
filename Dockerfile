@@ -64,7 +64,7 @@ ENV PATH="/app/bin:${PATH}"
 # An explicit LOOPFORGE_COMMIT wins. Otherwise read HEAD from the build context
 # so `docker build` stamps the same corner label as the release workflow.
 ARG LOOPFORGE_COMMIT=
-ARG LOOPFORGE_RELEASE_VERSION=
+ARG LOOPFORGE_RELEASE_VERSION=v0.4.3-local.1
 ARG LOOPFORGE_BUILD_DATE=
 ARG LOOPFORGE_BROWSER_RELEASE_IMAGE=
 ENV LOOPFORGE_RELEASE_VERSION=${LOOPFORGE_RELEASE_VERSION} \

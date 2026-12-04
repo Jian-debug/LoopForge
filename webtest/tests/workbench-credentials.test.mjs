@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('profile shows the full local release revision alongside the build commit', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const meta = app.document.createElement('meta');
+  meta.name = 'loopforge-release-version';
+  meta.content = 'v0.4.1-rc.1.1';
+  app.document.head.append(meta);
+  const commit = app.document.createElement('span');
+  commit.className = 'loopforge-build';
+  commit.textContent = '919e12f';
+  app.document.body.append(commit);
+  app.evaluate('renderUserProfilePopover()');
+  assert.equal(app.document.querySelector('.upp-build code').textContent, 'v0.4.1-rc.1.1 · 919e12f');
+});
+
 test('the version notice waits for the background check only for administrators', async (t) => {
   const app = await loadApp();
   t.after(app.close);

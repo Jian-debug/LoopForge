@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,7 +124,7 @@ func platformReleaseIsNewer(current, latest string) bool {
 	if !studioReleaseVersion.MatchString(current) || !isStablePlatformRelease(latest) {
 		return false
 	}
-	base, _, prerelease := strings.Cut(current, "-")
+	base, suffix, prerelease := strings.Cut(current, "-")
 	currentParts := strings.Split(base[1:], ".")
 	latestParts := strings.Split(latest[1:], ".")
 	for i, currentPart := range currentParts {
@@ -134,6 +135,12 @@ func platformReleaseIsNewer(current, latest string) bool {
 		}
 		if a != b {
 			return a > b
+		}
+	}
+	// A numbered local build of this stable release already includes it.
+	if revision, local := strings.CutPrefix(suffix, "local."); local {
+		if _, err := strconv.ParseUint(revision, 10, 64); err == nil {
+			return false
 		}
 	}
 	return prerelease

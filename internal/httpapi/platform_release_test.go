@@ -22,6 +22,9 @@ func TestPlatformReleaseIsNewer(t *testing.T) {
 		want    bool
 	}{
 		{"v0.4.9", "v0.4.10", true},
+		{"v0.4.3-local.1", "v0.4.3", false},
+		{"v0.4.3-local.2", "v0.4.4", true},
+		{"v0.4.1-rc.1.1", "v0.4.1", true},
 		{"v0.4.10", "v0.4.10", false},
 		{"v0.4.10-rc.2", "v0.4.10", true},
 		{"v0.5.0-rc.1", "v0.4.10", false},
