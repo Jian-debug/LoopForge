@@ -61,6 +61,17 @@ func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.Wor
 	return wf, validateWithStore(e.repo, wf)
 }
 
+func frozenDirectRunnerSandbox(run domain.Run) *domain.SandboxProfile {
+	if run.WorkflowSnapshot.SandboxSnapshot == nil {
+		return nil
+	}
+	profile := run.WorkflowSnapshot.SandboxSnapshot.Profile
+	if strings.TrimSpace(profile.Driver) != domain.SandboxDriverLocal || profile.ID != domain.DirectRunnerSandboxID || strings.TrimSpace(profile.DirectRunnerID) == "" {
+		return nil
+	}
+	return &profile
+}
+
 func (e *Engine) bindSOPConversationWorkspace(ec *domain.TelemetryContext, repositories []domain.RepositoryContext) (string, error) {
 	owner, err := e.sopConversationWorkspace(*ec)
 	if err != nil {
@@ -84,6 +95,16 @@ func (e *Engine) bindSOPConversationWorkspace(ec *domain.TelemetryContext, repos
 	}
 	ec.ExecutionPinned = true
 	ec.ExecutionPool = ""
+	if inherited := frozenDirectRunnerSandbox(owner); inherited != nil {
+		runner, ok := e.repo.Runner(ec.ExecutionRunnerID)
+		if !ok || runner.OwnerUserID == 0 || runner.OwnerUserID != ec.ResponsibleUserID || owner.ExecutionContext.ResponsibleUserID != ec.ResponsibleUserID || inherited.DirectRunnerID != ec.ExecutionRunnerID {
+			return "", apperr.New(apperr.Forbidden, "本机直接运行工作区仅限机器所有者本人复用")
+		}
+		if ec.DispatchSandbox == nil {
+			ec.DispatchSandbox = inherited
+			return "", nil
+		}
+	}
 	return owner.WorkflowSnapshot.SandboxProfileID, nil
 }
 
@@ -167,6 +188,16 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	var profile domain.SandboxProfile
 	var candidates []autoAssignCandidate
 	switch {
+	case ec.DispatchSandbox != nil:
+		profile = *ec.DispatchSandbox
+		ec.DispatchSandbox = nil
+		if workspaceSandboxID != "" || !ec.ExecutionPinned || ec.ExecutionRunnerID == "" {
+			err = fmt.Errorf("须为独立的 SOP 运行选择执行机器")
+			break
+		}
+		err = domain.ValidateFrozenSandbox(profile, ec.ExecutionRunnerID)
+		wf.AutoSelectSandbox = false
+		wf.SandboxProfileID = profile.ID
 	case autoAssign:
 		out.Target = "automatic"
 		candidates, profile, _, err = e.prepareAutoAssign(ctx, wf, ec, repositories, "", true)
@@ -204,7 +235,11 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		if !found || runner.Status != domain.RunnerStatusOnline {
 			return out, fmt.Errorf("所选执行机器当前离线，请上线后重试或切换执行机器")
 		}
-		if profile.Driver != domain.SandboxDriverDocker && !runner.SupportsNativeSandbox(profile.Driver) {
+		if profile.Driver == domain.SandboxDriverLocal {
+			if strings.ToLower(strings.TrimSpace(runner.OS)) != "windows" || profile.DirectRunnerID != ec.ExecutionRunnerID {
+				return out, fmt.Errorf("所选执行机器不支持沙箱「%s」", out.Sandbox)
+			}
+		} else if profile.Driver != domain.SandboxDriverDocker && !runner.SupportsNativeSandbox(profile.Driver) {
 			return out, fmt.Errorf("所选执行机器不支持沙箱「%s」", out.Sandbox)
 		}
 	} else {

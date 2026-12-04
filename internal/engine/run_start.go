@@ -153,7 +153,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
 		}
-		if wf.AutoSelectSandbox {
+		if inherited := frozenDirectRunnerSandbox(parent); inherited != nil && executionContext.DispatchSandbox == nil {
+			executionContext.DispatchSandbox = inherited
+		} else if wf.AutoSelectSandbox {
 			workspaceSandboxID = parent.WorkflowSnapshot.SandboxProfileID
 		}
 		if target := parent.ExecutionContext; target.ExecutionPool == domain.ExecutionPoolProjectAuto {
@@ -187,6 +189,15 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 		if err := domain.ValidateFrozenSandbox(profile, executionContext.ExecutionRunnerID); err != nil {
 			return domain.Run{}, err
+		}
+		if profile.Driver == domain.SandboxDriverLocal {
+			if runner, ok := e.repo.Runner(executionContext.ExecutionRunnerID); !ok || strings.ToLower(strings.TrimSpace(runner.OS)) != "windows" {
+				label := profile.Name
+				if label == "" {
+					label = profile.ID
+				}
+				return domain.Run{}, fmt.Errorf("所选执行机器不支持沙箱「%s」", label)
+			}
 		}
 		wf.AutoSelectSandbox = false
 		wf.SandboxProfileID = profile.ID

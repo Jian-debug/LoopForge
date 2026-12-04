@@ -481,3 +481,96 @@ func TestIssueDispatchPinsWindowsRunnerAndSandbox(t *testing.T) {
 		t.Fatal("dispatch rewrote the project workflow")
 	}
 }
+
+func TestIssueDispatchWindowsLocalCascadesToChildSOP(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	f.e.ConfigureExecution("worker", "worker", time.Minute, true)
+	project := domain.Project{ID: "windows-nested-sop", Name: "Nested SOP", OwnerID: f.user.ID}
+	child := domain.WorkflowDefinition{
+		ID: "nested-child", Name: "Nested child", ProjectID: project.ID, SandboxProfileID: repo.DefaultSandboxProfileID,
+		Nodes: []domain.WorkflowNode{{ID: "verify", Name: "Verify", Type: "script", ScriptLanguage: "python", Script: "print('ok')", MaxAttempts: 1}},
+	}
+	parent := domain.WorkflowDefinition{
+		ID: "nested-parent", Name: "Nested parent", ProjectID: project.ID, SandboxProfileID: repo.DefaultSandboxProfileID,
+		Nodes: []domain.WorkflowNode{{ID: "design", Name: "Design SOP", Type: "sop", SOPWorkflowID: child.ID, MaxAttempts: 1}},
+	}
+	machine := domain.Runner{
+		ID: "win-cascade-runner", Name: "Windows Box", OS: "windows", Status: domain.RunnerStatusOnline,
+		OwnerUserID: f.user.ID, RunnerVersion: domain.RunnerVersionConversationSOPWorkspace,
+		Runtimes: []domain.RunnerRuntime{{Provider: "terminal", Status: "ready"}},
+	}
+	issue := domain.Issue{ID: "nested-issue", ProjectID: project.ID, Title: "Run nested SOP locally", AssigneeUserID: f.user.ID, WorkflowID: parent.ID}
+	for _, err := range []error{
+		f.s.PutProject(project), f.s.PutWorkflow(child), f.s.PutWorkflow(parent), f.s.PutRunner(machine),
+		f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}), f.s.PutIssue(issue),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	body := map[string]any{"runnerId": machine.ID, "sandboxDriver": "local"}
+	preRec := cvBRequest(t, f, http.MethodPost, "/api/issues/"+issue.ID+"/dispatch-preflight", body, true)
+	var pre engine.SOPRunPreflight
+	if preRec.Code != http.StatusOK || json.Unmarshal(preRec.Body.Bytes(), &pre) != nil {
+		t.Fatalf("dispatch-preflight: %d %s", preRec.Code, preRec.Body.String())
+	}
+	if pre.Blocker != "" || pre.Target != "runner" || pre.Sandbox != "本机直接运行" {
+		t.Fatalf("unexpected preflight result: %+v", pre)
+	}
+
+	dispRec := cvBRequest(t, f, http.MethodPost, "/api/issues/"+issue.ID+"/dispatch", body, true)
+	var task domain.Task
+	if dispRec.Code != http.StatusCreated || json.Unmarshal(dispRec.Body.Bytes(), &task) != nil {
+		t.Fatalf("dispatch: %d %s", dispRec.Code, dispRec.Body.String())
+	}
+	t.Cleanup(func() { _ = f.e.DeleteRun(task.RunID) })
+
+	deadline := time.Now().Add(5 * time.Second)
+	var claimed domain.RunnerTask
+	var okClaim bool
+	for time.Now().Before(deadline) {
+		var err error
+		claimed, okClaim, err = f.s.ClaimRunnerTask(machine.ID, []string{"terminal"}, time.Now().UTC(), time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if okClaim {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !okClaim {
+		parentRun, _ := f.s.RunState(task.RunID)
+		t.Fatalf("child SOP did not enqueue a runner task; parent=%+v tasks=%+v", parentRun.Nodes, f.s.RunnerTasks())
+	}
+	if claimed.RunnerID != machine.ID || !strings.Contains(claimed.Workspace, task.RunID) || claimed.Sandbox == nil ||
+		claimed.Sandbox.Profile.ID != domain.DirectRunnerSandboxID ||
+		claimed.Sandbox.Profile.Driver != domain.SandboxDriverLocal ||
+		claimed.Sandbox.Profile.DirectRunnerID != machine.ID {
+		t.Fatalf("child SOP runner task did not inherit runner-local: workspace=%q sandbox=%+v", claimed.Workspace, claimed.Sandbox)
+	}
+	exitZero := 0
+	if err := f.s.CompleteRunnerTask(claimed.ID, machine.ID, domain.RunnerTaskSuccess, &exitZero, "ok", "", nil, &domain.RunnerTaskOutputs{}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	settled := false
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cleanup, ok, _ := f.s.ClaimRunnerTask(machine.ID, []string{"terminal"}, time.Now().UTC(), time.Minute); ok {
+			_ = f.s.CompleteRunnerTask(cleanup.ID, machine.ID, domain.RunnerTaskSuccess, &exitZero, "", "", nil, nil, time.Now().UTC())
+		}
+		if r, ok := f.s.RunState(task.RunID); ok && domain.TerminalRunStatus(r.Status) {
+			if r.Status != "succeeded" {
+				t.Fatalf("parent SOP finished with %s: %+v", r.Status, r.Nodes)
+			}
+			settled = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !settled {
+		r, _ := f.s.RunState(task.RunID)
+		t.Fatalf("parent SOP did not succeed after child runner-local completion: status=%s nodes=%+v", r.Status, r.Nodes)
+	}
+}

@@ -96,3 +96,92 @@ func TestSOPPreflightUnconditionalRepositorySteps(t *testing.T) {
 		}
 	}
 }
+
+func TestSOPPreflightAcceptsDirectRunnerLocalOnWindows(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	workflow := domain.WorkflowDefinition{
+		ID: "win-local-preflight", Name: "Windows local preflight", ProjectID: "platform", AutoSelectSandbox: true,
+		Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Confirm", Type: "approval"}},
+	}
+	if err := store.PutWorkflow(workflow); err != nil {
+		t.Fatal(err)
+	}
+	project, _ := store.Project(workflow.ProjectID)
+	e := New(store, nil)
+	runner := domain.Runner{
+		ID: "win-preflight", Name: "Win Box", Status: domain.RunnerStatusOnline, OS: "windows",
+		OwnerUserID: project.OwnerID, RunnerVersion: domain.RunnerVersionConversationSOPWorkspace,
+	}
+	if err := store.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	direct := domain.DirectRunnerSandbox(runner.ID)
+	check, err := e.PreflightSOPRun(t.Context(), workflow.ID, nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID,
+		ExecutionRunnerID: runner.ID, ExecutionPinned: true, DispatchSandbox: &direct,
+	})
+	if err != nil || check.Target != "runner" || check.Sandbox != "本机直接运行" || check.AutoSandbox {
+		t.Fatalf("windows runner-local preflight = %+v, err=%v", check, err)
+	}
+	if err := store.SetRunnerSharedProjects(runner.ID, project.OwnerID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	project.Members = append(project.Members, domain.ProjectMember{UserID: 42, Role: domain.ProjectRoleMember})
+	if err := store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	wsDirect := domain.DirectRunnerSandbox(runner.ID)
+	ownerWS, err := e.StartConversationWorkspace("Preflight workspace", domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID,
+		ExecutionPinned: true, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID,
+		DispatchSandbox: &wsDirect,
+	}, domain.DirectRunnerSandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	borrowCheck, err := e.PreflightSOPRun(t.Context(), workflow.ID, nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID, WorkspaceRunID: ownerWS.ID,
+	})
+	if err != nil || borrowCheck.Sandbox != "本机直接运行" {
+		t.Fatalf("owner borrow preflight = %+v, err=%v", borrowCheck, err)
+	}
+	if _, err := e.PreflightSOPRun(t.Context(), workflow.ID, nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: 42, WorkspaceRunID: ownerWS.ID,
+	}); err == nil || !strings.Contains(err.Error(), "仅限机器所有者本人复用") {
+		t.Fatalf("expected member borrow preflight rejection, got %v", err)
+	}
+	conflictDirect := domain.DirectRunnerSandbox(runner.ID)
+	if _, err := e.PreflightSOPRun(t.Context(), workflow.ID, nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID, WorkspaceRunID: ownerWS.ID,
+		ExecutionPinned: true, ExecutionRunnerID: runner.ID, DispatchSandbox: &conflictDirect,
+	}); err == nil || !strings.Contains(err.Error(), "选择执行机器") {
+		t.Fatalf("expected conflicting workspace+dispatch preflight rejection, got %v", err)
+	}
+	runner.OS = "linux"
+	if err := store.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	directLinux := domain.DirectRunnerSandbox(runner.ID)
+	if _, err := e.PreflightSOPRun(t.Context(), workflow.ID, nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID,
+		ExecutionRunnerID: runner.ID, ExecutionPinned: true, DispatchSandbox: &directLinux,
+	}); err == nil || !strings.Contains(err.Error(), "不支持沙箱") {
+		t.Fatalf("expected non-windows runner-local rejection, got %v", err)
+	}
+	unpinned := domain.DirectRunnerSandbox(runner.ID)
+	if _, err := e.PreflightSOPRun(t.Context(), workflow.ID, nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID, DispatchSandbox: &unpinned,
+	}); err == nil || !strings.Contains(err.Error(), "选择执行机器") {
+		t.Fatalf("expected unpinned runner-local preflight rejection, got %v", err)
+	}
+	if frozenDirectRunnerSandbox(domain.Run{}) != nil ||
+		frozenDirectRunnerSandbox(domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{
+			SandboxSnapshot: &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "docker", Driver: domain.SandboxDriverDocker}},
+		}}) != nil {
+		t.Fatal("non-local snapshot unexpectedly treated as runner-local")
+	}
+}

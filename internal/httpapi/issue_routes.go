@@ -338,9 +338,14 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	if current, ok := h.requestUser(c.Request, true); ok && current != nil && current.ID > 0 {
 		triggerUserID = current.ID
 	}
+	workspaceID, err := dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
 	req := dispatchRequest{
 		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID, RunnerID: request.RunnerID, SandboxDriver: request.SandboxDriver,
-		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+		WorkspaceRunID: workspaceID,
 	}
 	if c.FullPath() == "/api/issues/:id/dispatch-preflight" {
 		issue, responsibleUserID, err := loadIssueForDispatch(h.deps, issue.ID, request.Reopen)

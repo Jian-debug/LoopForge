@@ -122,3 +122,49 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationSOPDispatchVerifiesLocalWorkspaceCaller(t *testing.T) {
+	h, owner, _ := chatSandboxFixture(t)
+	h.engine.ConfigureExecution("api", "api", 30*time.Second, false)
+	member := domain.User{ID: 91, LoginName: "local-workspace-member"}
+	project, _ := h.repo.Project("workbench")
+	project.Members = append(project.Members, domain.ProjectMember{UserID: member.ID, Role: domain.ProjectRoleMember})
+	wf := domain.WorkflowDefinition{ID: "handoff-sop", Name: "Check", ProjectID: project.ID, SandboxProfileID: "business", Nodes: []domain.WorkflowNode{{ID: "check", Name: "Check", Type: "command", Command: "true"}}}
+	runner := domain.Runner{ID: "local-owner", OwnerUserID: owner.ID, OS: "windows", Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationSOPWorkspace}
+	issue := domain.Issue{ID: "handoff-issue", Title: "Check", ProjectID: project.ID, WorkflowID: wf.ID, AssigneeUserID: owner.ID, SOPBindings: []domain.IssueSOPBinding{{WorkflowID: wf.ID, AssigneeUserID: owner.ID}}}
+	for _, err := range []error{h.repo.PutUser(member), h.repo.PutProject(project), h.repo.PutRunner(runner), h.repo.SetRunnerSharedProjects(runner.ID, owner.ID, []string{project.ID}), h.repo.PutWorkflow(wf), h.repo.PutIssue(issue)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	direct := domain.DirectRunnerSandbox(runner.ID)
+	ws, err := h.engine.StartConversationWorkspace("Local", domain.TelemetryContext{ProjectID: project.ID, ResponsibleUserID: owner.ID, ExecutionPinned: true, ExecutionRunnerID: runner.ID, DispatchSandbox: &direct}, direct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := domain.AssistantSession{ID: "local-handoff-chat", ProjectID: project.ID, WorkspaceRunID: ws.ID, OwnWorkspaceRunIDs: []string{ws.ID}}
+	if err := h.repo.PutAssistantSession(owner.ID, session); err != nil {
+		t.Fatal(err)
+	}
+	api := New(h.repo, h.engine, tracker.NewService(), "", "")
+	for _, user := range []domain.User{owner, member} {
+		for _, action := range []string{"dispatch-preflight", "dispatch"} {
+			if user.ID == owner.ID && action == "dispatch" {
+				continue
+			}
+			c, rec := workbenchContext(user, http.MethodPost, "/api/issues/"+issue.ID+"/"+action, bytes.NewBufferString("{}"))
+			c.Request.Header.Set(chatSessionHeader, session.ID)
+			api.ServeHTTP(rec, c.Request)
+			if user.ID == owner.ID {
+				if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("本机直接运行")) {
+					t.Fatalf("owner preflight: %d %s", rec.Code, rec.Body)
+				}
+			} else if rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte("仅限机器所有者")) {
+				t.Fatalf("member %s: %d %s", action, rec.Code, rec.Body)
+			}
+		}
+	}
+	if h.repo.IssueHasTaskForWorkflow(issue.ID, wf.ID) {
+		t.Fatal("denied dispatch created a task")
+	}
+}
