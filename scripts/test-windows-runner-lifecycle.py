@@ -844,6 +844,7 @@ console.log("INSTALLED_UPDATE_RESUMED");
         sentinel.write_text("identity and workspace survive session renewal", encoding="utf-8")
         self.run_installer(
             powershell, install,
+            "-EnsureRunning",
             "-ServerUrl", "http://127.0.0.1:%d/api" % self.server.server_port,
             "-BindCode", BIND_CODE, "-WorkspaceRoot", str(self.root / "workspace"),
             "-CliDirectory", str(self.tools), "-Concurrency", "2",
@@ -860,6 +861,17 @@ console.log("INSTALLED_UPDATE_RESUMED");
         self.assertEqual(self.kernel.WaitForSingleObject(original_handle, 0), 258)
         self.run_installer(powershell, install, "-Stop")
         self.assertEqual(self.kernel.WaitForSingleObject(original_handle, 5000), 0)
+
+        # A copied page command starts the saved identity, ignoring first-install options.
+        page_args = ("-EnsureRunning", "-BindCode", "unused-page-code", "-Name", "unused-page-name")
+        self.assertIn(RUNNER_ID, self.run_installer(powershell, install, *page_args))
+        resumed_pid = json.loads((install / "process.json").read_bytes())["pid"]
+        self.assertIn("already running", self.run_installer(powershell, install, *page_args))
+        self.assertEqual(json.loads((install / "process.json").read_bytes())["pid"], resumed_pid)
+        self.assertEqual(json.loads(config_path.read_bytes()), original_config)
+        self.assertEqual(json.loads(state_path.read_bytes())["runnerId"], RUNNER_ID)
+        self.assertEqual(self.server.count("/api/runners/register"), 1)
+        self.run_installer(powershell, install, "-Stop")
 
         # An expired local session forces registration with the fresh one-time
         # code while retaining the original RunnerID and workspace.

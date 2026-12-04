@@ -22,6 +22,7 @@ param(
     [string[]]$PathEntries,
     [string]$Name,
     [ValidateRange(1, 32)][int]$Concurrency = 1,
+    [switch]$EnsureRunning,
     [switch]$NoStart,
     [switch]$Stop,
     [switch]$Update,
@@ -37,6 +38,7 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Use install.sh on macOS or Linux.' }
 if ($PSBoundParameters.ContainsKey('ExpectedRunnerPID') -and (-not $Update -or $ExpectedRunnerPID -lt 1)) { throw '-ExpectedRunnerPID requires a running Runner and -Update.' }
 if ($LocalOnly -and -not $Uninstall) { throw '-LocalOnly requires -Uninstall.' }
+if ($EnsureRunning -and ($NoStart -or $Stop -or $Update -or $Rebind -or $Uninstall)) { throw '-EnsureRunning cannot be combined with another lifecycle operation.' }
 if (@($Stop, $Update, $Rebind, $Uninstall | Where-Object { $_ }).Count -gt 1) { throw 'Choose only one of -Stop, -Update, -Rebind or -Uninstall.' }
 if ($Rebind -and -not $BindCode) { throw '-Rebind requires a fresh -BindCode from the same platform account.' }
 if ($Stop -or $Update -or $Rebind -or $Uninstall) {
@@ -397,6 +399,14 @@ try {
         return
     }
     if ($previousProcess -and -not $Update) { Write-Host 'Windows Runner is already running. Use -Update to update it, or -Stop before changing options.'; return }
+    if ($EnsureRunning -and $config -and (Test-Path -LiteralPath $statePath)) {
+        $session = Read-RunnerSession
+        if (-not $session) { throw 'Saved Runner session is incomplete. Restore state.json or use -Rebind to renew the existing identity.' }
+        # The page's binding code and installation defaults are only for first registration.
+        $null = Start-ConfiguredRunner -Settings $config -ExpectedRunnerID $session.runnerId
+        Write-Host "Windows Runner started with its existing identity: $($session.runnerId)"
+        return
+    }
     if ($Update -and (-not (Test-Path -LiteralPath $config.RunnerBinary -PathType Leaf) -or -not (Test-Path -LiteralPath $config.GateBinary -PathType Leaf))) { throw 'The saved installation binaries are missing; restore them before updating.' }
     if (-not $Rebind -and $BindCode -and $config -and (Test-Path -LiteralPath $statePath) -and $BindCode -cne $config.bootstrapToken) {
         throw 'This installation is already bound. Restart without -BindCode, or use a separate InstallDirectory for a new binding.'

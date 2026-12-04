@@ -311,7 +311,7 @@ function windowsRunnerOriginAllowed({protocol,hostname}){
 }
 function windowsRunnerBindCommand(origin,code,workspace=''){
   const quote=value=>"'"+value.replaceAll("'","''")+"'";
-  return `& { $ErrorActionPreference='Stop'; $server=${quote(origin)}; $file=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()+'.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri "$server/runners/install.ps1" -OutFile $file; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file -ServerUrl $server -BindCode ${quote(code)} -Name ([Environment]::MachineName+'-Windows')${workspace?' -WorkspaceRoot '+quote(workspace):''}; if ($LASTEXITCODE -ne 0) { throw "Runner 安装失败 ($LASTEXITCODE)" } } finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } } }`;
+  return `& { $ErrorActionPreference='Stop'; $server=${quote(origin)}; $file=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()+'.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri "$server/runners/install.ps1" -OutFile $file; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file -EnsureRunning -ServerUrl $server -BindCode ${quote(code)} -Name ([Environment]::MachineName+'-Windows')${workspace?' -WorkspaceRoot '+quote(workspace):''}; if ($LASTEXITCODE -ne 0) { throw "Runner 安装失败 ($LASTEXITCODE)" } } finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } } }`;
 }
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
