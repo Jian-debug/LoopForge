@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,6 +124,10 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 				if err != nil {
 					finish()
 					return nil, nil, err
+				}
+				if goruntime.GOOS == "windows" && req.Command.Provider == "codex" && len(req.Command.Argv) > 1 && req.Command.Argv[1] == "app-server" {
+					// Codex checks MXC availability and keeps the configured sandbox as its fallback.
+					req.Command.Argv = slices.Insert(req.Command.Argv, 2, "-c", "features.prefer_mxc=true")
 				}
 				return sb, onceRelease(finish, releaseCLI), nil
 			}

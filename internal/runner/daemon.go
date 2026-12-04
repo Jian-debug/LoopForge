@@ -1617,7 +1617,7 @@ var runnerVersion = domain.RunnerVersionReworkArtifacts
 // Version returns the runner build version reported at registration.
 func Version() string {
 	if goruntime.GOOS == "windows" {
-		return runnerVersion + ".1"
+		return runnerVersion + ".2"
 	}
 	return runnerVersion
 }
