@@ -43,19 +43,22 @@ func requestConversation(d *deps, r *http.Request, userID int64, projectID strin
 	return session, true
 }
 
-func dispatchConversationWorkspace(d *deps, r *http.Request, userID int64, projectID string) string {
+func dispatchConversationWorkspace(d *deps, r *http.Request, userID int64, projectID string) (string, error) {
 	if projectID == "" {
-		return ""
+		return "", nil
 	}
 	session, ok := requestConversation(d, r, userID, projectID)
 	if !ok || session.WorkspaceRunID == "" || session.Archived {
-		return ""
+		return "", nil
 	}
 	run, ok := d.repo.RunState(session.WorkspaceRunID)
 	if !ok || !run.IsWorkspace() || !conversationMayBind(session, run, projectID) {
-		return ""
+		return "", nil
 	}
-	return run.ID
+	if snap := run.WorkflowSnapshot.SandboxSnapshot; snap != nil && snap.Profile.Driver == domain.SandboxDriverLocal && run.ExecutionContext.ResponsibleUserID != userID {
+		return "", HTTPError{http.StatusForbidden, "本机直接运行工作区仅限机器所有者本人复用"}
+	}
+	return run.ID, nil
 }
 
 // linkDispatchingConversation links the conversation an issue was dispatched
