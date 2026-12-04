@@ -673,3 +673,140 @@ func TestImportChildArtifactsTakesNewestAttempt(t *testing.T) {
 		t.Fatalf("imported %+v, want only the newest plan", got)
 	}
 }
+
+func TestSOPNodeInheritsDirectRunnerLocalSandbox(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	project, ok := s.Project("platform")
+	if !ok || project.OwnerID == 0 {
+		t.Fatal("test project has no owner")
+	}
+	runner := domain.Runner{
+		ID:            "win-local-runner",
+		Name:          "Windows Runner",
+		OS:            "windows",
+		Status:        domain.RunnerStatusOnline,
+		OwnerUserID:   project.OwnerID,
+		RunnerVersion: domain.RunnerVersionConversationSOPWorkspace,
+	}
+	if err := s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunnerSharedProjects(runner.ID, project.OwnerID, []string{project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	grandchild := domain.WorkflowDefinition{
+		ID: "grandchild-auto", Name: "Grandchild Auto", ProjectID: project.ID, AutoSelectSandbox: true,
+		Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Approve", Type: "approval"}},
+	}
+	child := domain.WorkflowDefinition{
+		ID: "child-docker", Name: "Child Docker", ProjectID: project.ID, SandboxProfileID: repo.DefaultSandboxProfileID,
+		Nodes: []domain.WorkflowNode{{ID: "nested", Name: "Nested SOP", Type: "sop", SOPWorkflowID: grandchild.ID, MaxAttempts: 1}},
+	}
+	parent := domain.WorkflowDefinition{
+		ID: "parent-docker", Name: "Parent Docker", ProjectID: project.ID, SandboxProfileID: repo.DefaultSandboxProfileID,
+		Nodes: []domain.WorkflowNode{{ID: "sub", Name: "Child SOP", Type: "sop", SOPWorkflowID: child.ID, MaxAttempts: 1}},
+	}
+	for _, wf := range []domain.WorkflowDefinition{grandchild, child, parent} {
+		if err := s.PutWorkflow(wf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := New(s, runtime.NewManagerWithLimit(t.TempDir(), 2))
+
+	assertDirectLocal := func(t *testing.T, r domain.Run) {
+		t.Helper()
+		snap := r.WorkflowSnapshot.SandboxSnapshot
+		if r.WorkflowSnapshot.SandboxProfileID != domain.DirectRunnerSandboxID ||
+			r.WorkflowSnapshot.AutoSelectSandbox ||
+			snap == nil || snap.Profile.Driver != domain.SandboxDriverLocal || snap.Profile.DirectRunnerID != runner.ID {
+			t.Fatalf("run %s (%s) did not inherit runner-local: profile=%q auto=%v snap=%+v",
+				r.ID, r.WorkflowID, r.WorkflowSnapshot.SandboxProfileID, r.WorkflowSnapshot.AutoSelectSandbox, snap)
+		}
+		spec, err := e.runnerSandboxSpec(r)
+		if err != nil || spec.Profile.Driver != domain.SandboxDriverLocal {
+			t.Fatalf("runnerSandboxSpec(%s) = %+v, err=%v", r.ID, spec, err)
+		}
+	}
+
+	direct := domain.DirectRunnerSandbox(runner.ID)
+	topRun, err := e.StartWithRepositoriesContext(parent.ID, "Direct local dispatch", nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID,
+		ExecutionPinned: true, ExecutionRunnerID: runner.ID, DispatchSandbox: &direct,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var childRun, grandchildRun domain.Run
+	waitRun(t, s, topRun.ID, 5*time.Second, func(r domain.Run) bool {
+		sub := r.Nodes["sub"]
+		if sub == nil || sub.ChildRunID == "" {
+			return false
+		}
+		c, ok := s.RunState(sub.ChildRunID)
+		if !ok || c.Nodes["nested"] == nil || c.Nodes["nested"].ChildRunID == "" {
+			return false
+		}
+		gc, ok := s.RunState(c.Nodes["nested"].ChildRunID)
+		if !ok || gc.Status != "waiting" {
+			return false
+		}
+		childRun, grandchildRun = c, gc
+		return true
+	})
+	freshTop, _ := s.RunState(topRun.ID)
+	assertDirectLocal(t, freshTop)
+	assertDirectLocal(t, childRun)
+	assertDirectLocal(t, grandchildRun)
+	if err := e.Approve(grandchildRun.ID, "gate", "ok"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, topRun.ID, "succeeded")
+
+	wsDirect := domain.DirectRunnerSandbox(runner.ID)
+	ownerWS, err := e.StartConversationWorkspace("Local workspace", domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID,
+		ExecutionPinned: true, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner.ID,
+		DispatchSandbox: &wsDirect,
+	}, domain.DirectRunnerSandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const memberID int64 = 42
+	project.Members = append(project.Members, domain.ProjectMember{UserID: memberID, Role: domain.ProjectRoleMember})
+	if err := s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.StartWithRepositoriesContext(parent.ID, "Foreign borrow", nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: memberID, WorkspaceRunID: ownerWS.ID,
+	}); err == nil || !strings.Contains(err.Error(), "仅限机器所有者本人复用") {
+		t.Fatalf("expected foreign user borrow rejection, got %v", err)
+	}
+	borrowed, err := e.StartWithRepositoriesContext(parent.ID, "Owner borrow", nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID, WorkspaceRunID: ownerWS.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDirectLocal(t, borrowed)
+	if err := e.Cancel(borrowed.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitRun(t, s, borrowed.ID, 5*time.Second, func(r domain.Run) bool { return domain.TerminalRunStatus(r.Status) })
+
+	runner.OS = "linux"
+	if err := s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	linuxDirect := domain.DirectRunnerSandbox(runner.ID)
+	if _, err := e.StartWithRepositoriesContext(parent.ID, "Linux local reject", nil, domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID,
+		ExecutionPinned: true, ExecutionRunnerID: runner.ID, DispatchSandbox: &linuxDirect,
+	}); err == nil || !strings.Contains(err.Error(), "不支持沙箱") {
+		t.Fatalf("expected StartWithRepositories to reject non-windows runner-local, got %v", err)
+	}
+}
