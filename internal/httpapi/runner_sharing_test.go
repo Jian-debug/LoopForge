@@ -555,11 +555,15 @@ func TestIssueDispatchWindowsLocalCascadesToChildSOP(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled := false
-	for time.Now().Before(time.Now().Add(5 * time.Second)) {
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
 		if cleanup, ok, _ := f.s.ClaimRunnerTask(machine.ID, []string{"terminal"}, time.Now().UTC(), time.Minute); ok {
 			_ = f.s.CompleteRunnerTask(cleanup.ID, machine.ID, domain.RunnerTaskSuccess, &exitZero, "", "", nil, nil, time.Now().UTC())
 		}
-		if r, ok := f.s.RunState(task.RunID); ok && r.Status == "succeeded" {
+		if r, ok := f.s.RunState(task.RunID); ok && domain.TerminalRunStatus(r.Status) {
+			if r.Status != "succeeded" {
+				t.Fatalf("parent SOP finished with %s: %+v", r.Status, r.Nodes)
+			}
 			settled = true
 			break
 		}
