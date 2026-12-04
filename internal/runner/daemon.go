@@ -1042,7 +1042,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		_ = d.client.SendEvents(ctx, task.ID, []domain.RunnerTaskEvent{{Seq: 1, Type: "system", Data: "builtin executor completed in-process", Ts: time.Now().UTC()}})
 		return finish(execResult{status: domain.RunnerTaskSuccess, exitCode: 0, result: prepared.BuiltinResult})
 	}
-	argv := prepared.Command.Argv
+	argv := preferWindowsLocalCodexMXC(driver, prepared.Command.Provider, prepared.Command.Argv)
 	if sandbox == nil || !strings.EqualFold(task.Sandbox.Profile.Driver, "docker") {
 		argv, err = resolveCommandPath(argv)
 		if err != nil {
@@ -1160,6 +1160,19 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		}
 	}
 	return finish(result)
+}
+
+// Codex negotiates MXC availability and retains its configured fallback.
+func preferWindowsLocalCodexMXC(driver, provider string, argv []string) []string {
+	if goruntime.GOOS != "windows" || driver != domain.SandboxDriverLocal || provider != "codex" || len(argv) < 2 {
+		return argv
+	}
+	switch argv[1] {
+	case "app-server", "exec":
+		return slices.Insert(argv, 2, "-c", "features.prefer_mxc=true")
+	default:
+		return argv
+	}
 }
 
 func skippedRepositoryPreview() execResult {
