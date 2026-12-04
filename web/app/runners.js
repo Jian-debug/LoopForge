@@ -847,12 +847,16 @@ async function checkRunnerUpdate(id){
   renderRunnersView();
   try{
     const result=await api(runnerMaintenancePath(id),{silent:true});
-    if(result.status==='updating'||result.status==='restarting'){
+    const waitingMessage=lfT('已安排更新，机器空闲后会自动安装。可以关闭此页面。','Update scheduled. It will install when the runner is idle. You can close this page.');
+    if(['waiting_idle','updating','restarting'].includes(result.status)){
+      if(result.status==='waiting_idle')toast(waitingMessage,'info',5000);
       await followRunnerUpdate(id);
     }else if(result.status==='available'&&result.canUpdate){
-      const confirmed=await afConfirm({title:lfT('Runner 有可用更新','Runner update available'),message:lfT(`当前版本 ${result.current||'未知'}。更新会重启空闲的 Runner。`,`Current version ${result.current||'unknown'}. Updating restarts the Runner when it is idle.`),confirmText:lfT('立即更新','Update now'),info:true});
+      const windows=state.runners?.find(r=>r.id===id)?.os==='windows';
+      const confirmed=await afConfirm({title:lfT('Runner 有可用更新','Runner update available'),message:lfT(`当前版本 ${result.current||'未知'}。更新会重启空闲的 Runner。`,`Current version ${result.current||'unknown'}. Updating restarts the Runner when it is idle.`),confirmText:windows?lfT('空闲时更新','Update when idle'):lfT('立即更新','Update now'),info:true});
       if(confirmed){
-        await api(runnerMaintenancePath(id),{method:'POST',silent:true});
+        const accepted=await api(runnerMaintenancePath(id),{method:'POST',silent:true});
+        if(accepted.status==='waiting_idle')toast(waitingMessage,'info',5000);
         await followRunnerUpdate(id);
       }
     }else if(result.status==='current'){
@@ -886,10 +890,14 @@ async function updateRunnerCLI(runner,runtime){
 }
 async function followRunnerUpdate(id,provider){
   const label=provider?runnerCLILabels[provider]:'Runner';
-  const deadline=Date.now()+(provider?45:8)*60000;
+  let deadline=Date.now()+(provider?45:8)*60000;
   while(Date.now()<deadline){
     await new Promise(resolve=>setTimeout(resolve,3000));
     const result=await api(runnerMaintenancePath(id,provider,true),{silent:true}).catch(()=>null);
+    if(result?.status==='waiting_idle'){
+      deadline=Date.now()+8*60000;
+      continue;
+    }
     if(!result||result.status==='updating'||result.status==='restarting')continue;
     if(result.status==='current'||result.status==='updated'){
       const version=result.version||result.current;

@@ -39,7 +39,7 @@ func (d *Daemon) maintenanceResponse(ctx, daemonCtx context.Context, request *do
 		return domain.RunnerWorkspaceResponse{Status: http.StatusBadRequest, Error: "缺少更新请求"}, nil
 	}
 	provider := request.Provider
-	key, version := runnerMaintenanceKey, runnerVersion
+	key, version := runnerMaintenanceKey, Version()
 	updateAvailable := true
 	if provider != "" {
 		var rt domain.RunnerRuntime
@@ -51,7 +51,7 @@ func (d *Daemon) maintenanceResponse(ctx, daemonCtx context.Context, request *do
 		d.maintenance.mu.Lock()
 		result, found := d.maintenance.results[key]
 		d.maintenance.mu.Unlock()
-		if found && (provider != "" || request.StatusOnly || result.Status == "updating" || result.Status == "restarting") {
+		if found && (provider != "" || request.StatusOnly || result.Status == "waiting_idle" || result.Status == "updating" || result.Status == "restarting") {
 			return runnerWorkspacePayload(result), nil
 		}
 		if provider != "" {
@@ -66,11 +66,15 @@ func (d *Daemon) maintenanceResponse(ctx, daemonCtx context.Context, request *do
 		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: cliUpdateManualResult().Message}, nil
 	}
 
-	if provider == "" && d.cfg.DisableAutoUpdate {
+	if provider == "" && d.cfg.DisableAutoUpdate && d.cfg.InstalledUpdate == nil {
 		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: "此 Runner 已关闭平台更新，请在执行机器上更新"}, nil
 	}
-	d.updateMu.RLock()
-	defer d.updateMu.RUnlock()
+	// The Windows installer owns the write fence until it replaces this
+	// process. Its status and duplicate requests only need the maintenance lock.
+	if d.cfg.InstalledUpdate == nil {
+		d.updateMu.RLock()
+		defer d.updateMu.RUnlock()
+	}
 	d.maintenance.mu.Lock()
 	defer d.maintenance.mu.Unlock()
 	if d.updateReady.Load() {
@@ -86,6 +90,10 @@ func (d *Daemon) maintenanceResponse(ctx, daemonCtx context.Context, request *do
 		d.maintenance.results = make(map[string]domain.RunnerMaintenanceResult)
 	}
 	pending := domain.RunnerMaintenanceResult{Status: "updating", Current: version}
+	if provider == "" && d.cfg.InstalledUpdate != nil {
+		pending.Status = "waiting_idle"
+		d.waitingForIdleUpdate.Store(true)
+	}
 	d.maintenance.results[key], d.maintenance.active = pending, key
 	return runnerWorkspacePayload(pending), func() {
 		d.maintenance.jobs.Add(1)
@@ -99,9 +107,9 @@ func (d *Daemon) inspectRunnerUpdate(ctx context.Context) domain.RunnerMaintenan
 		var local, expected string
 		local, expected, err = d.runnerUpdateHashes(ctx, binary)
 		if err == nil {
-			result := domain.RunnerMaintenanceResult{Status: "current", Current: runnerVersion}
+			result := domain.RunnerMaintenanceResult{Status: "current", Current: Version()}
 			if !strings.EqualFold(local, expected) {
-				result.Status, result.CanUpdate = "available", !d.cfg.DisableAutoUpdate
+				result.Status, result.CanUpdate = "available", !d.cfg.DisableAutoUpdate || d.cfg.InstalledUpdate != nil
 				if !result.CanUpdate {
 					result.Message = "此 Runner 已关闭平台更新，请在执行机器上更新"
 				}
@@ -112,13 +120,15 @@ func (d *Daemon) inspectRunnerUpdate(ctx context.Context) domain.RunnerMaintenan
 	if ctx.Err() == nil {
 		log.Printf("runner maintenance check: %v", err)
 	}
-	return domain.RunnerMaintenanceResult{Status: "failed", Current: runnerVersion, Message: "无法检查平台提供的 Runner 构建"}
+	return domain.RunnerMaintenanceResult{Status: "failed", Current: Version(), Message: "无法检查平台提供的 Runner 构建"}
 }
 
 func (d *Daemon) runMaintenance(ctx context.Context, key, provider, version string) {
 	defer d.maintenance.jobs.Done()
 	var result domain.RunnerMaintenanceResult
-	if provider == "" {
+	if provider == "" && d.cfg.InstalledUpdate != nil {
+		result = d.updateInstalledRunnerWhenIdle(ctx)
+	} else if provider == "" {
 		updateCtx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 		defer cancel()
 		result = d.applyRunnerUpdate(updateCtx)
@@ -130,10 +140,44 @@ func (d *Daemon) runMaintenance(ctx context.Context, key, provider, version stri
 	result.Current = version
 	d.maintenance.mu.Lock()
 	d.maintenance.results[key], d.maintenance.active = result, ""
+	if key == runnerMaintenanceKey {
+		d.waitingForIdleUpdate.Store(false)
+	}
 	d.maintenance.mu.Unlock()
 	if result.Status == "restarting" && d.cancelClaimLoop != nil {
 		d.cancelClaimLoop()
 	}
+}
+
+// The write fence includes outstanding claims and workspace requests. While a
+// conversation or transfer drains it must still be able to finish over the
+// control socket. Only hold the fence through installation once work is idle.
+func (d *Daemon) updateInstalledRunnerWhenIdle(ctx context.Context) domain.RunnerMaintenanceResult {
+	for ctx.Err() == nil {
+		if d.updateMu.TryLock() {
+			if !d.runnerExecutionActive() {
+				defer d.updateMu.Unlock()
+				result := d.inspectRunnerUpdate(ctx)
+				if result.Status != "available" {
+					return result
+				}
+				d.maintenance.mu.Lock()
+				d.maintenance.results[runnerMaintenanceKey] = domain.RunnerMaintenanceResult{Status: "updating", Current: Version()}
+				d.maintenance.mu.Unlock()
+				// The installer stops this process only after validating the full
+				// bundle. If staging fails we remain alive and resume claiming.
+				if err := d.cfg.InstalledUpdate(ctx); err != nil {
+					log.Printf("Windows Runner installer: %v", err)
+				}
+				return domain.RunnerMaintenanceResult{Status: "failed", Message: "Windows Runner 安装器未完成切换，请检查执行机器后重试"}
+			}
+			d.updateMu.Unlock()
+		}
+		if !waitContext(ctx, time.Second) {
+			break
+		}
+	}
+	return domain.RunnerMaintenanceResult{Status: "failed", Message: "Runner 已停止，待空闲更新已取消"}
 }
 
 func (d *Daemon) applyCLIUpdate(ctx context.Context, provider string) domain.RunnerMaintenanceResult {

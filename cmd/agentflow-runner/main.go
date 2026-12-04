@@ -63,6 +63,7 @@ func main() {
 		ManagedCLIRoot:         strings.TrimSpace(os.Getenv("AGENTFLOW_MANAGED_CLI_ROOT")),
 		DisableRunSandboxReuse: !*reuseSandbox,
 	}
+	configureInstalledUpdate(&cfg)
 	cfg.MaxConcurrency = concurrencyFromEnv(cfg.MaxConcurrency)
 	cfg.Labels = parseLabels(*labels)
 

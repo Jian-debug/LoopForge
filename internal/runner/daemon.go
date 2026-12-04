@@ -50,6 +50,7 @@ type Daemon struct {
 	wsOnline             atomic.Bool
 	updateMu             sync.RWMutex
 	updateReady          atomic.Bool
+	waitingForIdleUpdate atomic.Bool
 	updateDownloadMu     sync.Mutex
 	dockerHelperSyncDone chan struct{} // closed after the initial macOS helper sync
 	cancelClaimLoop      context.CancelFunc
@@ -80,6 +81,8 @@ type Config struct {
 	LongPollTimeout      time.Duration
 	// DisableAutoUpdate is always enabled on Windows, where a running executable cannot be replaced.
 	DisableAutoUpdate bool
+	// InstalledUpdate runs the Windows installer for a user-requested update.
+	InstalledUpdate func(context.Context) error
 	// DisableRunSandboxReuse gives every task its own sandbox instead of one
 	// per run and sandbox definition.
 	DisableRunSandboxReuse bool
@@ -327,7 +330,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		Name:                   name,
 		OS:                     goruntime.GOOS,
 		Arch:                   goruntime.GOARCH,
-		Version:                runnerVersion,
+		Version:                Version(),
 		Labels:                 d.cfg.Labels,
 		MaxConcurrency:         d.cfg.MaxConcurrency,
 		Runtimes:               d.currentRuntimes(),
@@ -435,7 +438,7 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		req := HeartbeatRequest{
 			Status:                 "idle",
 			RunningTasks:           int(atomic.LoadInt32(&d.running)),
-			Version:                runnerVersion,
+			Version:                Version(),
 			Runtimes:               d.currentRuntimes(),
 			NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
 		}
@@ -474,6 +477,12 @@ func (d *Daemon) claimLoop(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		default:
+		}
+		if d.waitingForIdleUpdate.Load() {
+			if !waitContext(ctx, time.Second) {
+				return nil
+			}
+			continue
 		}
 		providers := d.availableProviders()
 		if len(providers) == 0 {
@@ -551,6 +560,9 @@ func (d *Daemon) claimTaskUncoordinated(ctx context.Context, providers []string,
 	defer d.updateMu.RUnlock()
 	if d.updateReady.Load() {
 		return nil, false, ErrUpdateReady
+	}
+	if d.waitingForIdleUpdate.Load() {
+		return nil, false, nil
 	}
 	claimCtx, cancel := context.WithTimeout(ctx, d.cfg.LongPollTimeout+15*time.Second)
 	defer cancel()
@@ -1603,4 +1615,9 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 var runnerVersion = domain.RunnerVersionReworkArtifacts
 
 // Version returns the runner build version reported at registration.
-func Version() string { return runnerVersion }
+func Version() string {
+	if goruntime.GOOS == "windows" {
+		return runnerVersion + ".1"
+	}
+	return runnerVersion
+}
