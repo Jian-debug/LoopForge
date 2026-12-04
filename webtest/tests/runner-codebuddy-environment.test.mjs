@@ -129,6 +129,24 @@ test('Runner update checks first and applies after the user chooses to update', 
   assert.equal(app.router.calls.filter(c => c.method === 'POST' && c.path.endsWith('/maintenance')).length, 1);
 });
 
+test('Windows Runner confirms an idle update and reports the queued request', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  renderCodeBuddyRow(app, {});
+  app.evaluate("state.runners[0].os='windows';renderRunnersView()");
+  const path='/api/runners/runner-cb/maintenance';
+  app.router.get(path, {status:'available', current:'0.13.5.1', canUpdate:true});
+  app.router.post(path, {status:'waiting_idle'});
+  app.evaluate('followRunnerUpdate=async()=>{}');
+  app.document.querySelector('[data-runner-check-update]').click();
+  await settle();
+  assert.equal(app.document.querySelector('#confirmOkBtn').textContent, '空闲时更新');
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle();
+  assert.match(app.document.body.textContent, /已安排更新/);
+  assert.equal(app.router.calls.filter(c=>c.method==='POST' && c.path===path).length, 1);
+});
+
 test('CLI model editor keeps machine account and personal API Key catalogs independent', async t => {
   const app = await loadApp();
   t.after(app.close);
@@ -161,6 +179,12 @@ test('CLI model editor keeps machine account and personal API Key catalogs indep
   assert.deepEqual(app.router.calls.find(c => c.path.endsWith('/models/probe')).body, {provider:'codex'});
   picker('probe-apply').click();
   assert.deepEqual(modelIDs(), ['codex/account-model']);
+  const nameField = app.document.querySelector('.runner-model-editor [data-catalog-field="name"]');
+  nameField.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', isComposing:true, bubbles:true, cancelable:true }));
+  nameField.dispatchEvent(new app.window.KeyboardEvent('keydown', { key:'Enter', keyCode:229, bubbles:true, cancelable:true }));
+  await settle();
+  assert.equal(app.router.calls.some(c => c.method==='PUT'&&c.path.endsWith('/models')), false, 'IME Enter keeps the model list open');
+  assert.equal(app.document.querySelector('#confirmModal').classList.contains('open'), true, 'IME Enter does not confirm the dialog');
   app.document.querySelector('#confirmOkBtn').click();
   await settle();
   const saved = {id:'codex/account-model',name:'Account model'};

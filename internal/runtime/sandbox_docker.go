@@ -34,6 +34,8 @@ type dockerSandbox struct {
 	started              bool
 	gitToolsRoot         string
 	gitDistributionReady bool
+	mappedUserReady      bool
+	dependencyCacheReady bool
 	activeTerminals      int
 	cliSetupOnce         sync.Once
 	cliSetupGate         chan struct{}
@@ -55,6 +57,7 @@ func (s *dockerSandbox) Driver() string    { return "docker" }
 func (s *dockerSandbox) Close(ctx context.Context) error {
 	s.mu.Lock()
 	s.started = false
+	s.dependencyCacheReady = false
 	image := s.builtImage
 	gitTools := s.gitToolsRoot
 	s.builtImage = ""
@@ -144,6 +147,14 @@ func DockerReady() bool {
 }
 
 func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink EventSink) (string, error) {
+	if command.NetworkIsolated {
+		return s.execNetworkIsolated(ctx, command, sink)
+	}
+	if command.gitSSHRelay != nil {
+		if err := RefreshWorkspaceGitTools(ctx, s); err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, &ConversationWorkspaceSetupError{Cause: err})
+		}
+	}
 	if err := s.ensureStarted(ctx); err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, &ConversationWorkspaceSetupError{Cause: err})
 	}
@@ -192,6 +203,18 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	if err != nil {
 		return "", err
 	}
+	if relay := command.gitSSHRelay; relay != nil {
+		stop, err := s.startGitSSHRelay(ctx, relay)
+		if err != nil {
+			if !relay.optional || ctx.Err() != nil {
+				return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+			}
+			command.environment = mergeEnvironmentMaps(command.environment)
+			workspaceGitSSHUnavailable(command.environment, err)
+		} else {
+			defer stop()
+		}
+	}
 	args := []string{"exec"}
 	if command.Stdin != nil || isManagedClaude(command) {
 		args = append(args, "-i")
@@ -202,7 +225,7 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			secretEnv[name] = value
 		}
 	}
-	for _, environment := range appendEnvironment(nil, s.profile.Environment, command.environment, secretEnv) {
+	for _, environment := range appendEnvironment(nil, s.dependencyCacheEnvironment(), s.profile.Environment, command.environment, secretEnv) {
 		name, _, _ := strings.Cut(environment, "=")
 		if _, secret := secretEnv[name]; secret {
 			// Docker CLI reads sensitive values from its own environment.
@@ -222,7 +245,7 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			`cd "$1" && shift && exec "$@"`, "conversation", command.WorkingDir}, dropShellLoginFlag(command.Argv)...)
 	}
 	processFile := ""
-	if command.OwnProcessGroup || goruntime.GOOS == "windows" {
+	if command.OwnProcessGroup && (s.requirements.ConversationRoot != "" || len(toolchain) > 0) || goruntime.GOOS == "windows" {
 		processFile = path.Join(filepath.ToSlash(conversationExecutionRoot(s.requirements.ConversationRoot, true)), "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
 		if goruntime.GOOS == "windows" {
 			if s.requirements.ConversationRoot == "" {
@@ -243,6 +266,9 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 				argv = dockerConversationLeasedProcessArgv(processFile, lease, argv)
 			}
 		} else {
+			if s.requirements.ConversationRoot == "" {
+				processFile = fmt.Sprintf("/tmp/agentflow-process-%d.pid", time.Now().UnixNano())
+			}
 			argv = dockerConversationProcessArgv(processFile, argv)
 		}
 		defer func() {
@@ -275,6 +301,117 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 		err = errors.New(dockerWindowsPythonRequired)
 	}
 	return out, err
+}
+
+// execNetworkIsolated runs a single command (such as an evolution-replay
+// verification gate) inside an ephemeral `--network none` Docker container
+// sharing only the run workspace, without cutting off the main Agent container's
+// model API network connectivity.
+func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command CommandSpec, sink EventSink) (string, error) {
+	if s.profile.Privileged {
+		return "", fmt.Errorf("%w: 特权 Docker 沙箱不允许执行网络隔离门禁命令", errProcessNotStarted)
+	}
+	command, err := projectCommandEnvironment(ctx, command, s.profile.Environment)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+	}
+	workspace, err := filepath.Abs(s.workspace)
+	if err != nil {
+		return "", fmt.Errorf("%w: sandbox workspace: %w", errProcessNotStarted, err)
+	}
+	image := strings.TrimSpace(s.builtImage)
+	if image == "" {
+		image, err = ensureDockerImage(ctx, workspace, s.dockerfile)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
+	}
+	userSpec := ""
+	if os.Geteuid() != 0 {
+		configured, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Config.User}}", image).CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("%w: inspect sandbox image user: %w: %s", errProcessNotStarted, err, strings.TrimSpace(string(configured)))
+		}
+		user, _, _ := strings.Cut(strings.TrimSpace(string(configured)), ":")
+		if user == "" || user == "root" || user == "0" {
+			userSpec = fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
+		}
+	}
+	skipStorage := false
+	if s.limits.storageBytes != 0 {
+		// Reuse the parent workspace's actual policy, including a storage-driver
+		// fallback already recorded when its container was created.
+		metadata, inspectErr := inspectDockerWorkspace(ctx, s.name)
+		if inspectErr != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, inspectErr)
+		}
+		if metadata != nil {
+			skipStorage = metadata.limitsLabel == s.limits.labelValue(true)
+		} else if skipStorage, err = s.limits.skipStorageQuota(ctx); err != nil {
+			return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
+		}
+	}
+	gateName := dockerGateContainerName(s.id)
+	args := dockerNetworkIsolatedRunArgs(gateName, workspace, image, s.profile, s.limits, skipStorage, userSpec, command)
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdin = command.Stdin
+	out, runErr := runCommand(cmd, sink, command)
+	if ctx.Err() != nil && gateName != "" {
+		_ = exec.Command("docker", "rm", "-f", gateName).Run()
+	}
+	return out, runErr
+}
+
+func dockerGateContainerName(sandboxID string) string {
+	base := safeID(sandboxID)
+	if base == "" {
+		base = "run"
+	}
+	return fmt.Sprintf("%sgate-%s-%d", dockerSandboxPrefix, base, time.Now().UTC().UnixNano()%1_000_000)
+}
+
+func dockerNetworkIsolatedRunArgs(
+	containerName, workspace, image string,
+	profile domain.SandboxProfile,
+	limits dockerSandboxLimits,
+	skipStorage bool,
+	userSpec string,
+	command CommandSpec,
+) []string {
+	args := []string{
+		"run", "--rm", "--init",
+	}
+	if strings.TrimSpace(containerName) != "" {
+		args = append(args, "--name", strings.TrimSpace(containerName))
+	}
+	args = append(args,
+		"--label", "agentflow.managed=true",
+		"--network", "none",
+		"--cap-drop=ALL",
+		"--security-opt", "no-new-privileges",
+		"-v", workspace+":/workspace",
+	)
+	args = append(args, limits.createArgs(skipStorage)...)
+	if strings.TrimSpace(userSpec) != "" {
+		args = append(args, "--user", userSpec)
+	}
+	if profile.ReadOnlyRootFS {
+		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m")
+	}
+	if command.Stdin != nil {
+		args = append(args, "-i")
+	}
+	for _, envLine := range appendEnvironment(nil, profile.Environment, command.environment) {
+		name, _, _ := strings.Cut(envLine, "=")
+		if _, secret := command.projectCredentialEnv[name]; secret {
+			continue
+		}
+		args = append(args, "-e", envLine)
+	}
+	argv := dockerWorkspaceExecArgv(command.Argv)
+	args = append(args, "--entrypoint", argv[0], image)
+	args = append(args, argv[1:]...)
+	return args
 }
 
 // dockerWorkspaceExecArgv runs argv inside /workspace without docker exec -w.
@@ -519,17 +656,21 @@ func isDockerCwdUnsafe(out string, err error) bool {
 }
 
 type dockerWorkspaceInspection struct {
-	source       string
-	legacyMasks  bool
-	gitTools     string
-	privileged   bool
-	cgroupnsMode string
-	limitsLabel  string
-	limits       dockerHostLimits
+	source          string
+	legacyMasks     bool
+	gitTools        string
+	user            string
+	passwd          string
+	dependencyCache string
+	imageID         string
+	privileged      bool
+	cgroupnsMode    string
+	limitsLabel     string
+	limits          dockerHostLimits
 }
 
 func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceInspection, error) {
-	const format = `{"mounts":{{json .Mounts}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}}}}`
+	const format = `{"mounts":{{json .Mounts}},"imageID":{{json .Image}},"user":{{json .Config.User}},"privileged":{{.HostConfig.Privileged}},"cgroupnsMode":{{json .HostConfig.CgroupnsMode}},"limitsLabel":{{json (index .Config.Labels "` + dockerSandboxLimitsLabel + `")}},"limits":{"NanoCpus":{{.HostConfig.NanoCpus}},"Memory":{{.HostConfig.Memory}},"PidsLimit":{{json .HostConfig.PidsLimit}},"StorageOpt":{{json (index .HostConfig "StorageOpt")}}}}`
 	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", format, name).CombinedOutput()
 	if dockerObjectGone(string(out), err) {
 		return nil, nil
@@ -542,6 +683,8 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 			Destination, Source string
 			RW                  bool
 		}
+		User         string
+		ImageID      string
 		Privileged   bool
 		CgroupnsMode string
 		LimitsLabel  string
@@ -550,7 +693,7 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 	if err := json.Unmarshal(out, &config); err != nil {
 		return nil, fmt.Errorf("decode Docker workspace for %s: %w", name, err)
 	}
-	workspace := &dockerWorkspaceInspection{privileged: config.Privileged, cgroupnsMode: config.CgroupnsMode, limitsLabel: config.LimitsLabel, limits: config.Limits}
+	workspace := &dockerWorkspaceInspection{user: config.User, imageID: config.ImageID, privileged: config.Privileged, cgroupnsMode: config.CgroupnsMode, limitsLabel: config.LimitsLabel, limits: config.Limits}
 	for _, mount := range config.Mounts {
 		switch mount.Destination {
 		case "/workspace":
@@ -558,6 +701,14 @@ func inspectDockerWorkspace(ctx context.Context, name string) (*dockerWorkspaceI
 		case dockerGitToolsMount:
 			if !mount.RW {
 				workspace.gitTools = mount.Source
+			}
+		case "/etc/passwd":
+			if !mount.RW {
+				workspace.passwd = mount.Source
+			}
+		case dependencyCacheMount:
+			if mount.RW {
+				workspace.dependencyCache = mount.Source
 			}
 		case "/workspace/.agentflow/isolation/empty-dir", "/workspace/.agentflow/isolation/empty-file":
 			// Older containers keep these binds even when restarted.
@@ -734,6 +885,40 @@ func dockerImageExists(ctx context.Context, image string) bool {
 	return exec.CommandContext(ctx, "docker", "image", "inspect", image).Run() == nil
 }
 
+var dockerImageLocks = struct {
+	sync.Mutex
+	active map[string]chan struct{}
+}{active: make(map[string]chan struct{})}
+
+// Serialize cold pulls and builds of the same image. Waiters retain their
+// own cancellation and can retry if the first build fails.
+func lockDockerImage(ctx context.Context, image string) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		dockerImageLocks.Lock()
+		active := dockerImageLocks.active[image]
+		if active == nil {
+			active = make(chan struct{})
+			dockerImageLocks.active[image] = active
+			dockerImageLocks.Unlock()
+			return func() {
+				dockerImageLocks.Lock()
+				delete(dockerImageLocks.active, image)
+				close(active)
+				dockerImageLocks.Unlock()
+			}, nil
+		}
+		dockerImageLocks.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-active:
+		}
+	}
+}
+
 // DockerImageCached reports whether this Dockerfile already has a local cache
 // tag. Used by the engine to tell first-run users that a long image build is
 // about to start, instead of looking like the node never began.
@@ -838,8 +1023,8 @@ func (s *dockerSandbox) ensureStarted(ctx context.Context) error {
 	return s.start(ctx, dockerStartReuse)
 }
 
-// RefreshWorkspaceGitTools replaces a legacy Docker container at a workspace
-// preparation boundary. Callers hold the workspace and exclude live tasks.
+// RefreshWorkspaceGitTools prepares Git mounts and the mapped Mac user at
+// a workspace boundary. An in-use legacy container stays available.
 func RefreshWorkspaceGitTools(ctx context.Context, sandbox Sandbox) error {
 	s, ok := unwrapSandbox(sandbox).(*dockerSandbox)
 	if !ok || !s.execGate.TryLock() {
@@ -890,7 +1075,7 @@ const (
 func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if mode == dockerStartRefreshGitTools && (s.activeTerminals > 0 || s.started && s.gitToolsRoot != "") {
+	if mode == dockerStartRefreshGitTools && (s.activeTerminals > 0 || s.started && s.gitToolsRoot != "" && s.mappedUserReady) {
 		return nil
 	}
 	if mode == dockerStartReuse && s.started {
@@ -912,21 +1097,23 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	recreate := mode == dockerStartRecreate
 	hasGitTools := false
+	mappedUser := macDockerMappedUser()
+	userReady := true
 	if container != nil {
 		if !dockerBindMatchesWorkspace(container.source, workspace) {
 			return fmt.Errorf("docker sandbox %s is bound to %s, not %s", name, container.source, workspace)
 		}
 		recreate = recreate || container.privileged != p.Privileged || p.Privileged && container.cgroupnsMode == "host" || !s.limits.matches(container)
+		if container.dependencyCache != "" && !s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) {
+			recreate = true
+		}
 		hasGitTools = dockerBindMatchesWorkspace(container.gitTools, gitTools)
+		userReady = mappedUser == "" || container.user != mappedUser ||
+			dockerBindMatchesWorkspace(container.passwd, filepath.Join(gitTools, dockerMappedPasswd))
 		if mode == dockerStartRefreshGitTools && !hasGitTools {
-			// A previous Worker can detach its workspace before all Docker
-			// execs have exited. Its local activity counters are gone.
-			out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", "{{len .ExecIDs}}", name).CombinedOutput()
-			if err != nil {
-				return fmt.Errorf("inspect active Docker executions: %w: %s", err, out)
-			}
-			if strings.TrimSpace(string(out)) != "0" {
-				return nil
+			active, err := dockerWorkspaceHasActiveExecs(ctx, name)
+			if err != nil || active {
+				return err
 			}
 			recreate = true
 		}
@@ -934,32 +1121,51 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	s.started = false
 	s.gitToolsRoot = ""
 	s.gitDistributionReady = false
-	if container != nil && !recreate && !container.legacyMasks {
-		if err := exec.CommandContext(ctx, "docker", "start", name).Run(); err == nil {
-			if err := waitDockerWorkspaceReady(ctx, name); err == nil {
-				if !p.Privileged || preparePrivilegedDockerCgroup(ctx, name) == nil {
-					if hasGitTools {
-						s.gitToolsRoot = gitTools
-					}
-					s.started = true
-					return nil
+	s.mappedUserReady = false
+	s.dependencyCacheReady = false
+	if container != nil && !recreate && !container.legacyMasks && startExistingDockerWorkspace(ctx, name, p.Privileged) {
+		if mode == dockerStartRefreshGitTools && !userReady {
+			userReady, err = dockerMappedUserExists(ctx, name)
+			if err != nil {
+				return err
+			}
+			if !userReady {
+				active, err := dockerWorkspaceHasActiveExecs(ctx, name)
+				if err != nil {
+					return err
 				}
+				recreate = !active
 			}
 		}
+		if !recreate {
+			if hasGitTools {
+				s.gitToolsRoot = gitTools
+			}
+			s.mappedUserReady = userReady
+			s.dependencyCacheReady = s.matchesDependencyCacheMount(container.dependencyCache, container.imageID) && s.probeDependencyCache(ctx)
+			if s.dependencyCacheReady {
+				_ = touchDependencyCacheRoot(s.requirements.dependencyCacheRoot)
+			}
+			s.started = true
+			return nil
+		}
+	}
+	skipStorage, err := s.limits.skipStorageQuota(ctx)
+	if err != nil {
+		return err
 	}
 	built, err := ensureDockerImage(ctx, workspace, s.dockerfile)
 	if err != nil {
 		return err
 	}
 	image := built
-	args := []string{"create", "--name", name, "--init"}
+	args := []string{"--init"}
 	if p.Privileged {
 		args = append(args, "--privileged", "--cgroupns=private")
 	} else {
 		args = append(args, "--cap-drop=ALL", "--security-opt", "no-new-privileges")
 	}
 	args = append(args, "-v", workspace+":/workspace")
-	args = append(args, s.limits.createArgs()...)
 	if err := ensureDockerGitToolsDirectory(gitTools); err != nil {
 		dropEphemeralDockerImage(built)
 		return err
@@ -973,13 +1179,27 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		if err != nil {
 			return fmt.Errorf("inspect sandbox image user: %w: %s", err, strings.TrimSpace(string(configured)))
 		}
-		user, _, _ := strings.Cut(strings.TrimSpace(string(configured)), ":")
+		configuredUser := strings.TrimSpace(string(configured))
+		user, _, _ := strings.Cut(configuredUser, ":")
 		if user == "" || user == "root" || user == "0" {
-			args = append(args, "--user", fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()))
+			configuredUser = fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
+			args = append(args, "--user", configuredUser)
+		}
+		if mappedUser != "" && configuredUser == mappedUser {
+			passwd, err := prepareDockerMappedPasswd(ctx, image, gitTools)
+			if err != nil {
+				dropEphemeralDockerImage(built)
+				return err
+			}
+			if passwd != "" {
+				args = append(args, "--mount", "type=bind,src="+passwd+",dst=/etc/passwd,readonly")
+			}
 		}
 	}
 	network := strings.TrimSpace(os.Getenv("AGENTFLOW_DOCKER_NETWORK"))
-	if s.requirements.ConversationRoot != "" || s.requirements.RunnerLoginRelay {
+	if s.profile.NetworkDisabled {
+		network = "none"
+	} else if s.requirements.ConversationRoot != "" || s.requirements.RunnerLoginRelay {
 		_, relayNetwork, err := conversationDockerAccess(ctx)
 		if err != nil {
 			return err
@@ -1028,10 +1248,23 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		}
 	}
 	s.builtImage = built
-	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
-		dropEphemeralDockerImage(s.builtImage)
-		s.builtImage = ""
-		return fmt.Errorf("docker create: %w: %s", err, out)
+	cachePath := s.dependencyCacheDirectory(ctx, image)
+	createArgs := args
+	if cachePath != "" {
+		createArgs = append([]string{"--mount", "type=bind,src=" + cachePath + ",dst=" + dependencyCacheMount}, args...)
+	}
+	if err := s.limits.createContainer(ctx, name, createArgs, skipStorage); err != nil {
+		// A Docker daemon may not share the local cache path. Preserve normal
+		// sandbox behavior when only this optional bind cannot be created.
+		if cachePath != "" && ctx.Err() == nil {
+			cachePath = ""
+			err = s.limits.createContainer(ctx, name, args, skipStorage)
+		}
+		if err != nil {
+			dropEphemeralDockerImage(s.builtImage)
+			s.builtImage = ""
+			return err
+		}
 	}
 	if s.limits != (dockerSandboxLimits{}) {
 		created, err := inspectDockerWorkspace(ctx, name)
@@ -1069,7 +1302,29 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	}
 	s.started = true
 	s.gitToolsRoot = gitTools
+	s.mappedUserReady = true
+	s.dependencyCacheReady = cachePath != "" && s.probeDependencyCache(ctx)
 	return nil
+}
+
+func startExistingDockerWorkspace(ctx context.Context, name string, privileged bool) bool {
+	if err := exec.CommandContext(ctx, "docker", "start", name).Run(); err != nil {
+		return false
+	}
+	if err := waitDockerWorkspaceReady(ctx, name); err != nil {
+		return false
+	}
+	return !privileged || preparePrivilegedDockerCgroup(ctx, name) == nil
+}
+
+// A previous worker can detach its workspace before all Docker execs have
+// exited. Check the daemon before refreshing the workspace's Git mounts.
+func dockerWorkspaceHasActiveExecs(ctx context.Context, name string) (bool, error) {
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "--format", "{{len .ExecIDs}}", name).CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("inspect active Docker executions: %w: %s", err, out)
+	}
+	return strings.TrimSpace(string(out)) != "0", nil
 }
 
 const privilegedDockerCgroupSetupScript = `set -eu
@@ -1186,6 +1441,14 @@ func ensureDockerImage(ctx context.Context, workspace string, dockerfile domain.
 	if dockerImageExists(ctx, image) {
 		return image, nil
 	}
+	unlock, err := lockDockerImage(ctx, image)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if dockerImageExists(ctx, image) {
+		return image, nil
+	}
 	contextDir, err := prepareDockerfileBuildContext(workspace, dockerfile)
 	if err != nil {
 		return "", err
@@ -1254,21 +1517,40 @@ func isolatedRuntimeImage(dockerfile domain.DockerfileDefinition) string {
 	return strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE"))
 }
 
-const isolatedDockerfileBase = "FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\n"
-const legacyIsolatedDockerfile = isolatedDockerfileBase + "RUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\nWORKDIR /workspace\n"
+const (
+	isolatedDockerfileHeader     = "FROM node:22-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends "
+	isolatedDockerfilePackages   = "git openssh-client python3 ripgrep ca-certificates curl && rm -rf /var/lib/apt/lists/*\n"
+	isolatedDockerfileBase       = isolatedDockerfileHeader + "gh " + isolatedDockerfilePackages
+	legacyIsolatedDockerfileBase = isolatedDockerfileHeader + isolatedDockerfilePackages
+	isolatedDockerfileCLIs       = "RUN npm install -g @openai/codex @anthropic-ai/claude-code\nARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code\nRUN if [ -n \"$CODEBUDDY_PACKAGE\" ]; then npm install -g \"$CODEBUDDY_PACKAGE\"; fi\nWORKDIR /workspace\n"
+	seededIsolatedDockerfileCLIs = "RUN npm install -g @openai/codex @anthropic-ai/claude-code @tencent-ai/codebuddy-code\nWORKDIR /workspace\n"
+)
 
-// IsolatedDockerfile is the platform image recipe. Sandboxes whose Dockerfile
-// is this or the seeded generic-docker one (legacyIsolatedDockerfile) run on
-// AGENTFLOW_ISOLATED_IMAGE instead of building their own image.
-const IsolatedDockerfile = isolatedDockerfileBase + "RUN npm install -g @openai/codex @anthropic-ai/claude-code\nARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code\nRUN if [ -n \"$CODEBUDDY_PACKAGE\" ]; then npm install -g \"$CODEBUDDY_PACKAGE\"; fi\nWORKDIR /workspace\n"
+// IsolatedDockerfile is the default runtime recipe. The standard built-in and
+// seeded recipes, including older versions without gh, reuse AGENTFLOW_ISOLATED_IMAGE.
+const IsolatedDockerfile = isolatedDockerfileBase + isolatedDockerfileCLIs
 
 func isBuiltInIsolatedDockerfile(dockerfile domain.DockerfileDefinition) bool {
-	return len(dockerfile.Files) == 0 && (dockerfile.Content == IsolatedDockerfile || dockerfile.Content == legacyIsolatedDockerfile)
+	if len(dockerfile.Files) != 0 {
+		return false
+	}
+	switch dockerfile.Content {
+	case IsolatedDockerfile, isolatedDockerfileBase + seededIsolatedDockerfileCLIs,
+		legacyIsolatedDockerfileBase + isolatedDockerfileCLIs, legacyIsolatedDockerfileBase + seededIsolatedDockerfileCLIs:
+		return true
+	default:
+		return false
+	}
 }
 
 func effectiveIsolatedDockerfile(dockerfile domain.DockerfileDefinition) domain.DockerfileDefinition {
-	if os.Getenv("AGENTFLOW_SKIP_CODEBUDDY_INSTALL") == "1" && isBuiltInIsolatedDockerfile(dockerfile) {
+	if !isBuiltInIsolatedDockerfile(dockerfile) {
+		return dockerfile
+	}
+	if os.Getenv("AGENTFLOW_SKIP_CODEBUDDY_INSTALL") == "1" {
 		dockerfile.Content = strings.Replace(IsolatedDockerfile, "ARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code", "ARG CODEBUDDY_PACKAGE=", 1)
+	} else {
+		dockerfile.Content = strings.Replace(dockerfile.Content, legacyIsolatedDockerfileBase, isolatedDockerfileBase, 1)
 	}
 	return dockerfile
 }

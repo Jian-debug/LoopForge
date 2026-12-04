@@ -56,6 +56,14 @@ omitting `-BindCode`, to reconnect using the saved registration.
 
 ## Update
 
+On an installer-managed Windows Runner with the local **0.13.5.1** build or later,
+choose **Check for updates** on its machine card, then **Update when idle**.
+You can close the page after confirmation. The Runner pauses new task claims,
+waits for current work and active workspace sessions/transfers, then invokes
+its saved installer. If the Runner is stopped manually before installation,
+check again after restarting it. Older installations need one PowerShell
+update using the new installer from their platform to enable this option.
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer -ServerUrl $server -Update
 ```

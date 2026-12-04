@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -166,4 +167,25 @@ func managedTestBinary(t *testing.T, root, provider, version string) string {
 		t.Fatal(err)
 	}
 	return binary
+}
+
+func TestExecuteHostCommandDoesNotHangOnDetachedGrandchildHoldingPipe(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	d, _, _ := managedTestDaemon(t, "", nil, nil, nil)
+	task := domain.RunnerTask{ID: "task-detached-child"}
+
+	start := time.Now()
+	res := d.executeProcess(context.Background(), task, []string{"/bin/sh", "-c", "(sleep 30 &) ; echo done-main"})
+	elapsed := time.Since(start)
+	if res.status != domain.RunnerTaskSuccess {
+		t.Fatalf("status=%q err=%q, want success", res.status, res.errMsg)
+	}
+	if !strings.Contains(res.result, "done-main") {
+		t.Fatalf("expected done-main in output, got %q", res.result)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("executeHostCommand hung waiting on detached grandchild: %v", elapsed)
+	}
 }

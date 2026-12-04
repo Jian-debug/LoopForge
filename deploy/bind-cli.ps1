@@ -22,9 +22,11 @@ param(
     [string[]]$PathEntries,
     [string]$Name,
     [ValidateRange(1, 32)][int]$Concurrency = 1,
+    [switch]$EnsureRunning,
     [switch]$NoStart,
     [switch]$Stop,
     [switch]$Update,
+    [int]$ExpectedRunnerPID,
     [switch]$Rebind,
     [switch]$Uninstall,
     [switch]$LocalOnly
@@ -34,7 +36,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object Text.UTF8Encoding($false)
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Use install.sh on macOS or Linux.' }
+if ($PSBoundParameters.ContainsKey('ExpectedRunnerPID') -and (-not $Update -or $ExpectedRunnerPID -lt 1)) { throw '-ExpectedRunnerPID requires a running Runner and -Update.' }
 if ($LocalOnly -and -not $Uninstall) { throw '-LocalOnly requires -Uninstall.' }
+if ($EnsureRunning -and ($NoStart -or $Stop -or $Update -or $Rebind -or $Uninstall)) { throw '-EnsureRunning cannot be combined with another lifecycle operation.' }
 if (@($Stop, $Update, $Rebind, $Uninstall | Where-Object { $_ }).Count -gt 1) { throw 'Choose only one of -Stop, -Update, -Rebind or -Uninstall.' }
 if ($Rebind -and -not $BindCode) { throw '-Rebind requires a fresh -BindCode from the same platform account.' }
 if ($Stop -or $Update -or $Rebind -or $Uninstall) {
@@ -235,7 +239,7 @@ function Wait-RunnerReady {
 
 function Start-ConfiguredRunner {
     param($Settings, [ref]$StartedProcess, [string]$ExpectedRunnerID)
-    $keys = @('PATH', 'AGENTFLOW_SERVER_URL', 'AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN', 'AGENTFLOW_RUNNER_STATE_PATH', 'AGENTFLOW_RUNNER_WORKSPACE', 'AGENTFLOW_RUNNER_CONCURRENCY', 'AGENTFLOW_GATE_MCP_BINARY', 'AGENTFLOW_MANAGED_CLI_ROOT')
+    $keys = @('PATH', 'AGENTFLOW_SERVER_URL', 'AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN', 'AGENTFLOW_RUNNER_STATE_PATH', 'AGENTFLOW_RUNNER_WORKSPACE', 'AGENTFLOW_RUNNER_CONCURRENCY', 'AGENTFLOW_GATE_MCP_BINARY', 'AGENTFLOW_MANAGED_CLI_ROOT', 'AGENTFLOW_WINDOWS_WEB_UPDATE')
     $saved = @{}
     foreach ($key in $keys) { $saved[$key] = @{ Exists = Test-Path -LiteralPath "Env:$key"; Value = [Environment]::GetEnvironmentVariable($key, 'Process') } }
     $process = $null
@@ -255,6 +259,7 @@ function Start-ConfiguredRunner {
                 }
             }
         }
+        $env:AGENTFLOW_WINDOWS_WEB_UPDATE = '1'
         $env:AGENTFLOW_SERVER_URL = $Settings.ServerUrl
         $env:AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN = $Settings.bootstrapToken
         $env:AGENTFLOW_RUNNER_STATE_PATH = $statePath
@@ -336,6 +341,7 @@ try {
         if ([IO.Path]::GetDirectoryName($savedRunner) -ine [IO.Path]::GetDirectoryName($savedGate)) { throw 'Saved Runner and Gate binaries must belong to the same managed version.' }
     }
     $previousProcess = if ($config) { Get-OwnedRunner -SavedConfig $config } else { $null }
+    if ($ExpectedRunnerPID -and (-not $previousProcess -or $previousProcess.Id -ne $ExpectedRunnerPID)) { throw 'The requesting Runner is no longer the managed process.' }
     if ($Rebind -and $previousProcess) { throw 'Stop the installed Runner with -Stop before using -Rebind.' }
     $rebindState = $null
     $rebindStateBytes = $null
@@ -393,6 +399,14 @@ try {
         return
     }
     if ($previousProcess -and -not $Update) { Write-Host 'Windows Runner is already running. Use -Update to update it, or -Stop before changing options.'; return }
+    if ($EnsureRunning -and $config -and (Test-Path -LiteralPath $statePath)) {
+        $session = Read-RunnerSession
+        if (-not $session) { throw 'Saved Runner session is incomplete. Restore state.json or use -Rebind to renew the existing identity.' }
+        # The page's binding code and installation defaults are only for first registration.
+        $null = Start-ConfiguredRunner -Settings $config -ExpectedRunnerID $session.runnerId
+        Write-Host "Windows Runner started with its existing identity: $($session.runnerId)"
+        return
+    }
     if ($Update -and (-not (Test-Path -LiteralPath $config.RunnerBinary -PathType Leaf) -or -not (Test-Path -LiteralPath $config.GateBinary -PathType Leaf))) { throw 'The saved installation binaries are missing; restore them before updating.' }
     if (-not $Rebind -and $BindCode -and $config -and (Test-Path -LiteralPath $statePath) -and $BindCode -cne $config.bootstrapToken) {
         throw 'This installation is already bound. Restart without -BindCode, or use a separate InstallDirectory for a new binding.'

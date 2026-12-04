@@ -94,6 +94,7 @@ class FakePlatform(http.server.ThreadingHTTPServer):
         self.registration_status = 200
         self.expected_rejections = False
         self.on_preflight = None
+        self.on_control = None
         self.expiry = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
 
     def record(self, collection, value):
@@ -247,6 +248,8 @@ class PlatformHandler(http.server.BaseHTTPRequestHandler):
             # reconnection without consuming the one-time binding code again.
             if len(self.server.hellos) == 1:
                 return
+            if self.server.on_control:
+                self.server.on_control(self)
             while self.rfile.read(1):
                 pass
         except (ConnectionError, socket.timeout):
@@ -664,6 +667,65 @@ console.error("EXPECTED_NATIVE_FAILURE"); process.exit(7);
         self.assertNotIn(CREDENTIAL_CANARY, output)
         return output
 
+    def test_web_update_waits_for_active_task_then_restarts(self):
+        install = self.root / "web update installation"
+        self.addCleanup(self.cleanup_installed_process, install)
+        self.server.artifacts = {
+            ("windows", "agentflow-runner"): self.source_binary.read_bytes(),
+            ("windows", "agentflow-gate-mcp"): self.source_gate.read_bytes(),
+            ("linux", "agentflow-gate-mcp"): self.source_linux_gate.read_bytes(),
+            ("linux", "agentflow-runner"): self.source_linux_runner.read_bytes(),
+        }
+        busy = threading.Event()
+        replies = []
+
+        def check_and_apply(handler):
+            if not busy.wait(30):
+                return
+            self.server.on_control = None
+            for index, request in enumerate(({}, {"apply": True}, {"apply": True}, {"statusOnly": True})):
+                body = json.dumps({"type": "workspace.request", "requestId": str(index),
+                                   "workspaceRequest": {"operation": "maintenance", "maintenance": request}}).encode()
+                header = bytes([0x81, len(body)]) if len(body) < 126 else struct.pack("!BBH", 0x81, 126, len(body))
+                handler.connection.sendall(header + body)
+                reply = handler.read_websocket_json()
+                self.server.record(replies, reply["workspaceResponse"])
+
+        self.server.on_control = check_and_apply
+        self.run_installer(shutil.which("powershell"), install, "-ServerUrl",
+                           "http://127.0.0.1:%d/api" % self.server.server_port, "-BindCode", BIND_CODE,
+                           "-WorkspaceRoot", str(self.root / "workspace"), "-CliDirectory", str(self.tools))
+        handle, original = self.retain_installed_process(install)
+        self.server.enqueue(self.shell_task("busy", """
+const fs = require("fs");
+fs.writeFileSync("busy.started", "");
+const timer = setInterval(() => { if (fs.existsSync("busy.release")) clearInterval(timer); }, 100);
+"""))
+        self.await_condition(lambda: (self.workspace / "busy.started").exists(), None, "busy task did not start")
+        # A PE overlay changes the hash without changing the executable's behavior.
+        candidate = self.source_binary.read_bytes() + b"web update fixture"
+        self.server.artifacts["windows", "agentflow-runner"] = candidate
+        busy.set()
+        self.await_condition(lambda: len(replies) == 4 or self.server.errors, None, "missing update replies")
+        self.assertEqual(self.server.errors, [])
+        self.assertEqual([r["payload"]["status"] for r in replies],
+                         ["available", "waiting_idle", "waiting_idle", "waiting_idle"])
+        self.assertTrue(replies[0]["payload"]["canUpdate"])
+        self.assertEqual(self.kernel.WaitForSingleObject(handle, 0), 258)
+        (self.workspace / "busy.release").touch()
+        self.await_condition(lambda: "busy" in self.server.completed, None, "busy task was interrupted")
+        self.assertEqual(self.server.completed["busy"]["status"], "success")
+        self.await_condition(lambda: self.kernel.WaitForSingleObject(handle, 0) == 0, None, "old Runner still active")
+        def candidate_committed():
+            cfg = json.loads((install / "config.json").read_text(encoding="utf-8-sig"))
+            return cfg["RunnerBinary"] != original["binary"]
+        self.await_condition(candidate_committed, None, "installer did not commit the replacement")
+        _, updated = self.retain_installed_process(install)
+        self.assertEqual(Path(updated["binary"]).read_bytes(), candidate)
+        self.assertEqual(self.server.count("/api/runners/register"), 1)
+        after = self.run_task(None, self.shell_task("after-update", 'console.log("updated")'))
+        self.assertEqual(after["status"], "success")
+
     def exercise_actual_installer(self, shell):
         powershell = shutil.which(shell)
         self.assertTrue(powershell, shell + " is required for the complete Windows lifecycle")
@@ -782,6 +844,7 @@ console.log("INSTALLED_UPDATE_RESUMED");
         sentinel.write_text("identity and workspace survive session renewal", encoding="utf-8")
         self.run_installer(
             powershell, install,
+            "-EnsureRunning",
             "-ServerUrl", "http://127.0.0.1:%d/api" % self.server.server_port,
             "-BindCode", BIND_CODE, "-WorkspaceRoot", str(self.root / "workspace"),
             "-CliDirectory", str(self.tools), "-Concurrency", "2",
@@ -798,6 +861,17 @@ console.log("INSTALLED_UPDATE_RESUMED");
         self.assertEqual(self.kernel.WaitForSingleObject(original_handle, 0), 258)
         self.run_installer(powershell, install, "-Stop")
         self.assertEqual(self.kernel.WaitForSingleObject(original_handle, 5000), 0)
+
+        # A copied page command starts the saved identity, ignoring first-install options.
+        page_args = ("-EnsureRunning", "-BindCode", "unused-page-code", "-Name", "unused-page-name")
+        self.assertIn(RUNNER_ID, self.run_installer(powershell, install, *page_args))
+        resumed_pid = json.loads((install / "process.json").read_bytes())["pid"]
+        self.assertIn("already running", self.run_installer(powershell, install, *page_args))
+        self.assertEqual(json.loads((install / "process.json").read_bytes())["pid"], resumed_pid)
+        self.assertEqual(json.loads(config_path.read_bytes()), original_config)
+        self.assertEqual(json.loads(state_path.read_bytes())["runnerId"], RUNNER_ID)
+        self.assertEqual(self.server.count("/api/runners/register"), 1)
+        self.run_installer(powershell, install, "-Stop")
 
         # An expired local session forces registration with the fresh one-time
         # code while retaining the original RunnerID and workspace.

@@ -70,16 +70,16 @@ func TestWindowsGitSSHNativeTransportLongPathsAndIsolation(t *testing.T) {
 	t.Setenv("GIT_SSH_COMMAND", "fixture-global-ssh-must-not-be-used")
 	firstEnvironment := map[string]string{}
 	secondEnvironment := map[string]string{}
-	stopFirst, err := StartSSH(t.Context(), firstEnvironment, map[string]string{firstRemote: firstKey}, workspace, "")
+	sessionFirst, err := StartSSH(t.Context(), firstEnvironment, map[string]string{firstRemote: firstKey}, SSHSessionOptions{Root: workspace})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stopFirst()
-	stopSecond, err := StartSSH(t.Context(), secondEnvironment, map[string]string{secondRemote: secondKey}, workspace, "")
+	defer sessionFirst.Close()
+	sessionSecond, err := StartSSH(t.Context(), secondEnvironment, map[string]string{secondRemote: secondKey}, SSHSessionOptions{Root: workspace})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stopSecond()
+	defer sessionSecond.Close()
 	entries, err := os.ReadDir(workspace)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("operation roots: entries=%d err=%v", len(entries), err)
@@ -121,11 +121,11 @@ func TestWindowsGitSSHNativeTransportLongPathsAndIsolation(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	stopFirst()
+	sessionFirst.Close()
 	if out, err := command(ctx, workspace, secondEnvironment, []string{"ls-remote", secondRemote}).CombinedOutput(); err != nil {
 		t.Fatalf("stopping one operation disrupted another: %v %s", err, out)
 	}
-	stopSecond()
+	sessionSecond.Close()
 	if entries, err := os.ReadDir(workspace); err != nil || len(entries) != 0 {
 		t.Fatalf("Git SSH cleanup left session files: entries=%d err=%v", len(entries), err)
 	}

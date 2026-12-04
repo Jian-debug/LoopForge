@@ -224,7 +224,9 @@ func TestHandoverPassesListenerAndDrainsPredecessor(t *testing.T) {
 	if _, err := fmt.Sscanf(handed, "handed over pid=%d successor=%d", &parentPID, &childPID); err != nil {
 		t.Fatal(handed, err)
 	}
-	defer func() { _ = syscall.Kill(childPID, syscall.SIGKILL) }()
+	if child, err := os.FindProcess(childPID); err == nil {
+		defer child.Kill()
+	}
 	// The predecessor stopped accepting: every new request reaches the successor.
 	for i := 0; i < 5; i++ {
 		pid, err := healthPID(parent.addr)

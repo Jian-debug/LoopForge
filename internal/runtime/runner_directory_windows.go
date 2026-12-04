@@ -36,6 +36,10 @@ func ensureRunnerDirectory(dir string, _ os.FileMode) error {
 	} else if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return err
 	}
+	return verifyPrivateRunnerDirectory(dir, name, sid)
+}
+
+func verifyPrivateRunnerDirectory(dir string, name *uint16, sid *windows.SID) error {
 	attrs, err := windows.GetFileAttributes(name)
 	if err != nil {
 		return err
@@ -43,7 +47,7 @@ func ensureRunnerDirectory(dir string, _ os.FileMode) error {
 	if attrs&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return fmt.Errorf("expected a Runner directory at %s", dir)
 	}
-	sd, err = windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -66,4 +70,20 @@ func ensureRunnerDirectory(dir string, _ os.FileMode) error {
 		return fmt.Errorf("directory must be private and owned by the Runner: %s", dir)
 	}
 	return nil
+}
+
+func makePrivateDependencyCacheDirectory(path string) error {
+	return ensureRunnerDirectory(path, 0700)
+}
+
+func privateDependencyCacheDirectory(path string, info os.FileInfo) bool {
+	if !info.IsDir() {
+		return false
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return false
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	return err == nil && verifyPrivateRunnerDirectory(path, name, user.User.Sid) == nil
 }

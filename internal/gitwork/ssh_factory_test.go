@@ -42,20 +42,20 @@ func TestSSHAgentFactoryReceivesOnlySelectedUniqueIdentities(t *testing.T) {
 	environment := map[string]string{}
 	calls, cleanups := 0, 0
 	directory := ""
-	stop, err := StartSSHWithAgentFactory(t.Context(), environment, map[string]string{
+	session, err := StartSSH(t.Context(), environment, map[string]string{
 		"git@git.example.test:a.git": first, "git@git.example.test:b.git": first, "git@git.example.test:c.git": second,
-	}, root, "/workspace/runtime", func(dir string, identities []string) (string, func(), error) {
+	}, SSHSessionOptions{Root: root, ClientRoot: "/workspace/runtime", AgentFactory: func(dir string, identities []string) (string, func(), error) {
 		calls++
 		directory = dir
 		if len(identities) != 2 || identities[0] != first || identities[1] != second {
 			t.Fatal("factory identity selection/deduplication changed")
 		}
 		return "/tmp/selected-operation/agent", func() { cleanups++ }, nil
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop()
+	defer session.Close()
 	if calls != 1 || cleanups != 0 {
 		t.Fatal("factory lifecycle changed")
 	}
@@ -84,8 +84,8 @@ func TestSSHAgentFactoryReceivesOnlySelectedUniqueIdentities(t *testing.T) {
 			t.Fatal("private identity reached the environment")
 		}
 	}
-	stop()
-	stop()
+	session.Close()
+	session.Close()
 	if cleanups != 1 {
 		t.Fatal("factory cleanup is not idempotent")
 	}
@@ -103,10 +103,9 @@ func TestSSHAgentFactoryFailureCleansItsPartialSession(t *testing.T) {
 	t.Setenv(SSHKnownHostsEnv, pinned)
 	root := t.TempDir()
 	cleaned := false
-	_, err := StartSSHWithAgentFactory(t.Context(), map[string]string{}, map[string]string{"git@git.example.test:a.git": identity}, root, "/workspace/runtime",
-		func(string, []string) (string, func(), error) {
-			return "", func() { cleaned = true }, errors.New("fixture startup failure")
-		})
+	_, err := StartSSH(t.Context(), map[string]string{}, map[string]string{"git@git.example.test:a.git": identity}, SSHSessionOptions{Root: root, ClientRoot: "/workspace/runtime", AgentFactory: func(string, []string) (string, func(), error) {
+		return "", func() { cleaned = true }, errors.New("fixture startup failure")
+	}})
 	if err == nil || !cleaned {
 		t.Fatal("partial factory startup was not cleaned")
 	}

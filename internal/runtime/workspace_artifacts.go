@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -73,6 +74,93 @@ func RestoreMissingWorkspaceArtifact(root, path, digest string, source func() (i
 		defer body.Close()
 		return copyArtifact(out, body, digest)
 	})
+}
+
+var ErrStaleArtifactOutput = errors.New("产物仍是上一次执行留下的文件，请为本次执行重新生成")
+
+// ArtifactOutputBaseline records the files that a rerun might inherit from
+// an earlier attempt. Change time also detects writes that preserve mtime.
+type ArtifactOutputBaseline map[string]*artifactOutputState
+
+type artifactOutputState struct {
+	info       os.FileInfo
+	workspace  string
+	changeTime int64
+}
+
+func SnapshotArtifactOutputs(workspace string, paths []string) (ArtifactOutputBaseline, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	baseline := make(ArtifactOutputBaseline, len(paths))
+	for _, rel := range paths {
+		if !domain.SafeWorkspaceRelPath(rel) {
+			return nil, fmt.Errorf("unsafe output path %q", rel)
+		}
+		info, err := root.Stat(rel)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		baseline[rel] = nil
+		if info != nil && info.Mode().IsRegular() {
+			stamp, err := artifactChangeTime(info, workspace, rel)
+			if err != nil {
+				return nil, err
+			}
+			baseline[rel] = &artifactOutputState{info, workspace, stamp}
+		}
+	}
+	return baseline, nil
+}
+
+func (b ArtifactOutputBaseline) Unchanged(rel string, info os.FileInfo) bool {
+	before := b[rel]
+	if before == nil || !os.SameFile(before.info, info) || before.info.Size() != info.Size() || !before.info.ModTime().Equal(info.ModTime()) {
+		return false
+	}
+	stamp, err := artifactChangeTime(info, before.workspace, rel)
+	// An unreadable timestamp cannot establish that an inherited file was regenerated.
+	return err != nil || before.changeTime == stamp
+}
+
+// RemoveArtifactInputs retires handoff files in the runtime-owned input directory.
+func RemoveArtifactInputs(workspace string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	base, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+	for _, rel := range paths {
+		if !domain.SafeWorkspaceRelPath(rel) || !strings.HasPrefix(rel, ".agentflow/inputs/") {
+			return fmt.Errorf("unsafe input path %q", rel)
+		}
+		info, err := base.Lstat(rel)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("artifact input path is not a regular file: %s", rel)
+		}
+		segments := strings.Split(filepath.ToSlash(filepath.Dir(rel)), "/")
+		if _, err := EnsureControlDirectory(workspace, segments[1:]...); err != nil {
+			return err
+		}
+		if err := base.Remove(rel); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale input %s: %w", rel, err)
+		}
+	}
+	return nil
 }
 
 // WriteArtifactInput atomically materializes a read-only handoff file under
