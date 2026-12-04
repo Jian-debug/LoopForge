@@ -182,3 +182,8 @@ func createManagedBindingTestJunction(t *testing.T, path, target string) {
 	}
 	t.Cleanup(func() { _ = os.Remove(path) })
 }
+
+func linkTestDirectory(t *testing.T, target, path string) {
+	t.Helper()
+	createManagedBindingTestJunction(t, path, target)
+}

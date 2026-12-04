@@ -124,8 +124,8 @@ func TestWindowsLiveDockerPersonalGitSSHIsolationAndCleanup(t *testing.T) {
 	const remote = "ssh://root@ssh-fixture/fixture.git"
 	firstCtx, cancelFirst := context.WithCancel(ctx)
 	defer cancelFirst()
-	firstEnvironment := map[string]string{}
-	stopFirst, err := BindGitSSH(firstCtx, sandbox, workspace, firstEnvironment, map[string]string{remote: firstKey})
+	firstCommand := CommandSpec{}
+	stopFirst, err := BindGitSSH(firstCtx, sandbox, workspace, &firstCommand, map[string]string{remote: firstKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +161,8 @@ func TestWindowsLiveDockerPersonalGitSSHIsolationAndCleanup(t *testing.T) {
 	for value := range firstSockets {
 		firstSocket = value
 	}
-	secondEnvironment := map[string]string{}
-	stopSecond, err := BindGitSSH(ctx, sandbox, workspace, secondEnvironment, map[string]string{remote: secondKey})
+	secondCommand := CommandSpec{}
+	stopSecond, err := BindGitSSH(ctx, sandbox, workspace, &secondCommand, map[string]string{remote: secondKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,14 +189,14 @@ func TestWindowsLiveDockerPersonalGitSSHIsolationAndCleanup(t *testing.T) {
 	gitCommand := func(environment map[string]string, argv ...string) (string, error) {
 		return sandbox.Exec(ctx, WithCommandEnvironment(CommandSpec{Argv: argv}, environment), nil)
 	}
-	if output, err := gitCommand(firstEnvironment, "git", "ls-remote", remote); err != nil {
+	if output, err := gitCommand(firstCommand.environment, "git", "ls-remote", remote); err != nil {
 		t.Fatalf("selected key could not ls-remote through real SSH: %s: %v", output, err)
 	}
-	if _, err := gitCommand(secondEnvironment, "git", "ls-remote", remote); err == nil {
+	if _, err := gitCommand(secondCommand.environment, "git", "ls-remote", remote); err == nil {
 		t.Fatal("a concurrent command authenticated with the other command's key")
 	}
 	push := `set -eu; git init client >/dev/null; git -C client config user.name 'Docker SSH fixture'; git -C client config user.email fixture@example.invalid; printf selected-key-push > client/receipt.txt; git -C client add receipt.txt; git -C client commit -m fixture >/dev/null; git -C client push "$1" HEAD:refs/heads/main`
-	if output, err := gitCommand(firstEnvironment, "sh", "-ec", push, "fixture", remote); err != nil {
+	if output, err := gitCommand(firstCommand.environment, "sh", "-ec", push, "fixture", remote); err != nil {
 		t.Fatalf("selected key could not push through real SSH: %s: %v", output, err)
 	}
 	if output, err := run("", "exec", server, "git", "--git-dir=/fixture.git", "show", "main:receipt.txt"); err != nil || string(output) != "selected-key-push" {
@@ -340,7 +340,7 @@ func TestWindowsDockerSSHAgentOwnerProcess(t *testing.T) {
 	workspace := os.Getenv("LOOPFORGE_SSH_OWNER_WORKSPACE")
 	sandbox := &dockerSandbox{name: os.Getenv("LOOPFORGE_SSH_OWNER_CONTAINER"), workspace: workspace,
 		profile: domain.SandboxProfile{Driver: "docker"}, dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
-	stop, err := BindGitSSH(context.Background(), sandbox, workspace, map[string]string{}, map[string]string{"ssh://root@ssh-fixture/fixture.git": string(identity)})
+	stop, err := BindGitSSH(context.Background(), sandbox, workspace, &CommandSpec{}, map[string]string{"ssh://root@ssh-fixture/fixture.git": string(identity)})
 	if err != nil {
 		t.Fatal(err)
 	}
