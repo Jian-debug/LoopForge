@@ -4,9 +4,65 @@ import (
 	"agentflow/internal/domain"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
+
+func TestWriteArtifactInputAcrossNodes(t *testing.T) {
+	root := t.TempDir()
+	const input = ".agentflow/inputs/implement/implementation.md"
+	target := filepath.Join(root, filepath.FromSlash(input))
+	write := func(content, digest string) error {
+		return WriteArtifactInput(root, input, digest, strings.NewReader(content))
+	}
+	for _, content := range []string{"first", "first", "upstream revision"} {
+		if err := write(content, WorkspaceContentSHA(content)); err != nil {
+			t.Fatalf("materialize %q: %v", content, err)
+		}
+	}
+	if err := write("inline revision", ""); err != nil {
+		t.Fatalf("materialize legacy inline input: %v", err)
+	}
+	if err := write("partial download", WorkspaceContentSHA("expected")); err == nil {
+		t.Fatal("accepted corrupt transfer")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "inline revision" {
+		t.Fatalf("last valid input = %q, %v", got, err)
+	}
+	info, err := os.Stat(target)
+	if err != nil || info.Mode().Perm()&0222 != 0 {
+		t.Fatalf("published input is not read-only: %v, %v", info, err)
+	}
+	files, err := os.ReadDir(filepath.Dir(target))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("unexpected handoff files: %v, %v", files, err)
+	}
+}
+
+func TestWriteArtifactInputPreservesPreviousLinks(t *testing.T) {
+	root := t.TempDir()
+	const input = ".agentflow/inputs/implement/implementation.md"
+	if err := WriteArtifactInput(root, input, "", strings.NewReader("before")); err != nil {
+		t.Fatal(err)
+	}
+	previous := filepath.Join(root, "previous.md")
+	if err := os.Link(filepath.Join(root, filepath.FromSlash(input)), previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteArtifactInput(root, input, "", strings.NewReader("after")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(previous)
+	if err != nil || string(got) != "before" {
+		t.Fatalf("previous link = %q, %v", got, err)
+	}
+	info, err := os.Stat(previous)
+	if err != nil || info.Mode().Perm()&0222 != 0 {
+		t.Fatalf("changed attributes of previous link: %v, %v", info, err)
+	}
+}
 
 func TestRestoreMissingArtifactsPreservesExistingAndRaces(t *testing.T) {
 	root := t.TempDir()
