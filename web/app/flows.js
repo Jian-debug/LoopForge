@@ -871,9 +871,11 @@ function closeNodeDrawer(){
   return true;
 }
 // Keeps the stage wrapper's drawer flag in sync with the inspector and the AI panel.
+let flowDrawerRevealTimer;
 function syncFlowDrawerLayout(){
   const wrap=$('#flowStageWrap');if(!wrap)return;
   const ai=!$('#aiOrchestrator')?.hidden,props=$('#properties')?.classList.contains('open');
+  if(ai||!props)clearTimeout(flowDrawerRevealTimer);
   const had=wrap.classList.contains('has-drawer'),has=!!(ai||props);
   wrap.classList.toggle('has-drawer',has);wrap.classList.toggle('ai-open',ai);
   if(had!==has){flowViewport.layoutTight();flowViewport.renderMinimap()}
@@ -883,7 +885,10 @@ function setFlowDrawer(open,nodeId){
   const was=host.classList.contains('open');
   host.classList.toggle('open',open);
   syncFlowDrawerLayout();
-  if(open&&(!was||host.dataset.node!==nodeId))setTimeout(()=>flowViewport.reveal(nodeId),260);
+  if(open&&(!was||host.dataset.node!==nodeId)&&$('#aiOrchestrator')?.hidden!==false){
+    clearTimeout(flowDrawerRevealTimer);
+    flowDrawerRevealTimer=setTimeout(()=>flowViewport.reveal(nodeId),260);
+  }
   host.dataset.node=open?nodeId:'';
 }
 function bindFlowDesigner(){

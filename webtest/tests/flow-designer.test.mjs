@@ -99,7 +99,8 @@ test('draft configuration locates its gate and the AI drawer fits the workflow a
     })
   `), 'the assistant leaves every node inside the unobstructed part of the canvas');
   app.evaluate(`setAIOrchestratorOpen(false)`);
-  await settle(6);
+  // A reveal scheduled by the earlier gate click must not move the restored canvas.
+  await new Promise(resolve => app.window.setTimeout(resolve, 260));
   assert.equal(app.evaluate('JSON.stringify([flowViewport.x,flowViewport.y,flowViewport.zoom,state.selectedNode])'), '[71,58,1.08,"gate"]');
 });
 
