@@ -6150,3 +6150,5 @@ window.LF_I18N_PRODUCT_ONLY = {
   "，需要有权限的成员确认": true,
   "，默认 10 条顶层 LOOP，平台管理员可在「执行机器」调整。个人和共享机器按各自上限计数。": true
 };
+
+window.LF_I18N_EN['运行版本与健康状态'] = 'Runtime version and health';
