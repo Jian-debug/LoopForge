@@ -130,6 +130,10 @@ func TestRunnerCallbacksPathsBindingsAndReconnect(t *testing.T) {
 	if err := e.validateExecutionReconnect(reconnect, "script"); err != nil {
 		t.Fatal(err)
 	}
+	reconnect.WorkflowSnapshot.Nodes = append(reconnect.WorkflowSnapshot.Nodes, domain.WorkflowNode{ID: "design", Type: "sop", SOPWorkflowID: "review"})
+	if err := e.validateExecutionReconnect(reconnect, "design"); err != nil {
+		t.Fatalf("reconnect child SOP: %v", err)
+	}
 	reconnect.ExecutionContext.ExecutionMode = domain.ExecutionModeCloud
 	if err := e.validateExecutionReconnect(reconnect, "anything"); err != nil {
 		t.Fatal(err)
