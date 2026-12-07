@@ -31,8 +31,12 @@ func (m *Manager) acquireLock(ctx context.Context, id string) (*os.File, error) 
 }
 
 func flockExclusive(ctx context.Context, f *os.File) error {
+	return flock(ctx, f, filelock.TryExclusive)
+}
+
+func flock(ctx context.Context, f *os.File, tryLock func(*os.File) error) error {
 	for {
-		err := filelock.TryExclusive(f)
+		err := tryLock(f)
 		if err == nil {
 			return nil
 		}
