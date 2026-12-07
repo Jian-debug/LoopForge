@@ -74,7 +74,7 @@ jobs:
       - name: Verify Windows execution, process trees, filesystem boundaries and downloads
         run: >-
           go test -p=2 ./internal/processgroup ./internal/procwatch ./internal/gitwork ./internal/runtime ./internal/runner ./internal/httpapi ./internal/preview
-          -run 'TestWindows|TestSSHAgentFactory|TestBrowserDockerEntrypointUsesLinuxLineEndings|TestWorkspaceLock|TestFilesystemEnvironmentIdentity|TestAssistantNativeFileLock|TestArchiveDirRejectsHardlink|TestArchiveDirAcceptsLongWindowsPaths|TestRejectSpecialFailsClosed|TestGateMCPSubmit|TestMaterializeInvocationInjectsGateMCP|TestMaterializeGateMCPSelectsLinuxForDocker|TestReapOrphanHostBrowsers|TestWithRepositoryCacheForOnlyNativeDrivers|TestRunnerLoginManager|TestRunnerRebind|TestRunnerProjectSharing'
+          -run 'TestWindows|TestSSHAgentFactory|TestBrowserDockerEntrypointUsesLinuxLineEndings|TestRestoreWorkspaceCheckpointReplacesEmptyAndRuntimeOnlyDirectoryAtomically|TestWorkspaceLock|TestFilesystemEnvironmentIdentity|TestAssistantNativeFileLock|TestArchiveDirRejectsHardlink|TestArchiveDirAcceptsLongWindowsPaths|TestRejectSpecialFailsClosed|TestGateMCPSubmit|TestMaterializeInvocationInjectsGateMCP|TestMaterializeGateMCPSelectsLinuxForDocker|TestReapOrphanHostBrowsers|TestWithRepositoryCacheForOnlyNativeDrivers|TestRunnerLoginManager|TestRunnerRebind|TestRunnerProjectSharing'
           -count=1 -timeout=300s -v
       - name: Exercise installed Windows Runner lifecycle and real tasks
         run: python scripts/test-windows-runner-lifecycle.py -v
