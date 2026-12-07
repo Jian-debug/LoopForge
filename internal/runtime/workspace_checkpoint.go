@@ -502,37 +502,44 @@ func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
+	// Windows cannot rename the staging directory while its os.Root is open.
+	directories, err := stageWorkspaceCheckpoint(stage, source)
+	if err == nil {
+		err = replaceRestoredWorkspace(stage, root)
+	}
+	if err != nil && len(directories) > 0 {
+		// Undo restrictive directory modes so the private tree can be removed.
+		if base, openErr := os.OpenRoot(stage); openErr == nil {
+			defer base.Close()
+			for _, directory := range slices.Backward(directories) {
+				_ = base.Chmod(directory.path, 0700)
+			}
+		}
+	}
+	return err
+}
+
+// stageWorkspaceCheckpoint returns the directories whose archived modes were applied.
+func stageWorkspaceCheckpoint(stage string, source io.Reader) ([]checkpointDirectory, error) {
 	base, err := os.OpenRoot(stage)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer base.Close()
 	directories, err := unpackWorkspaceCheckpoint(base, source)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Restore descendants before their parents can lose search permission.
 	slices.SortFunc(directories, func(a, b checkpointDirectory) int {
 		return strings.Compare(b.path, a.path)
 	})
-	applied := 0
-	defer func() {
-		// If publishing fails, make the private staging tree removable again.
-		for _, directory := range slices.Backward(directories[:applied]) {
-			_ = base.Chmod(directory.path, 0700)
-		}
-	}()
-	for _, directory := range directories {
+	for i, directory := range directories {
 		if err := base.Chmod(directory.path, directory.mode); err != nil {
-			return err
+			return directories[:i], err
 		}
-		applied++
 	}
-	if err := replaceRestoredWorkspace(stage, root); err != nil {
-		return err
-	}
-	applied = 0
-	return nil
+	return directories, nil
 }
 
 type checkpointDirectory struct {
