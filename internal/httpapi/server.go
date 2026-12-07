@@ -72,6 +72,10 @@ func (d deps) getAuthClient() *auth.Client {
 // 对所有领域可见；需要跨领域协作的领域（issues → tasks/stream）显式注入。
 type Server struct {
 	*deps
+	// healthCommit is resolved once when the server is assembled (see
+	// resolveHealthCommit) so /api/health reports the revision this process
+	// started with instead of re-reading a mutable file on every probe.
+	healthCommit    string
 	auth            *authHandlers // auth.go
 	github          *githubHandlers
 	users           *usersHandlers // users.go
@@ -165,6 +169,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	}
 	api := &Server{
 		deps:            d,
+		healthCommit:    resolveHealthCommit(""),
 		notifications:   &notificationHandlers{deps: d, service: notifications},
 		auth:            &authHandlers{deps: d},
 		github:          newGitHubHandlers(d),
@@ -821,7 +826,10 @@ func (s *Server) health(c *gin.Context) {
 		s.ready(c)
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{"status": "ok", "role": "api", "pid": os.Getpid()})
+	// Probes and the console badge must never observe a cached answer: the
+	// payload carries a live uptime and the process identity behind it.
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, buildHealthResponse(time.Now(), processStartedAt, s.healthCommit))
 }
 
 func (s *Server) ready(c *gin.Context) {

@@ -5660,11 +5660,30 @@ components:
           type: string
     Health:
       type: object
-      required: [status]
+      required: [status, role, pid, commit, startedAt, uptimeSeconds]
       properties:
         status:
           type: string
           const: ok
+          description: Fixed "ok". The endpoint answers 200 even when no build commit is available.
+        role:
+          type: string
+          const: api
+          description: Kept for backwards compatibility; the API process always reports "api".
+        pid:
+          type: integer
+          description: Process ID of the API process that served the request.
+        commit:
+          type: string
+          description: Revision this process is running, resolved once at start-up. Read from LOOPFORGE_COMMIT_FILE or /app/loopforge-commit, then LOOPFORGE_COMMIT, and finally "dev".
+        startedAt:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp (UTC) of when this API process started.
+        uptimeSeconds:
+          type: integer
+          minimum: 0
+          description: Whole seconds since startedAt, never negative.
     BusinessDomain:
       type: object
       required: [id, name, active, managerIds, viewerIds]
