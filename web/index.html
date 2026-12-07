@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="/chat-codex.css?v=20261031drawer">
   <link rel="stylesheet" href="/app/harness-icons.css">
   <link rel="stylesheet" href="/app/navigation.css">
+  <link rel="stylesheet" href="/app/health-status.css">
   <link rel="stylesheet" href="/app/hover-ink.css">
   <link rel="stylesheet" href="/app/harness-motion.css">
   <link rel="stylesheet" href="/app/sliding-tabs.css">
@@ -111,6 +112,42 @@
 
     <div class="rail-bottom">
       <div class="rail-divider" role="separator"></div>
+
+      <div class="rail-health-wrap" id="healthStatusWrap" data-health-state="loading">
+        <button id="healthStatusBtn" class="rail-health-btn" type="button"
+          aria-label="运行版本与健康状态" aria-haspopup="dialog" aria-expanded="false"
+          aria-controls="healthStatusPopover" data-tooltip="运行版本与健康状态">
+          <span class="rail-health-dot" aria-hidden="true"></span>
+          <span id="healthStatusShort" aria-hidden="true">…</span>
+        </button>
+        <section id="healthStatusPopover" class="rail-health-popover" role="dialog"
+          aria-labelledby="healthStatusTitle" hidden>
+          <div class="rail-health-heading">
+            <h2 id="healthStatusTitle"></h2>
+            <button id="healthStatusRefresh" class="rail-health-action" type="button"></button>
+          </div>
+          <p id="healthStatusMessage" class="rail-health-message" role="status" hidden></p>
+          <dl class="rail-health-details" id="healthStatusDetails" hidden>
+            <div>
+              <dt id="healthStatusLabel"></dt>
+              <dd class="rail-health-value"><span class="rail-health-dot" aria-hidden="true"></span><span id="healthStatusValue"></span></dd>
+            </div>
+            <div class="rail-health-build">
+              <dt>Commit SHA</dt>
+              <dd><code id="healthStatusCommit"></code></dd>
+              <button id="healthStatusCopy" class="rail-health-action" type="button"></button>
+            </div>
+            <div>
+              <dt id="healthStatusStartedLabel"></dt>
+              <dd><time id="healthStatusStartedAt"></time></dd>
+            </div>
+            <div>
+              <dt id="healthStatusUptimeLabel"></dt>
+              <dd id="healthStatusUptime"></dd>
+            </div>
+          </dl>
+        </section>
+      </div>
 
       <!-- 设置 -->
       <button class="rail-btn nav" id="railSettingsEntry" data-view="settings" data-tooltip="设置" aria-label="设置" aria-controls="settingsSidebar" aria-expanded="false">
@@ -1545,6 +1582,7 @@
   <script src="/app/evolution-story.js?v=20261125rsi7"></script>
   <script src="/app/evolution-home.js?v=20261125rsi8"></script>
   <script src="/app/evolution-sop.js?v=20261127rsi22"></script>
+  <script src="/app/health-status.js"></script>
   <script src="/app/start.js"></script>
   </div>
   </div>

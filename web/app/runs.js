@@ -3421,7 +3421,18 @@ function fallbackCopyText(value){
     if(modal?.contains(previousFocus))previousFocus.focus({preventScroll:true});
   }
 }
-async function copyText(value,message){if(navigator.clipboard&&window.isSecureContext){try{await navigator.clipboard.writeText(value);toast(message);return}catch(e){}}toast(fallbackCopyText(value)?message:'复制失败，请手动复制')}
+async function copyText(value,message){
+  if(navigator.clipboard&&window.isSecureContext){
+    try{
+      await navigator.clipboard.writeText(value);
+      toast(message);
+      return true;
+    }catch{}
+  }
+  const copied=fallbackCopyText(value);
+  toast(copied?message:lfT('复制失败，请手动复制','Copy failed. Select and copy the text manually.'));
+  return copied;
+}
 async function downloadRunLogs(runId){
   try{
     const res=await fetch(`/api/runs/${encodeURIComponent(runId)}/logs.txt`);

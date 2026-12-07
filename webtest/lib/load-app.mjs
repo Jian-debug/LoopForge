@@ -63,6 +63,10 @@ export function createFetchRouter(initialRoutes = []) {
 
 function defaultPayload(pathname, method) {
   if (method !== 'GET') return { ok: true, success: true, id: 'created-1' };
+  if (pathname === '/api/health') return {
+    status: 'ok', commit: '0123456789abcdef0123456789abcdef01234567',
+    startedAt: '2026-10-20T10:00:00Z', uptimeSeconds: 3661,
+  };
   if (pathname === '/api/auth/current') return {
     user: { id: 'user-1', name: 'Test User', username: 'tester', isGuest: false, isPlatformAdmin: true },
     authRequired: false,

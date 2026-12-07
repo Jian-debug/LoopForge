@@ -1,0 +1,113 @@
+.rail-health-wrap {
+  position: relative;
+  --health-dot: var(--hui-muted);
+}
+
+.rail-health-wrap[data-health-state="online"] { --health-dot: var(--hui-success); }
+.rail-health-wrap:is([data-health-state="offline"], [data-health-state="abnormal"]) {
+  --health-dot: var(--hui-error);
+}
+
+.rail-health-btn {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 5px;
+  width: 46px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--hui-muted);
+  cursor: pointer;
+  font: 600 9px/1 ui-monospace, Consolas, monospace;
+}
+
+.rail-health-btn:hover,
+.rail-health-btn[aria-expanded="true"] {
+  background: var(--hui-soft);
+  color: var(--hui-text);
+}
+
+.platform-rail .rail-health-btn[aria-expanded="true"]::before,
+.platform-rail .rail-health-btn[aria-expanded="true"]::after { display: none; }
+
+.rail-health-btn:focus-visible,
+.rail-health-action:focus-visible {
+  outline: 2px solid var(--hui-focus-ring);
+  outline-offset: 1px;
+}
+
+.rail-health-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--health-dot);
+}
+
+.rail-health-popover {
+  position: absolute;
+  inset: auto auto 0 calc(100% + 8px);
+  width: min(302px, calc(100vw - var(--rail-w) - 24px));
+  max-height: calc(100dvh - 104px);
+  overflow: auto;
+  padding: 14px;
+  z-index: 100;
+  border: 1px solid var(--hui-border);
+  border-radius: 12px;
+  background: var(--hui-surface);
+  color: var(--hui-text);
+  box-shadow: var(--hui-popover-shadow);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.rail-health-heading,
+.rail-health-details > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rail-health-heading h2 { margin: 0; font-size: 14px; font-weight: 650; }
+.rail-health-heading { margin-bottom: 8px; }
+
+.rail-health-action {
+  flex: none;
+  border: 1px solid var(--hui-border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  background: var(--hui-surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rail-health-action:hover:enabled:not([aria-disabled="true"]) { background: var(--hui-soft); }
+.rail-health-action:disabled { color: var(--hui-muted); cursor: default; }
+.rail-health-action[aria-disabled="true"] { cursor: wait; }
+.rail-health-message { margin: 8px 0 0; color: var(--hui-muted); }
+.rail-health-details { margin: 0; }
+.rail-health-details > div { padding-block: 6px; }
+.rail-health-details dt { color: var(--hui-muted); }
+.rail-health-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.rail-health-value { display: flex; align-items: center; gap: 6px; }
+
+.rail-health-details .rail-health-build {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding-block: 8px;
+  border-block: 1px solid var(--hui-border);
+}
+
+.rail-health-build dd { grid-column: 1; grid-row: 2; }
+.rail-health-build button { grid-column: 2; grid-row: 1 / 3; }
+.rail-health-build code { user-select: text; font: 11px/1.45 ui-monospace, Consolas, monospace; }
+.rail-health-details time,
+#healthStatusUptime { font-variant-numeric: tabular-nums; }
