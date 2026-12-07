@@ -34,6 +34,7 @@ func (s *localSandbox) Exec(ctx context.Context, command CommandSpec, sink Event
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
+	command = prepareNativeOpenCodeCommand(ctx, nil, s.workspace, command, s.environment)
 	command, cleanup, err := PrepareHostShellCommand(command)
 	if err != nil {
 		return "", err

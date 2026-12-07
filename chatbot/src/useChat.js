@@ -12,6 +12,7 @@ import {
   confirmationCaption,
 } from "./api";
 import { reviewedOperation, operationError } from "./operations.js";
+import { displayProjectName, uiText } from "./display-copy.js";
 import { credentialHint, credentialFieldConfigured } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
 import { useExecutionMachines } from "./useExecutionMachines.js";
@@ -1384,7 +1385,8 @@ export function useChat() {
       });
       if (currentId.current === s.id) {
         setSession((old) => old?.id === s.id ? { ...old, executionTargetLocked: true,
-          executionTarget: g.executionTarget || executionTarget } : old);
+          executionTarget: g.executionTarget || executionTarget,
+          issueUnavailable: g.issueUnavailable ?? old.issueUnavailable } : old);
         setGeneration(g);
         setGenerationKnown(s.id);
       }
@@ -1508,6 +1510,9 @@ export function useChat() {
         approvalUserId: user?.id,
       });
       if (currentId.current === stored.id) {
+        setSession((old) => old?.id === stored.id ? {
+          ...old, issueUnavailable: g.issueUnavailable ?? old.issueUnavailable,
+        } : old);
         setGeneration(g);
         setGenerationKnown(stored.id);
       }
@@ -1792,6 +1797,10 @@ export function useChat() {
         ? { ...current, messages } : current;
     });
   }, [refreshCredentials]);
+  const visibleProjects = useMemo(() => projects.map((project) => {
+    const name = displayProjectName(project.id, project.name);
+    return name === project.name ? project : { ...project, name };
+  }), [projects]);
   return {
     user,
     loadActivity,
@@ -1800,7 +1809,7 @@ export function useChat() {
     users,
     issueId: session?.issueId || (!activeId ? draftIssueId : ""),
     linkIssue,
-    projects,
+    projects: visibleProjects,
     sandboxes,
     sandboxProfileId: activeId ? session?.sandboxProfileId || "" : sandboxProfileId,
     windowsWorkspace: !!runner && runner.os === "windows" && (!session || session.userId === user?.id) && !session?.shared && !session?.runId,
@@ -1814,7 +1823,7 @@ export function useChat() {
     knowledgeRefs:activeId ? session?.knowledgeRefs || [] : draftKnowledgeRefs,
     async saveKnowledgeRefs(refs){
       const id=activeId;
-      if((id||"")!==(currentId.current||"") || projectId!==projectRef.current)throw new Error("会话已切换，请重新选择知识库");
+      if((id||"")!==(currentId.current||"") || projectId!==projectRef.current)throw new Error(uiText("会话已切换，请重新选择知识库", "Conversation changed; please re-select knowledge bases"));
       if (!id){setDraftKnowledgeRefs(refs);return}
       const saved=await write(sessionPath(id)+"/knowledge",{knowledgeRefs:refs},"PUT");
       if(currentId.current===id){sessionRef.current=saved;setSession(saved)}
