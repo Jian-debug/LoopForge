@@ -10,6 +10,7 @@ import (
 )
 
 type executionTarget struct {
+	RunID      string
 	Scope      string
 	Repository *domain.RepositoryContext
 	// Repositories lists every run repository for a Run-scoped target, whose
@@ -45,7 +46,7 @@ func executionTargets(run domain.Run, scope string) ([]executionTarget, error) {
 	scope = normalizeExecutionScope(scope)
 	repositories := run.RepositoryContexts()
 	if scope == domain.ExecutionScopeRun {
-		return []executionTarget{{Scope: scope, Repositories: repositories}}, nil
+		return []executionTarget{{RunID: run.ID, Scope: scope, Repositories: repositories}}, nil
 	}
 	if len(repositories) == 0 {
 		return nil, errors.New("逐仓库执行需要 Run 至少绑定一个代码仓库")
@@ -53,7 +54,7 @@ func executionTargets(run domain.Run, scope string) ([]executionTarget, error) {
 	targets := make([]executionTarget, 0, len(repositories))
 	for i := range repositories {
 		rc := repositories[i]
-		targets = append(targets, executionTarget{Scope: scope, Repository: &rc})
+		targets = append(targets, executionTarget{RunID: run.ID, Scope: scope, Repository: &rc})
 	}
 	return targets, nil
 }
@@ -89,6 +90,7 @@ func (t executionTarget) label() string {
 func bindExecutionTarget(command string, target executionTarget) string {
 	var b strings.Builder
 	b.WriteString(`export AGENTFLOW_WORKSPACE="$PWD"`)
+	b.WriteString("\nexport AGENTFLOW_RUN_ID=" + shellSingleQuote(target.RunID))
 	b.WriteString("\nexport AGENTFLOW_EXECUTION_SCOPE=" + shellSingleQuote(target.Scope))
 	if target.Repository != nil {
 		b.WriteString("\nexport AGENTFLOW_REPOSITORY_ID=" + shellSingleQuote(target.Repository.RepositoryID))

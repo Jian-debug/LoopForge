@@ -158,7 +158,7 @@ func TestExecutionTargetsAndTelemetryHelpers(t *testing.T) {
 	if normalizeExecutionScope(" REPOSITORIES ") != domain.ExecutionScopeRepositories || normalizeExecutionScope("x") != domain.ExecutionScopeRun {
 		t.Fatal("scope normalization")
 	}
-	run := domain.Run{Repositories: []domain.RepositoryContext{
+	run := domain.Run{ID: "child-run", ExecutionContext: domain.TelemetryContext{WorkspaceRunID: "shared-parent"}, Repositories: []domain.RepositoryContext{
 		{RepositoryID: "one", Name: "One", WorkspaceDir: "repos/one"},
 		{RepositoryID: "two", WorkspaceDir: "repos/two"},
 	}}
@@ -170,6 +170,17 @@ func TestExecutionTargetsAndTelemetryHelpers(t *testing.T) {
 		t.Fatal("repository-less run accepted")
 	}
 	command := bindExecutionTarget("pwd", targets[0])
+	for _, scope := range []string{domain.ExecutionScopeRun, domain.ExecutionScopeRepositories} {
+		targets, err := executionTargets(run, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range targets {
+			if bound := bindExecutionTarget("pwd", target); !strings.Contains(bound, "export AGENTFLOW_RUN_ID='child-run'\n") {
+				t.Fatalf("missing child run ID in %s script: %s", scope, bound)
+			}
+		}
+	}
 	if !strings.Contains(command, "AGENTFLOW_REPOSITORY_ID='one'") || !strings.Contains(command, "cd -- 'repos/one'") {
 		t.Fatal(command)
 	}
