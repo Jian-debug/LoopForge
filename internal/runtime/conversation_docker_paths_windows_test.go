@@ -207,6 +207,17 @@ func TestWindowsDockerConversationAssetsAndApprovalUseExecutionRoot(t *testing.T
 	if err != nil || !strings.Contains(string(settings), "/loopforge/conversation/native-approval.py") || strings.Contains(string(settings), filepath.ToSlash(root)) {
 		t.Fatalf("approval settings reference host paths: %s: %v", settings, err)
 	}
+	dsh, err := installConversationApproval(root, "/loopforge/conversation", AgentCLIDeepSeek, CommandSpec{Argv: []string{"dsh", "chat", "start"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dsh.Argv[3:]; !reflect.DeepEqual(got, []string{"--patch", "/loopforge/conversation/dsh-approval.json"}) {
+		t.Fatalf("DSH patch argv = %v", got)
+	}
+	patch, err := os.ReadFile(filepath.Join(root, "dsh-approval.json"))
+	if err != nil || !strings.Contains(string(patch), "/loopforge/conversation/dsh-approval.mjs") {
+		t.Fatalf("DSH patch references the wrong module: %s: %v", patch, err)
+	}
 }
 
 func TestWindowsDockerConversationStdinUsesExecutionRoot(t *testing.T) {

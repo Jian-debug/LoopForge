@@ -51,6 +51,9 @@ type SOPRequirementCheck struct {
 }
 
 func (e *Engine) prepareWorkflowForRun(wf domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	if err := domain.ValidateWorkflowRunnerBindings(wf); err != nil {
+		return wf, err
+	}
 	wf = defaultWorkflowSandboxProfile(wf)
 	wf, err := configureBaselineAlignCLI(wf)
 	if err != nil {
@@ -185,6 +188,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			return out, err
 		}
 	}
+	if err := e.applyWorkflowRunnerBinding(wf, &ec); err != nil {
+		return out, err
+	}
 	autoAssign := e.selectSOPExecutionTarget(&ec, true)
 	if _, err := e.ResolveRunProjectCredentialEnv(ctx, domain.Run{WorkflowSnapshot: wf, ExecutionContext: ec}); err != nil {
 		return out, err
@@ -242,11 +248,7 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		if !found || runner.Status != domain.RunnerStatusOnline {
 			return out, errors.New(lang.Text("所选执行机器当前离线，请上线后重试或切换执行机器", "The selected runner is offline. Start it before retrying or select another runner."))
 		}
-		if profile.Driver == domain.SandboxDriverLocal {
-			if strings.ToLower(strings.TrimSpace(runner.OS)) != "windows" || profile.DirectRunnerID != ec.ExecutionRunnerID {
-				return out, fmt.Errorf(lang.Text("所选执行机器不支持沙箱「%s」", "The selected runner does not support sandbox %q."), out.Sandbox)
-			}
-		} else if profile.Driver != domain.SandboxDriverDocker && !runner.SupportsNativeSandbox(profile.Driver) {
+		if !runnerSupportsSOPSandbox(runner, profile) {
 			return out, fmt.Errorf(lang.Text("所选执行机器不支持沙箱「%s」", "The selected runner does not support sandbox %q."), out.Sandbox)
 		}
 	} else {
@@ -265,6 +267,9 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 		return out, err
 	}
 	if err := e.requireRunnerRepositoryCapabilities(ec.ExecutionRunnerID, repositories); err != nil {
+		return out, err
+	}
+	if err := e.requireRunnerExecutors(wf, ec); err != nil {
 		return out, err
 	}
 	_, out.Executors, err = e.planSOPExecutorSteps(wf, ec, true, out.Steps, lang)

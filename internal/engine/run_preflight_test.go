@@ -130,6 +130,17 @@ func TestSOPPreflightAcceptsDirectRunnerLocalOnWindows(t *testing.T) {
 	if err := store.SetRunnerSharedProjects(runner.ID, project.OwnerID, []string{project.ID}); err != nil {
 		t.Fatal(err)
 	}
+	bound := domain.TelemetryContext{
+		ProjectID: project.ID, ResponsibleUserID: project.OwnerID, IssueRunnerID: runner.ID,
+		ExecutionRunnerID: runner.ID, ExecutionPinned: true, DispatchSandbox: &direct,
+	}
+	if _, err := e.PreflightSOPRun(t.Context(), workflow.ID, nil, bound); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.StartWithRepositories(t.Context(), workflow.ID, "", nil, bound)
+	if err != nil || !run.ExecutionContext.WorkflowRunnerPinned || run.ExecutionContext.ExecutionRunnerID != runner.ID {
+		t.Fatalf("start on the requirement's Windows local runner: %v, %v", run.ExecutionContext, err)
+	}
 	project.Members = append(project.Members, domain.ProjectMember{UserID: 42, Role: domain.ProjectRoleMember})
 	if err := store.PutProject(project); err != nil {
 		t.Fatal(err)
