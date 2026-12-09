@@ -46,6 +46,29 @@ func TestWorkspaceInspectionSupportsLinkedCheckout(t *testing.T) {
 	}
 }
 
+func TestInspectionKeepsCheckoutConfigOutOfContentCommands(t *testing.T) {
+	_, checkout := workBranchFixture(t)
+	workBranchGit(t, checkout, "config", "filter.custom.clean", "unused-in-inspection")
+	w, err := openWorkspaceInspection(t.Context(), checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	if _, err := w.git(nil, "status", "--porcelain"); err != nil {
+		t.Fatal(err)
+	}
+	if !w.filterDrivers["custom"] || w.contentDir == "" || w.contentDir == filepath.Join(checkout, ".git") {
+		t.Fatal("missing isolated Git directory or conversion metadata")
+	}
+	raw, err := os.ReadFile(filepath.Join(w.contentDir, "config"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "filter") || strings.Contains(strings.Join(w.contentOptions, "\n"), "unused-in-inspection") {
+		t.Fatal("inspection retained an executable conversion setting")
+	}
+}
+
 func TestWorkspaceInspectionRejectsMetadataOutsideRun(t *testing.T) {
 	root := t.TempDir()
 	other := t.TempDir()

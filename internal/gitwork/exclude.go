@@ -558,7 +558,7 @@ func StageUntracked(workspace string) error {
 	if err != nil {
 		return err
 	}
-	defer inspection.root.Close()
+	defer inspection.close()
 	return inspection.stageUntracked()
 }
 

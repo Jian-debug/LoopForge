@@ -212,6 +212,38 @@ func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
 	}
 }
 
+func TestRecoveryWithoutConfiguredDriverKeepsWorkingCopy(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "empty"))
+	remote, checkout := workBranchFixture(t)
+	for name, value := range map[string]string{".gitattributes": "*.optional filter=unused-driver\n", "note.optional": "before\n"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workBranchGit(t, checkout, "add", ".gitattributes", "note.optional")
+	workBranchGit(t, checkout, "commit", "-qm", "optional conversion")
+	workBranchGit(t, checkout, "push", "origin", "feature/existing")
+	workBranchGit(t, checkout, "update-index", "--split-index")
+	if err := os.WriteFile(filepath.Join(checkout, "note.optional"), []byte("after\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, err := DetectUndeliveredWork(checkout)
+	if err != nil || len(work.UncertainPaths) != 0 || len(work.Files) != 1 {
+		t.Fatalf("recovery: %+v, %v", work, err)
+	}
+	fresh := t.TempDir()
+	workBranchGit(t, fresh, "clone", "-q", "--branch", "feature/existing", remote, ".")
+	cmd := exec.Command("git", "-C", fresh, "apply", "--index", "-")
+	cmd.Stdin = strings.NewReader(string(work.Diff))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("apply: %s, %v", out, err)
+	}
+	if got := workBranchGit(t, fresh, "show", ":note.optional"); got != "after" {
+		t.Fatalf("recovered %q", got)
+	}
+}
+
 func TestExistingWorkBranchPushAndPull(t *testing.T) {
 	remote, checkout := workBranchFixture(t)
 	if err := os.WriteFile(filepath.Join(checkout, "feature.txt"), []byte("continued\n"), 0o600); err != nil {

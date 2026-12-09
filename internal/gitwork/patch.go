@@ -142,7 +142,7 @@ func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error
 		}
 		return nil, err
 	}
-	defer inspection.root.Close()
+	defer inspection.close()
 	sha, err := inspection.baseline()
 	if os.IsNotExist(err) {
 		return nil, nil

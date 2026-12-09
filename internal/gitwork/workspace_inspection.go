@@ -14,11 +14,20 @@ import (
 )
 
 type workspaceInspection struct {
-	ctx        context.Context
-	root       *os.Root
-	checkout   string
-	metadata   checkoutMetadata
-	eolOptions []string
+	ctx            context.Context
+	root           *os.Root
+	checkout       string
+	metadata       checkoutMetadata
+	contentOptions []string
+	filterDrivers  map[string]bool
+	contentDir     string
+}
+
+func (w *workspaceInspection) close() {
+	w.root.Close()
+	if w.contentDir != "" {
+		os.RemoveAll(w.contentDir)
+	}
 }
 
 func openWorkspaceInspection(ctx context.Context, dir string) (*workspaceInspection, error) {
@@ -59,7 +68,7 @@ func RunOfflineWorkspaceGit(ctx context.Context, dir string, args ...string) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer inspection.root.Close()
+	defer inspection.close()
 	return inspection.git(nil, args...)
 }
 
@@ -99,7 +108,6 @@ func (w *workspaceInspection) localGit(useUserConfig bool, input io.Reader, args
 		"PATH=" + os.Getenv("PATH"), "LC_ALL=C",
 		"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
 		"GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1",
-		"GIT_COMMON_DIR=" + commonDir,
 	}
 	// Listing untracked names with standard excludes reads ignore patterns,
 	// without converting any content.
@@ -107,17 +115,19 @@ func (w *workspaceInspection) localGit(useUserConfig bool, input io.Reader, args
 		env = nativeWorkspaceGitEnv(env)
 	} else {
 		if args[0] == "diff" || args[0] == "status" || args[0] == "add" {
-			if w.eolOptions == nil {
-				options, err := workspaceEOLOptions(ctx, worktree, gitDir, env)
+			if w.contentDir == "" {
+				err := w.prepareContentInspection(ctx, worktree, gitDir, commonDir, env)
 				if err != nil {
 					return nil, err
 				}
-				w.eolOptions = options
 			}
-			opts = append(opts, w.eolOptions...)
+			opts = append(opts, w.contentOptions...)
+			env = append(env, "GIT_INDEX_FILE="+filepath.Join(gitDir, "index"), "GIT_OBJECT_DIRECTORY="+filepath.Join(commonDir, "objects"))
+			gitDir, commonDir = w.contentDir, w.contentDir
 		}
 		env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1")
 	}
+	env = append(env, "GIT_COMMON_DIR="+commonDir)
 	cmd := checkoutCommand(ctx, worktree, gitDir, append(opts, args...)...)
 	cmd.Env = env
 	cmd.Stdin = input
@@ -140,23 +150,102 @@ func nativeWorkspaceGitEnv(env []string) []string {
 	return env
 }
 
-// Read only Git's scalar line-ending policy. The inspection itself keeps
-// credential helpers, hooks and executable conversion drivers isolated.
-func workspaceEOLOptions(ctx context.Context, worktree, gitDir string, env []string) ([]string, error) {
-	cmd := checkoutCommand(ctx, worktree, gitDir, "config", "--null", "--get-regexp", `^core\.(autocrlf|eol|safecrlf)$`)
-	cmd.Env = nativeWorkspaceGitEnv(env)
+// Content-reading commands use fresh metadata so checkout-local executables
+// cannot participate. Only scalar comparison policy is copied. For recovery
+// we record driver presence, never its command.
+func (w *workspaceInspection) prepareContentInspection(ctx context.Context, worktree, gitDir, commonDir string, env []string) (err error) {
+	metadataEnv := append(nativeWorkspaceGitEnv(env), "GIT_COMMON_DIR="+commonDir)
+	cmd := checkoutCommand(ctx, worktree, gitDir, "config", "--null", "--get-regexp", `^core\.(autocrlf|eol|safecrlf|filemode|symlinks|ignorecase|excludesfile|attributesfile)$|^filter\..*\.(clean|process|required)$|^extensions\.objectformat$`)
+	cmd.Env = metadataEnv
 	raw, err := cmd.Output()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
-		return nil, fmt.Errorf("read Git line-ending policy: %w", err)
+		return fmt.Errorf("read Git comparison settings: %w", err)
 	}
-	options := []string{}
-	for _, entry := range strings.Split(string(raw), "\x00") {
-		if key, value, ok := strings.Cut(entry, "\n"); ok {
-			options = append(options, "-c", key+"="+value)
+	values := map[string]string{}
+	for entry := range strings.SplitSeq(string(raw), "\x00") {
+		if entry == "" {
+			continue
+		}
+		key, value, explicit := strings.Cut(entry, "\n")
+		if !explicit {
+			value = "true"
+		}
+		values[key] = value
+	}
+	w.filterDrivers = map[string]bool{}
+	for key, value := range values {
+		if name, ok := strings.CutPrefix(key, "filter."); ok {
+			dot := strings.LastIndexByte(name, '.')
+			enabled := value != ""
+			if name[dot+1:] == "required" {
+				switch strings.ToLower(value) {
+				case "", "0", "false", "no", "off":
+					enabled = false
+				default:
+					enabled = true
+				}
+			}
+			if enabled {
+				w.filterDrivers[name[:dot]] = true
+			}
+		} else if strings.HasPrefix(key, "core.") {
+			w.contentOptions = append(w.contentOptions, "-c", key+"="+value)
 		}
 	}
-	return options, nil
+	dir, err := os.MkdirTemp("", "loopforge-inspection-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(dir)
+		}
+	}()
+	for _, name := range []string{"refs", "objects", "info"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
+			return err
+		}
+	}
+	if values["extensions.objectformat"] == "sha256" {
+		if err := os.WriteFile(filepath.Join(dir, "config"), []byte("[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=sha256\n"), 0600); err != nil {
+			return err
+		}
+	}
+	head, err := readMetadataFile(w.root, filepath.Join(w.metadata.dir, "HEAD"), 8192)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte(head), 0600); err != nil {
+		return err
+	}
+	refs := checkoutCommand(ctx, worktree, gitDir, "for-each-ref", "--format=%(objectname) %(refname)")
+	refs.Env = metadataEnv
+	raw, err = refs.Output()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "packed-refs"), raw, 0600); err != nil {
+		return err
+	}
+	common := w.metadata.common
+	if common == "" {
+		common = w.metadata.dir
+	}
+	for _, name := range []string{"attributes", "exclude"} {
+		data, err := readMetadataFile(w.root, filepath.Join(common, "info", name), 4<<20)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "info", name), []byte(data), 0600); err != nil {
+			return err
+		}
+	}
+	w.contentDir = dir
+	return nil
 }
 
 func WorkspaceHasRepoWork(ctx context.Context, dir string) bool {
@@ -164,7 +253,7 @@ func WorkspaceHasRepoWork(ctx context.Context, dir string) bool {
 	if err != nil {
 		return false
 	}
-	defer inspection.root.Close()
+	defer inspection.close()
 	baseline, err := inspection.baseline()
 	if err != nil {
 		return false

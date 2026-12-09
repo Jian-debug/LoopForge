@@ -372,7 +372,7 @@ func RequireOnWorkBranch(ctx context.Context, workspace, branch string) error {
 	if err != nil {
 		return err
 	}
-	defer inspection.root.Close()
+	defer inspection.close()
 	for _, op := range []struct{ marker, name string }{
 		{"MERGE_HEAD", "merge"}, {"REBASE_HEAD", "rebase"}, {"rebase-merge", "rebase"}, {"rebase-apply", "rebase"},
 		{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}, {"sequencer", "sequencer"},
@@ -415,7 +415,7 @@ func stageChanges(ctx context.Context, workspace string) error {
 	if err != nil {
 		return err
 	}
-	defer inspection.root.Close()
+	defer inspection.close()
 	if err := inspection.stageUntrackedWith(inspection.stageForCommit); err != nil {
 		return err
 	}

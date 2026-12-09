@@ -49,7 +49,7 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 		}
 		return UndeliveredWork{}, err
 	}
-	defer inspection.root.Close()
+	defer inspection.close()
 	var work UndeliveredWork
 	if _, err := inspection.git(nil, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
 		unpushed, err := inspection.git(nil, "rev-list", "--count", "HEAD", "--not", "--remotes")
@@ -171,7 +171,7 @@ func (w *workspaceInspection) recoveryFilteredPaths(base string) (filtered, unce
 	fields := bytes.Split(bytes.TrimSuffix(raw, []byte{0}), []byte{0})
 	for i := 0; i+2 < len(fields); i += 3 {
 		path, value := string(fields[i]), string(fields[i+2])
-		if value != "unspecified" && value != "unset" && value != "set" && value != "" {
+		if w.filterDrivers[value] {
 			filtered = append(filtered, path)
 			if changed[path] {
 				uncertain = append(uncertain, path)
