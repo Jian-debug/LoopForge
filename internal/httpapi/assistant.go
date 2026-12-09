@@ -636,12 +636,16 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				if err := h.writeConversationAssets(cliRoot, req, reportSkillLinks); err != nil {
 					return "", err
 				}
+				issueNote, err := stageConversationIssueAttachments(cliRoot, h.repo, req, turnEngine)
+				if err != nil {
+					return "", err
+				}
 				mcp, settings, err := stageConversationToolFiles(cliRoot, toolFiles)
 				if err != nil {
 					return "", err
 				}
 				system := assistantSystemPromptForRequest(req, approvalMode)
-				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine) + conversationIssueAttachmentNote(cliRoot, h.repo, req, turnEngine)
+				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine) + issueNote
 				if turnEngine == assistantEngineCodex {
 					if req.workspaceMode {
 						phasePrompt = "用户要求生图且当前有 image_gen 工具时，调用生图模型。将工具本轮实际生成的图片复制到当前工作区，用 workbench_publish_artifact 的相对 path 交付图片。\n" + phasePrompt

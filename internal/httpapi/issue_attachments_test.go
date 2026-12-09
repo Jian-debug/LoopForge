@@ -190,15 +190,26 @@ func TestIssueAttachmentsCRUDPreviewSecurityAndAIContext(t *testing.T) {
 	// AI workbench materializes issue attachments and lists their paths.
 	cliRoot := t.TempDir()
 	aReq := assistantRequest{referencedIssueIDs: []string{saved.ID}}
-	if err := writeConversationIssueAttachments(cliRoot, f.s, aReq); err != nil {
-		t.Fatalf("writeConversationIssueAttachments: %v", err)
+	note, err := stageConversationIssueAttachments(cliRoot, f.s, aReq, assistantEngineClaude)
+	if err != nil {
+		t.Fatal(err)
 	}
 	expectedPath := filepath.Join(cliRoot, conversationIssueAttachmentPath(saved.ID, byName["checkout.html"].ID, "checkout.html"))
 	gotData, err := os.ReadFile(expectedPath)
 	if err != nil || !bytes.Equal(gotData, htmlBytes) {
 		t.Fatalf("conversation issue attachment not materialized: %v %q", err, gotData)
 	}
-	note := conversationIssueAttachmentNote(cliRoot, f.s, aReq, assistantEngineClaude)
+	late := repo.IssueAttachment{ID: "late-note", Name: "late.md", Kind: repo.IssueAttachmentKindMarkdown, Data: []byte("late")}
+	if _, err := f.s.AddIssueAttachments(saved.ID, []repo.IssueAttachment{late}, 20, 10<<20); err != nil {
+		t.Fatal(err)
+	}
+	latePath := filepath.Join(cliRoot, conversationIssueAttachmentPath(saved.ID, late.ID, late.Name))
+	if _, err := os.Stat(latePath); !os.IsNotExist(err) || strings.Contains(note, late.Name) {
+		t.Fatalf("late upload changed this turn: %v, %s", err, note)
+	}
+	if _, err := f.s.DeleteIssueAttachment(saved.ID, late.ID); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(note, "HTML 原型") || !strings.Contains(note, expectedPath) || !strings.Contains(note, "Read") {
 		t.Fatalf("conversation note missing attachment details: %s", note)
 	}
@@ -364,6 +375,18 @@ func TestIssueAttachmentLimitsNameTheLimitCrossed(t *testing.T) {
 	rec := upload(nine)
 	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "需求附件合计最多 30 MB") || strings.Contains(rec.Body.String(), "单个") {
 		t.Fatalf("a file that only crosses the total limit: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestConversationIssueAssetReadFailureStopsPreparation(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	note, err := stageConversationIssueAttachments(t.TempDir(), st, assistantRequest{referencedIssueIDs: []string{"issue-read-error"}}, assistantEngineClaude)
+	if err == nil || note != "" {
+		t.Fatalf("preparation returned a usable result after read failure: %q, %v", note, err)
 	}
 }
 
