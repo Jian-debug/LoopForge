@@ -173,7 +173,14 @@ func (d *Daemon) readControls(daemonCtx context.Context, conn *websocket.Conn) e
 		if message.Type == "workspace.request" && message.WorkspaceRequest != nil {
 			var fileSlot *runtime.WorkspaceRequestSlot
 			if message.WorkspaceRequest.IsFileOperation() {
-				fileSlot = d.workspaceRequests.Enqueue(requestGateKey(*message.WorkspaceRequest))
+				fileSlot = d.workspaceRequests.TryEnqueue(requestGateKey(*message.WorkspaceRequest))
+				if fileSlot == nil {
+					response := domain.RunnerWorkspaceResponse{Status: 429, Error: runtime.ErrWorkspaceRequestLimit.Error()}
+					if err := writeMessage(controlMessage{Type: "workspace.response", RequestID: message.RequestID, WorkspaceResponse: &response}); err != nil {
+						return err
+					}
+					continue
+				}
 			} else {
 				select {
 				case controlSlots <- struct{}{}:

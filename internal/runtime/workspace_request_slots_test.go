@@ -23,7 +23,7 @@ func TestWorkspaceRequestSlotsAllocateEightPerWorkspace(t *testing.T) {
 			}
 			releases = append(releases, release)
 		}
-		ninth := slots.Enqueue(key)
+		ninth := slots.TryEnqueue(key)
 		select {
 		case <-ninth.ready:
 			t.Fatalf("workspace %s acquired a ninth slot", key)
@@ -46,6 +46,73 @@ func TestWorkspaceRequestSlotsAllocateEightPerWorkspace(t *testing.T) {
 	}
 }
 
+func TestWorkspaceRequestSlotsBoundWaitingAndReadmitAfterCancellation(t *testing.T) {
+	var slots WorkspaceRequestSlots
+	var held []*WorkspaceRequestSlot
+	for range workspaceRequestConcurrency + workspaceRequestWaitLimit {
+		slot := slots.TryEnqueue("busy")
+		if slot == nil {
+			t.Fatal("request below the workspace limit was rejected")
+		}
+		held = append(held, slot)
+	}
+	if _, err := slots.Acquire(t.Context(), "busy"); !errors.Is(err, ErrWorkspaceRequestLimit) {
+		t.Fatalf("at capacity: got %v", err)
+	}
+	other, err := slots.Acquire(t.Context(), "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	last := len(held) - 1
+	if _, err := held[last].Wait(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled waiter: %v", err)
+	}
+	held[last] = slots.TryEnqueue("busy")
+	if held[last] == nil {
+		t.Fatal("cancelled waiter did not release admission capacity")
+	}
+	for _, slot := range held {
+		release, err := slot.Wait(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+	}
+	if slots.total != 0 || len(slots.queues) != 0 {
+		t.Fatal("workspace slots remained after drain")
+	}
+}
+
+func TestWorkspaceRequestSlotsBoundTotalAcrossWorkspaces(t *testing.T) {
+	var slots WorkspaceRequestSlots
+	var releases []func()
+	for i := range workspaceRequestTotalLimit {
+		release, err := slots.Acquire(t.Context(), strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	if slots.TryEnqueue("new") != nil || slots.queues["new"] != nil {
+		t.Fatal("global limit admitted another request or retained its queue")
+	}
+	releases[0]()
+	release, err := slots.Acquire(t.Context(), "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	for _, release := range releases[1:] {
+		release()
+	}
+	if slots.total != 0 || len(slots.queues) != 0 {
+		t.Fatal("global capacity was not restored")
+	}
+}
+
 func TestWorkspaceRequestSlotsHandOffInOrderAndSkipCanceledWaiters(t *testing.T) {
 	var slots WorkspaceRequestSlots
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -58,9 +125,9 @@ func TestWorkspaceRequestSlotsHandOffInOrderAndSkipCanceledWaiters(t *testing.T)
 		}
 		held = append(held, release)
 	}
-	canceled := slots.Enqueue("work")
-	first := slots.Enqueue("work")
-	next := slots.Enqueue("work")
+	canceled := slots.TryEnqueue("work")
+	first := slots.TryEnqueue("work")
+	next := slots.TryEnqueue("work")
 	canceledCtx, stop := context.WithCancel(t.Context())
 	stop()
 	if _, err := canceled.Wait(canceledCtx); !errors.Is(err, context.Canceled) {

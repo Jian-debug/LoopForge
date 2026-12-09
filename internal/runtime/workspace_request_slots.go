@@ -3,16 +3,24 @@ package runtime
 import (
 	"container/list"
 	"context"
+	"errors"
 	"sync"
 )
 
-const workspaceRequestConcurrency = 8
+const (
+	workspaceRequestConcurrency = 8
+	workspaceRequestWaitLimit   = 8
+	workspaceRequestTotalLimit  = 128 // Active and waiting across all workspaces.
+)
+
+var ErrWorkspaceRequestLimit = errors.New("workspace file request queue is full")
 
 // WorkspaceRequestSlots gives each workspace its own request queue.
 // Its zero value is ready to use.
 type WorkspaceRequestSlots struct {
 	mu     sync.Mutex
 	queues map[string]*workspaceRequestQueue
+	total  int
 }
 
 type workspaceRequestQueue struct {
@@ -29,21 +37,32 @@ type WorkspaceRequestSlot struct {
 }
 
 func (s *WorkspaceRequestSlots) Acquire(ctx context.Context, key string) (func(), error) {
-	return s.Enqueue(key).Wait(ctx)
+	slot := s.TryEnqueue(key)
+	if slot == nil {
+		return nil, ErrWorkspaceRequestLimit
+	}
+	return slot.Wait(ctx)
 }
 
-// Enqueue registers a request in arrival order without blocking the caller.
-func (s *WorkspaceRequestSlots) Enqueue(key string) *WorkspaceRequestSlot {
+// TryEnqueue registers a request in arrival order, or returns nil at capacity.
+func (s *WorkspaceRequestSlots) TryEnqueue(key string) *WorkspaceRequestSlot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.total >= workspaceRequestTotalLimit {
+		return nil
+	}
 	if s.queues == nil {
 		s.queues = make(map[string]*workspaceRequestQueue)
 	}
 	queue := s.queues[key]
+	if queue != nil && queue.waiting.Len() >= workspaceRequestWaitLimit {
+		return nil
+	}
 	if queue == nil {
 		queue = &workspaceRequestQueue{}
 		s.queues[key] = queue
 	}
+	s.total++
 	slot := &WorkspaceRequestSlot{slots: s, key: key, ready: make(chan struct{})}
 	if queue.active < workspaceRequestConcurrency {
 		queue.active++
@@ -72,6 +91,7 @@ func (slot *WorkspaceRequestSlot) release() {
 	s := slot.slots
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.total--
 	queue := s.queues[slot.key]
 	if slot.entry != nil {
 		queue.waiting.Remove(slot.entry)

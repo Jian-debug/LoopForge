@@ -119,6 +119,9 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 			if err != nil {
 				return fmt.Errorf("执行端写入失败：%w", err)
 			}
+			if response.Status == http.StatusTooManyRequests {
+				return runtime.ErrWorkspaceRequestLimit
+			}
 			if response.Error != "" {
 				return fmt.Errorf("%s", response.Error)
 			}
@@ -139,6 +142,10 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 		sha, err = runtime.WriteWorkspaceFile(root, req.Path, req.Content, req.ExpectedSHA)
 		return err
 	})
+	if errors.Is(err, runtime.ErrWorkspaceRequestLimit) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
