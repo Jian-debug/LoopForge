@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -144,9 +145,28 @@ func assistantStreamImageInput(prompt string, imagePaths []string) (*bytes.Buffe
 const conversationIssueAttachmentDir = "attachments/issue-attachments"
 
 func conversationIssueAttachmentPath(issueID, id, name string) string {
-	issueDir := sanitizeAttachmentFilename(issueID)
-	attID := sanitizeAttachmentFilename(id)
-	safeName := sanitizeAttachmentFilename(name)
+	return filepath.Join(conversationIssueAttachmentDir, portableAttachmentComponent(issueID), portableAttachmentComponent(id), portableAttachmentComponent(name))
+}
+
+var windowsDeviceName = regexp.MustCompile(`(?i)^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³]) *(\.|$)`)
+
+func portableAttachmentComponent(name string) string {
+	// Use the same path when staging on Linux and when materializing on Windows.
+	name = strings.ReplaceAll(name, "\\", "/")
+	name = name[strings.LastIndexByte(name, '/')+1:]
+	safeName := sanitizeAttachmentFilename(strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`<>:"|?*`, r) {
+			return '_'
+		}
+		return r
+	}, name))
+	safeName = strings.TrimRight(safeName, " .")
+	if safeName == "" {
+		return "attachment"
+	}
+	if windowsDeviceName.MatchString(safeName) {
+		safeName = "_" + safeName
+	}
 	if len(safeName) > 255 {
 		ext := filepath.Ext(safeName)
 		if len(ext) > 16 {
@@ -158,7 +178,7 @@ func conversationIssueAttachmentPath(issueID, id, name string) string {
 		}
 		safeName = safeName[:end] + ext
 	}
-	return filepath.Join(conversationIssueAttachmentDir, issueDir, attID, safeName)
+	return strings.TrimRight(safeName, " .")
 }
 
 func issueAttachmentKindLabel(kind string) string {

@@ -367,6 +367,23 @@ func TestIssueAttachmentLimitsNameTheLimitCrossed(t *testing.T) {
 	}
 }
 
+func TestConversationIssueAttachmentPathsArePortable(t *testing.T) {
+	root := t.TempDir()
+	for name, want := range map[string]string{"plan?.md": "plan_.md", "CON.txt": "_CON.txt", "lpt².log": "_lpt².log", "memo. ": "memo", "...": "attachment", "设计.md": "设计.md"} {
+		rel := conversationIssueAttachmentPath("issue", "att1", name)
+		if rel != filepath.Join(conversationIssueAttachmentDir, "issue", "att1", want) {
+			t.Fatalf("materialized path for %q = %q", name, rel)
+		}
+		target := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte("content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestIssueAttachmentSummaryMultibyteBudget(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {
