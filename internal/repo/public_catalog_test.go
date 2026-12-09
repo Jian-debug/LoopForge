@@ -20,7 +20,7 @@ func publicCatalogTemplates(t *testing.T) map[string]GenericTemplate {
 	pattern := regexp.MustCompile(`^INSERT IGNORE INTO generic_templates .*VALUES \('([^']*)','[^']*','(.*)',UTC_TIMESTAMP\(\)\);$`)
 	templates := map[string]GenericTemplate{}
 	for _, line := range strings.Split(string(raw), "\n") {
-		match := pattern.FindStringSubmatch(line)
+		match := pattern.FindStringSubmatch(strings.TrimSuffix(line, "\r"))
 		if match == nil {
 			continue
 		}
@@ -116,6 +116,22 @@ func TestPublicCodeSOPsOpenMRBeforeDeliver(t *testing.T) {
 			t.Errorf("product LOOP delivers documents only and must not open an MR")
 		}
 	}
+}
+
+// A fresh install gets only the seed, not migration 044. Without a rework
+// target, a REJECT from the product review fails the run instead of sending
+// design.md back.
+func TestPublicProductReviewReworksDesign(t *testing.T) {
+	for _, node := range publicCatalogTemplates(t)[GenericProductDeliveryWorkflowID].Workflow.Nodes {
+		if node.ID != "review" {
+			continue
+		}
+		if node.RejectTo != "design" || node.MaxReworks != 2 {
+			t.Fatalf("product review must rework design with a budget of 2, got rejectTo=%q maxReworks=%d", node.RejectTo, node.MaxReworks)
+		}
+		return
+	}
+	t.Fatal("product review node missing")
 }
 
 func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {

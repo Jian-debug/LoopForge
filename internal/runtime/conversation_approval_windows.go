@@ -18,10 +18,10 @@ import (
 func conversationApprovalLaunch(executionRoot string, arguments ...string) (string, error) {
 	codex := len(arguments) == 1 && arguments[0] == "codex"
 	if filepath.VolumeName(executionRoot) == "" {
-		if codex {
-			arguments = nil // a Linux container retains the existing hook protocol
-		}
 		return posixConversationApprovalLaunch(executionRoot, arguments...), nil
+	}
+	if codex {
+		arguments = []string{"codex-windows"}
 	}
 	return windowsConversationApprovalScriptLaunch(path.Join(filepath.ToSlash(executionRoot), "native-approval.py"), codex, false, arguments...)
 }

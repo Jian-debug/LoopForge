@@ -8,9 +8,6 @@ import (
 )
 
 func conversationApprovalLaunch(executionRoot string, arguments ...string) (string, error) {
-	if len(arguments) == 1 && arguments[0] == "codex" {
-		arguments = nil // Windows-only protocol adaptation; preserve Unix hooks
-	}
 	return posixConversationApprovalLaunch(executionRoot, arguments...), nil
 }
 
