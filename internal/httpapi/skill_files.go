@@ -39,7 +39,14 @@ func (s *skillJSONContent) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+const decodedSkillKey = "loopforge.decodedSkill"
+
 func decodeSkillDefinition(c *gin.Context, skill *domain.SkillDefinition) bool {
+	// The write guard already decoded and authorized this exact payload.
+	if value, ok := c.Get(decodedSkillKey); ok {
+		*skill = value.(domain.SkillDefinition)
+		return true
+	}
 	var input struct {
 		*domain.SkillDefinition
 		Content skillJSONContent `json:"content"`

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,6 +62,35 @@ func TestProjectContentWritesRequireMembership(t *testing.T) {
 	if err := s.PutProject(domain.Project{ID: "shared", Name: "Shared"}); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("large skill creation uses the same payload for authorization and storage", func(t *testing.T) {
+		skill := domain.SkillDefinition{ID: "large-auth", Name: "Large", ProjectID: "p1", Content: strings.Repeat("a", 3<<20)}
+		put := func(user *http.Cookie, want int) {
+			t.Helper()
+			raw, err := json.Marshal(skill)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w := request(user, http.MethodPut, "/api/skills", string(raw)); w.Code != want {
+				t.Fatalf("PUT skill: got %d, want %d: %s", w.Code, want, w.Body.String())
+			}
+		}
+		put(viewer, http.StatusForbidden)
+		put(member, http.StatusOK)
+		if saved := request(member, http.MethodGet, "/api/skills/"+skill.ID+"/files/SKILL.md", ""); saved.Code != http.StatusOK || saved.Body.String() != skill.Content {
+			t.Fatal("authorized skill body was not stored intact")
+		}
+		skill.ProjectID = "shared"
+		put(other, http.StatusForbidden)
+		skill.ID, skill.ProjectID = "large-auth-rejected", "p1"
+		skill.Content = strings.Repeat("x", int(domain.SkillFileMaxBytes)+1)
+		put(owner, http.StatusBadRequest)
+		skill.Content, skill.Description = "small", strings.Repeat("x", defaultJSONBodyLimit)
+		put(owner, http.StatusBadRequest)
+		if _, ok := s.Skill(skill.ID); ok {
+			t.Fatal("rejected skill was persisted")
+		}
+	})
 
 	t.Run("imports and skill updates check project write access", func(t *testing.T) {
 		for _, skill := range []domain.SkillDefinition{

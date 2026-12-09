@@ -467,7 +467,14 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 		ID        string `json:"id"`
 		ProjectID string `json:"projectId"`
 	}
-	if !peekJSON(c, &body) {
+	if kind == "skills" && c.Request.Method == http.MethodPut {
+		var skill domain.SkillDefinition
+		if !decodeSkillDefinition(c, &skill) {
+			return false
+		}
+		body.ID, body.ProjectID = skill.ID, skill.ProjectID
+		c.Set(decodedSkillKey, skill)
+	} else if !peekJSON(c, &body) {
 		return false
 	}
 	id, project := strings.TrimSpace(body.ID), strings.TrimSpace(body.ProjectID)
