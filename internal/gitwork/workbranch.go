@@ -415,7 +415,7 @@ func stageChanges(ctx context.Context, workspace string) error {
 		return err
 	}
 	defer inspection.root.Close()
-	if err := inspection.stageUntracked(); err != nil {
+	if err := inspection.stageUntrackedWith(inspection.stageForCommit); err != nil {
 		return err
 	}
 	// Git 2.55 rejects add -u with pathspecs that match no index entries.
@@ -430,7 +430,7 @@ func stageChanges(ctx context.Context, workspace string) error {
 		return nil
 	}
 	args := append([]string{"add", "-u", "--", "."}, ExcludePathspecs...)
-	if _, err := inspection.git(nil, args...); err != nil {
+	if _, err := inspection.stageForCommit(nil, args...); err != nil {
 		return fmt.Errorf("stage work branch changes: %w", err)
 	}
 	return nil

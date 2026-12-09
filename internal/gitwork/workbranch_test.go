@@ -113,6 +113,31 @@ func workBranchFixture(t *testing.T) (string, string) {
 	return remote, checkout
 }
 
+func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	remote, checkout := workBranchFixture(t)
+	workBranchGit(t, checkout, "config", "--global", "core.autocrlf", "true")
+	workBranchGit(t, checkout, "config", "--global", "filter.tidy.clean", "git stripspace")
+	workBranchGit(t, checkout, "config", "--global", "filter.tidy.required", "true")
+	for name, data := range map[string]string{".gitattributes": "*.trim -text filter=tidy\n", "notes.trim": "clean me   \n\n", "lines.txt": "first\r\nsecond\r\n"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sha, err := PushExistingWorkBranch(t.Context(), checkout, "feature/existing", "publish converted files")
+	if err != nil || sha == "" {
+		t.Fatalf("push: %q, %v", sha, err)
+	}
+	for name, want := range map[string]string{"notes.trim": "clean me\n", "lines.txt": "first\nsecond\n"} {
+		out, err := exec.Command("git", "--git-dir="+remote, "cat-file", "blob", sha+":"+name).Output()
+		if err != nil || string(out) != want {
+			t.Fatalf("published blob %s: %q, %v", name, out, err)
+		}
+	}
+}
+
 func TestExistingWorkBranchPushAndPull(t *testing.T) {
 	remote, checkout := workBranchFixture(t)
 	if err := os.WriteFile(filepath.Join(checkout, "feature.txt"), []byte("continued\n"), 0o600); err != nil {

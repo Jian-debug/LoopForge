@@ -3,6 +3,7 @@ package gitwork
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -562,6 +563,10 @@ func StageUntracked(workspace string) error {
 }
 
 func (w *workspaceInspection) stageUntracked() error {
+	return w.stageUntrackedWith(w.git)
+}
+
+func (w *workspaceInspection) stageUntrackedWith(add func(io.Reader, ...string) ([]byte, error)) error {
 	out, err := w.git(nil, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return fmt.Errorf("list untracked files: %w", err)
@@ -578,7 +583,7 @@ func (w *workspaceInspection) stageUntracked() error {
 		return nil
 	}
 	payload := strings.Join(files, "\x00") + "\x00"
-	if _, err := w.git(strings.NewReader(payload), "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+	if _, err := add(strings.NewReader(payload), "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 		return fmt.Errorf("intent-add untracked files: %w", err)
 	}
 	return nil
