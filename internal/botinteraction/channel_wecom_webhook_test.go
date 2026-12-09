@@ -87,6 +87,9 @@ func TestWeComWebhookPushClassifiesTheAnswer(t *testing.T) {
 		{200, `{"errcode":93000,"errmsg":"invalid webhook url"}`, Rejected, "credential_invalid"},
 		{200, `{"errcode":40008}`, Rejected, "40008"},
 		{200, `not json`, Unknown, "unparsed"},
+		{200, `{"errcode":0,"errmsg":{}}`, Unknown, "unparsed"},
+		{200, `{"errcode":0}` + strings.Repeat(" ", wecomWebhookReceiptLimit-len(`{"errcode":0}`)), Delivered, ""},
+		{200, `{"errcode":0}` + strings.Repeat(" ", wecomWebhookReceiptLimit), Unknown, "unparsed"},
 		{502, ``, Unknown, "502"},
 		{429, ``, NotDelivered, "429"},
 	} {
@@ -104,5 +107,18 @@ func TestWeComWebhookPushClassifiesTheAnswer(t *testing.T) {
 	}
 	if _, err := channel.Connect(context.Background(), domain.NotificationBot{}, Credential{}, nil); err != ErrChannelNotReady {
 		t.Fatalf("webhook connected: %v", err)
+	}
+}
+
+func TestWeComWebhookIncompleteHTTPReceiptIsUnknown(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, `{"errcode":0}`)
+	}))
+	defer server.Close()
+	channel := &wecomWebhookChannel{api: server.URL, http: server.Client()}
+	result := channel.Push(t.Context(), domain.NotificationBot{}, Credential{Secret: testWebhookKey}, OutboundMessage{Text: "test"})
+	if result.Outcome != Unknown || result.Retryable {
+		t.Fatalf("incomplete receipt: %+v", result)
 	}
 }

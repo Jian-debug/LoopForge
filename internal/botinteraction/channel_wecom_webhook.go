@@ -22,6 +22,7 @@ import (
 const (
 	wecomWebhookMarkdownLimit = 4096
 	wecomWebhookTextLimit     = 2048
+	wecomWebhookReceiptLimit  = 64 << 10
 )
 
 var (
@@ -95,7 +96,10 @@ func (w *wecomWebhookChannel) Push(ctx context.Context, _ domain.NotificationBot
 		return SendResult{Outcome: Unknown, Code: "transport", SafeDetail: "企业微信 Webhook 未返回结果，送达结果未知"}
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, wecomWebhookReceiptLimit+1))
+	if err != nil || len(data) > wecomWebhookReceiptLimit {
+		data = nil
+	}
 	return classifyWeComWebhook(resp.StatusCode, data)
 }
 
@@ -139,7 +143,6 @@ func classifyWeComWebhook(status int, data []byte) SendResult {
 		Code *int   `json:"errcode"`
 		Msg  string `json:"errmsg"`
 	}
-	_ = json.Unmarshal(data, &out)
 	switch {
 	case status == http.StatusTooManyRequests:
 		return SendResult{Outcome: NotDelivered, Code: "429", Retryable: true, SafeDetail: "企业微信限流，稍后重试"}
@@ -147,7 +150,7 @@ func classifyWeComWebhook(status int, data []byte) SendResult {
 		return SendResult{Outcome: Unknown, Code: strconv.Itoa(status), SafeDetail: "企业微信返回服务端错误，送达结果未知"}
 	case status != http.StatusOK:
 		return SendResult{Outcome: Rejected, Code: strconv.Itoa(status), SafeDetail: "企业微信拒绝了这次发送（HTTP " + strconv.Itoa(status) + "）"}
-	case out.Code == nil:
+	case json.Unmarshal(data, &out) != nil || out.Code == nil:
 		return SendResult{Outcome: Unknown, Code: "unparsed", SafeDetail: "企业微信 Webhook 响应无法识别，送达结果未知"}
 	}
 	switch code := *out.Code; code {
