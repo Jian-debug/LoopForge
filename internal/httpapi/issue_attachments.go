@@ -327,18 +327,21 @@ func issueAssetsClarifySummary(st *repo.Store, issueID string) string {
 		fmt.Fprintf(&b, "\n- [%s] %s (%s, %d bytes)", issueAttachmentKindLabel(att.Kind), att.Name, att.MediaType, att.Size)
 		canInline := (att.Kind == repo.IssueAttachmentKindMarkdown || att.Kind == repo.IssueAttachmentKindHTML || isPreviewableTextExtension(att.Name)) && utf8.Valid(att.Data)
 		if canInline && inlined < maxInlineTotal && len(att.Data) > 0 {
-			text := string(att.Data)
 			budget := min(maxInlineFile, maxInlineTotal-inlined)
-			truncated := false
-			if len(text) > budget {
-				text = truncateRunes(text, budget)
-				truncated = true
+			end := len(att.Data)
+			marker := ""
+			if end > budget {
+				marker = "\n（以上附件内容已截断）"
+				if budget <= len(marker) {
+					continue
+				}
+				end = budget - len(marker)
+				for end > 0 && !utf8.RuneStart(att.Data[end]) {
+					end--
+				}
 			}
-			inlined += len(text)
-			fmt.Fprintf(&b, "\n```text\n%s\n```", text)
-			if truncated {
-				b.WriteString("\n（以上附件内容已截断）")
-			}
+			inlined += end + len(marker)
+			fmt.Fprintf(&b, "\n```text\n%s\n```%s", att.Data[:end], marker)
 		}
 	}
 	return b.String()

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -363,6 +364,42 @@ func TestIssueAttachmentLimitsNameTheLimitCrossed(t *testing.T) {
 	rec := upload(nine)
 	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "需求附件合计最多 30 MB") || strings.Contains(rec.Body.String(), "单个") {
 		t.Fatalf("a file that only crosses the total limit: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestIssueAttachmentSummaryMultibyteBudget(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	issue := domain.Issue{ID: "issue-budget", ProjectID: "platform", Title: "Budget"}
+	var atts []repo.IssueAttachment
+	for i := range 4 {
+		name := fmt.Sprintf("notes-%d.md", i)
+		atts = append(atts, repo.IssueAttachment{ID: name, Name: name, Kind: repo.IssueAttachmentKindMarkdown,
+			Data: []byte(strings.Repeat("资料🌊", 1200))})
+	}
+	if err := st.CreateIssueWithAssets(issue, nil, atts); err != nil {
+		t.Fatal(err)
+	}
+	summary := issueAssetsClarifySummary(st, issue.ID)
+	blocks := strings.Split(summary, "\n```text\n")[1:]
+	if !utf8.ValidString(summary) || len(blocks) != 3 || strings.Count(summary, "notes-") != len(atts) {
+		t.Fatalf("invalid summary: blocks=%d bytes=%d", len(blocks), len(summary))
+	}
+	total := 0
+	const marker = "\n（以上附件内容已截断）"
+	for _, block := range blocks {
+		body, rest, ok := strings.Cut(block, "\n```")
+		n := len(body) + len(marker)
+		if !ok || !strings.HasPrefix(rest, marker) || n > 8192 || n < 8187 {
+			t.Fatalf("invalid inline attachment: %d bytes", n)
+		}
+		total += n
+	}
+	if total > 24576 {
+		t.Fatalf("inlined %d bytes", total)
 	}
 }
 
