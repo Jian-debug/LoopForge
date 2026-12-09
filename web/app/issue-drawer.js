@@ -636,16 +636,20 @@ function bindIssueOverviewAssets(issue,data,host){
       const attId=btn.dataset.deleteIssueAtt;
       const att=attachments.find(a=>a.id===attId);
       const ok=await afConfirm({title:'移除需求附件',message:`确定移除「${att?.name||'该附件'}」吗？`,confirmText:'移除',danger:true});
-      if(!ok)return;
-      try{
-        await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments/${encodeURIComponent(attId)}`,{method:'DELETE'});
-        data.attachments=attachments.filter(a=>a.id!==attId);
-        renderIssueDetailTab();
-        toast('已移除附件','ok');
-      }catch(err){toast(err.message,'err')}
+      if(!ok||issueAttachmentDispatchLocked(issue.id))return;
+      await trackIssueAttachmentUpload(issue.id,(async()=>{
+        try{
+          await api(`/api/issues/${encodeURIComponent(issue.id)}/attachments/${encodeURIComponent(attId)}`,{method:'DELETE'});
+          data.attachments=(data.attachments||[]).filter(a=>a.id!==attId);
+          renderIssueDetailTab();
+          toast('已移除附件','ok');
+          return true;
+        }catch(err){toast(err.message,'err');return false}
+      })());
     };
   });
   const uploadFiles=async files=>{
+    if(issueAttachmentDispatchLocked(issue.id))return;
     const {accepted,error}=validateReqAttachmentAddition(attachments,files);
     if(error)toast(error,'err');
     if(!accepted.length)return;

@@ -202,6 +202,52 @@ for (const uploadOK of [true, false]) {
   });
 }
 
+test('editor and drawer reject new uploads while dispatch is being submitted', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  let finishDispatch, uploads = 0;
+  app.router.get('/api/runners', []);
+  app.router.get('/api/issues/edit-detail', { issue, attachments: [], comments: [] });
+  app.router.get('/api/issues/edit-detail/attachments', []);
+  app.router.post('/api/issues/edit-detail/attachments', () => { uploads++; return []; });
+  app.router.post('/api/issues/edit-detail/dispatch', () => new Promise(resolve => { finishDispatch = resolve; }));
+  app.evaluate(`state.projectFilter='project-1';state.data.issues=[${JSON.stringify(issue)}];openIssue(state.data.issues[0]);void dispatchIssueById('edit-detail',false,'project-delivery')`);
+  await settle(3);
+  assert.equal(typeof finishDispatch, 'function');
+  await app.evaluate("addIssueEditFiles([new File(['late'], 'late.md')])");
+  assert.match(app.document.querySelector('#toastContainer').textContent, /locked for this run/);
+  await app.evaluate("openIssueDetail('edit-detail','overview')");
+  const input = app.document.querySelector('#issueDrawerFileInput');
+  Object.defineProperty(input, 'files', { configurable: true, value: [new app.window.File(['late'], 'drawer.md')] });
+  input.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  await settle(2);
+  assert.equal(uploads, 0);
+  finishDispatch({ status: 500, body: { error: 'dispatch failed' } });
+  await settle(3);
+  await app.evaluate("addIssueEditFiles([new File(['retry'], 'retry.md')])");
+  assert.equal(uploads, 1, 'a dispatch failure releases the attachment lock');
+});
+
+test('dispatch waits for a removal already accepted in the editor', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  let finishDelete, dispatches = 0;
+  app.router.get('/api/runners', []);
+  app.router.get('/api/issues/edit-detail/attachments', [{ id: 'remove-me', name: 'old.md', kind: 'markdown' }]);
+  app.router.delete('/api/issues/edit-detail/attachments/remove-me', () => new Promise(resolve => { finishDelete = resolve; }));
+  app.router.post('/api/issues/edit-detail/dispatch', () => { dispatches++; return { id: 'task', issueId: issue.id }; });
+  app.evaluate(`state.projectFilter='project-1';state.data.issues=[${JSON.stringify(issue)}];openIssue(state.data.issues[0])`);
+  await settle(3);
+  app.document.querySelector('#issueEditAttachments [data-remove-att]').click();
+  app.evaluate("void dispatchIssueById('edit-detail',false,'project-delivery')");
+  await settle(2);
+  assert.equal(typeof finishDelete, 'function');
+  assert.equal(dispatches, 0);
+  finishDelete({ ok: true });
+  await settle(3);
+  assert.equal(dispatches, 1);
+});
+
 test('new issue save explicitly rejects attachments added after POST starts', async t => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);

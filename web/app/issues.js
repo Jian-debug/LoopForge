@@ -884,6 +884,7 @@ function renderIssueEditAttachments(){
   renderReqAttachmentTray(list,edit.items,{
     onRemove:async index=>{
       if(edit.saving)return toast(lfT('正在保存，请稍后再移除附件。','Saving. Try removing the attachment after saving.'));
+      if(issueAttachmentDispatchLocked(edit.issueId))return;
       const item=edit.items[index];
       if(!item)return;
       if(item.isPending){
@@ -892,10 +893,13 @@ function renderIssueEditAttachments(){
         renderIssueEditAttachments();
         return;
       }
-      try{
-        await api(`/api/issues/${encodeURIComponent(edit.issueId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});
-        await updateIssueEditAttachments(edit.issueId,items=>items.filter(a=>a.id!==item.id),'已移除附件');
-      }catch(err){if(edit===issueEditAttachmentsState)toast(err.message,'err')}
+      await trackIssueAttachmentUpload(edit.issueId,(async()=>{
+        try{
+          await api(`/api/issues/${encodeURIComponent(edit.issueId)}/attachments/${encodeURIComponent(item.id)}`,{method:'DELETE'});
+          await updateIssueEditAttachments(edit.issueId,items=>items.filter(a=>a.id!==item.id),'已移除附件');
+          return true;
+        }catch(err){if(edit===issueEditAttachmentsState)toast(err.message,'err');return false}
+      })());
     },
     onInsertMarkdown:async item=>{
       try{
@@ -933,6 +937,7 @@ function mapServerIssueAttachment(issueId,att){
 async function addIssueEditFiles(files){
   const edit=issueEditAttachmentsState;
   if(edit.saving)return toast(lfT('正在保存，附件未添加。请在保存完成后重新添加。','Saving. The attachment was not added. Add it again after saving.'));
+  if(issueAttachmentDispatchLocked(edit.issueId))return;
   const {accepted,error}=validateReqAttachmentAddition(edit.items,files);
   if(error)toast(error,'err');
   if(!accepted.length)return;
@@ -1301,7 +1306,12 @@ async function dispatchIssue(){
     button.textContent=lfT('启动 LOOP','Start LOOP');
   }
 }
-const issueDispatchInFlight=new Set();
+const issueDispatchInFlight=new Map();
+function issueAttachmentDispatchLocked(issueId){
+  if(issueDispatchInFlight.get(issueId)!=='submitting')return false;
+  toast(lfT('正在派发，本次运行的附件已锁定。请在派发完成后再修改附件。','Dispatch in progress. Attachments are locked for this run. Try again after dispatch.'));
+  return true;
+}
 async function dispatchIssueById(issueId,rerun=false,workflowId='',{failedBefore=issueAttachmentUploadFailures(issueId),onWait}={}){
   if(issueDispatchInFlight.has(issueId))return null;
   const issue=(state.data.issues||[]).find(i=>i.id===issueId);
@@ -1312,7 +1322,7 @@ async function dispatchIssueById(issueId,rerun=false,workflowId='',{failedBefore
     toast('请先确认澄清结论后再触发 LOOP');
     return null;
   }
-  issueDispatchInFlight.add(issueId);
+  issueDispatchInFlight.set(issueId,'preparing');
   let dismiss;
   try{
     const target=await chooseIssueExecution(issue);
@@ -1325,11 +1335,13 @@ async function dispatchIssueById(issueId,rerun=false,workflowId='',{failedBefore
         dismissUploading??=toast(lfT('正在等待附件上传完成…','Waiting for attachment uploads to finish…'),'info',0);
       }));
       dismissUploading?.();
-      if(!uploaded){issueDispatchInFlight.delete(issueId);return null}
+      if(!uploaded)return null;
     }
     const sandboxStatus=sopSandboxPendingText(workflowId||issue?.workflowId||defaultSOPForIssue(issue));
     dismiss=sandboxStatus?toast(sandboxStatus,'info',0):null;
+    issueDispatchInFlight.set(issueId,'submitting');
     const task=await api(`/api/issues/${encodeURIComponent(issueId)}/dispatch`,{method:'POST',body:JSON.stringify({rerun,workflowId,...target})});
+    issueDispatchInFlight.set(issueId,'submitted');
     if(issue){
       issue.latestTaskId=task.id;
       issue.status='in_progress';
