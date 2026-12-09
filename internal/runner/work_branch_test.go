@@ -142,6 +142,24 @@ func TestSyncLinkedWorkBranchPushesChangesToRemote(t *testing.T) {
 	if runGitT(t, remote, "rev-parse", "feature/linked") != heads[0].Head || runGitT(t, remote, "show", "feature/linked:file.txt") != "linked change" {
 		t.Fatal("the remote work branch did not receive the linked checkout's change")
 	}
+	if err := os.WriteFile(filepath.Join(mainCheckout, "file.txt"), []byte("conflicting change\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, mainCheckout, "add", "file.txt")
+	runGitT(t, mainCheckout, "commit", "-qm", "conflicting file")
+	if err := exec.Command("git", "-C", checkout, "cherry-pick", "master").Run(); err == nil {
+		t.Fatal("expected a cherry-pick conflict")
+	}
+	index := runGitT(t, checkout, "ls-files", "--unmerged")
+	if index == "" {
+		t.Fatal("missing unmerged index entries")
+	}
+	if _, err := syncTaskWorkBranches(t.Context(), root, inv, true, "must not push"); err == nil || !strings.Contains(err.Error(), "cherry-pick") {
+		t.Fatalf("push during conflict: %v", err)
+	}
+	if runGitT(t, checkout, "ls-files", "--unmerged") != index || runGitT(t, checkout, "rev-parse", "HEAD") != heads[0].Head || runGitT(t, remote, "rev-parse", "feature/linked") != heads[0].Head {
+		t.Fatal("refusing delivery changed the index or a local or remote ref")
+	}
 }
 
 func TestInvocationCredentialsNeverReadLegacyRepositoryTokens(t *testing.T) {

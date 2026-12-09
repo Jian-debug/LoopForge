@@ -355,18 +355,7 @@ func fetchExistingWorkBranch(ctx context.Context, workspace, branch string, with
 // to finish; committing it would record conflict markers.
 func onWorkBranch(ctx context.Context, workspace, branch string) bool {
 	branch = strings.TrimSpace(branch)
-	if branch == "" {
-		return false
-	}
-	if _, err := os.Stat(filepath.Join(workspace, ".git")); err != nil {
-		return false
-	}
-	for _, marker := range []string{"MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD"} {
-		if _, err := os.Stat(filepath.Join(workspace, ".git", marker)); err == nil {
-			return false
-		}
-	}
-	if current, _ := C(ctx, workspace, "branch", "--show-current"); strings.TrimSpace(current) != branch {
+	if branch == "" || RequireOnWorkBranch(ctx, workspace, branch) != nil {
 		return false
 	}
 	_, err := C(ctx, workspace, "remote", "get-url", "origin")
@@ -379,15 +368,27 @@ func onWorkBranch(ctx context.Context, workspace, branch string) bool {
 // `git checkout` would otherwise report the recorded branch as pushed.
 func RequireOnWorkBranch(ctx context.Context, workspace, branch string) error {
 	branch = strings.TrimSpace(branch)
-	for marker, operation := range map[string]string{"MERGE_HEAD": "merge", "REBASE_HEAD": "rebase", "CHERRY_PICK_HEAD": "cherry-pick"} {
-		if _, err := os.Stat(filepath.Join(workspace, ".git", marker)); err == nil {
-			return fmt.Errorf("有未完成的 %s，先解决冲突并完成（或 abort）后再提交", operation)
+	inspection, err := openWorkspaceInspection(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	defer inspection.root.Close()
+	for _, op := range []struct{ marker, name string }{
+		{"MERGE_HEAD", "merge"}, {"REBASE_HEAD", "rebase"}, {"rebase-merge", "rebase"}, {"rebase-apply", "rebase"},
+		{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}, {"sequencer", "sequencer"},
+	} {
+		if _, err := inspection.root.Lstat(filepath.Join(inspection.metadata.dir, op.marker)); err == nil {
+			return fmt.Errorf("有未完成的 %s，先解决冲突并完成（或 abort）后再提交", op.name)
+		} else if !os.IsNotExist(err) {
+			return err
 		}
 	}
-	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
-		if _, err := os.Stat(filepath.Join(workspace, ".git", dir)); err == nil {
-			return fmt.Errorf("有未完成的 rebase，先完成或 git rebase --abort 后再提交")
-		}
+	unmerged, err := inspection.git(nil, "ls-files", "--unmerged", "-z")
+	if err != nil {
+		return err
+	}
+	if len(unmerged) != 0 {
+		return fmt.Errorf("索引中有未解决的冲突，先解决后再提交")
 	}
 	current, err := C(ctx, workspace, "branch", "--show-current")
 	if err != nil {
