@@ -16,10 +16,21 @@ var (
 	_, currentNetRange, _ = net.ParseCIDR("0.0.0.0/8")
 )
 
-func newGuardedTransport() *http.Transport {
+// NewGuardedTransport applies MCP's address restrictions, then optionally
+// checks the resolved socket address against the caller's egress policy.
+func NewGuardedTransport(checkAddress func(string) error) *http.Transport {
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if checkAddress != nil {
+			if err := checkAddress(address); err != nil {
+				return nil, err
+			}
+		}
+		return dialer.DialContext(ctx, network, address)
+	}
 	return &http.Transport{
 		Proxy:                 nil,
-		DialContext:           newGuardedDialContext(15 * time.Second),
+		DialContext:           guardedDialContext(net.DefaultResolver.LookupIPAddr, dial),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   16,
@@ -27,14 +38,6 @@ func newGuardedTransport() *http.Transport {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
-}
-
-// The generic client permits loopback/private MCP servers, but never connects
-// to metadata, link-local or other special-use ranges. DNS results are checked
-// and dialed directly so a rebinding cannot switch the destination afterwards.
-func newGuardedDialContext(timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	return guardedDialContext(net.DefaultResolver.LookupIPAddr, dialer.DialContext)
 }
 
 // guardedDialContext resolves a hostname once, rejects every disallowed address

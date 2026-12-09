@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -55,11 +56,14 @@ func (h *mcpHandlers) probeMCPServer(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), mcpProbeTimeout)
 	defer cancel()
-	// The probe dials exactly like the assistant and the agent tool gateway do
-	// when they call this MCP, so its verdict matches real use: private and
-	// plain-HTTP endpoints are reachable, special-use addresses are not. It
-	// only initializes a session and lists tools, with no tool calls.
-	client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(mcpProbeTimeout)
+	// Probes originate on the control plane. Keep its deployment allowlist
+	// and MCP's own special-address guard on the same resolved connection.
+	allowed := approvalAllowedEgressPrefixes()
+	transport := mcpclient.NewGuardedTransport(func(address string) error {
+		return checkApprovalEgressAddress(address, allowed, target.Scheme == "http")
+	})
+	defer transport.CloseIdleConnections()
+	client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(mcpProbeTimeout).WithTransport(transport)
 	tools, err := client.VerifyToolsContext(ctx)
 	endpoint := mcpProbeEndpoint(bound.URL)
 	if err != nil {
@@ -89,11 +93,12 @@ func mcpProbeFailure(err error) gin.H {
 	if errors.Is(err, mcpclient.ErrInit) {
 		stage = "initialize"
 	}
+	var policy errApprovalPolicyBlocked
 	var httpErr *mcpclient.HTTPError
 	var rpcErr *mcpclient.RPCError
 	var netErr net.Error
 	switch {
-	case errors.Is(err, mcpclient.ErrAddressNotAllowed):
+	case errors.Is(err, mcpclient.ErrAddressNotAllowed) || errors.As(err, &policy):
 		return gin.H{"code": "egress", "stage": stage}
 	case errors.As(err, &httpErr):
 		return gin.H{"code": "http", "stage": stage, "httpStatus": httpErr.StatusCode}
@@ -130,12 +135,12 @@ func mcpProbeConnectionReason(err error) string {
 		return "redirect"
 	case errors.As(err, &dnsErr):
 		return "dns"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED) || (runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10061))): // WSAECONNREFUSED
 		return "refused"
 	case errors.As(err, &certErr) || errors.As(err, &recordErr) || errors.As(err, &unknownAuthority) ||
 		errors.As(err, &hostnameErr) || errors.As(err, &invalidCert):
 		return "tls"
-	case errors.Is(err, syscall.ECONNRESET):
+	case errors.Is(err, syscall.ECONNRESET) || (runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10054))): // WSAECONNRESET
 		return "reset"
 	}
 	return ""

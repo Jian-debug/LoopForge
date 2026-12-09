@@ -52,7 +52,7 @@ function mcpAuthSummary(item){
 function mcpProbeSummary(result){
   if(result.code==='ok')return lfT(`连接成功，发现 ${result.toolCount} 个工具。`,`Connected. Found ${result.toolCount} tools.`);
   if(result.code==='credential')return lfT('凭据无法绑定。检查个人授权、平台凭据名或 Authorization 请求头。','Could not bind credentials. Check personal authorization, the platform credential name, or the Authorization header.');
-  if(result.code==='egress')return lfT('该地址属于平台禁止访问的特殊地址（如链路本地或云元数据地址）。请改用服务的实际地址。','This address is in a range the platform never dials, such as link-local or cloud metadata addresses. Use the service’s real address.');
+  if(result.code==='egress')return lfT('平台出站策略已拦截连接。公网服务请使用 HTTPS，内网服务请联系管理员核对允许范围。','The platform egress policy blocked the connection. Use HTTPS for public services or ask an administrator to check the allowed range for an internal service.');
   if(result.code==='url')return lfT('URL 无效。请填写服务的 HTTP MCP 地址。','The URL is invalid. Enter the service’s HTTP MCP endpoint.');
   if(result.code==='timeout')return lfT('连接超时。请检查服务状态和平台服务器到该地址的网络。','The connection timed out. Check the service status and network access from the platform server.');
   if(result.code==='response')return lfT('服务返回的不是 MCP JSON-RPC 响应。请确认地址指向 MCP 入口（例如 /mcp），而不是网页或其他接口。','The service did not answer with an MCP JSON-RPC response. Make sure the URL points to the MCP endpoint (for example /mcp), not a web page or another API.');

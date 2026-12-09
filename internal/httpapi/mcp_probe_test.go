@@ -25,8 +25,6 @@ import (
 
 func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 	_, st := newTestAuthServer(t, nil)
-	// Loopback MCPs work for the assistant without any egress allowlist, so
-	// the probe must reach them without one too.
 	t.Setenv(approvalEgressAllowCIDRsEnv, "")
 	for id, login := range map[int64]string{81: "probe-owner", 82: "probe-viewer"} {
 		if err := st.PutUser(domain.User{ID: id, LoginName: login}); err != nil {
@@ -145,6 +143,10 @@ func TestMCPProbeUsesSavedDefinitionAndActor(t *testing.T) {
 			t.Fatalf("%s probe = %d %s, remote calls = %d", tc.id, out.Code, out.Body.String(), calls.Load())
 		}
 	}
+	if out := probe(81, "reachable"); out.Code != http.StatusOK || !strings.Contains(out.Body.String(), `"code":"egress"`) || calls.Load() != 0 {
+		t.Fatalf("probe before operator allowlist: %d %s, calls %d", out.Code, out.Body, calls.Load())
+	}
+	t.Setenv(approvalEgressAllowCIDRsEnv, "127.0.0.1/32")
 	for _, tc := range []struct{ id, body string }{
 		{"reachable", `{"code":"ok","endpoint":"` + remote.URL + `/reachable","toolCount":1}`},
 		{"unauthorized", `{"code":"http","endpoint":"` + remote.URL + `/unauthorized","httpStatus":401,"stage":"initialize"}`},
