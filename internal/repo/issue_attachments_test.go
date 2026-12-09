@@ -3,10 +3,58 @@ package repo
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
 )
+
+func TestLegacyIssueAssetBudgetMeasuresAggregateClaimBytes(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	old := domain.Runner{ID: "legacy-budget", RunnerVersion: "0.12.0"}
+	modern := domain.Runner{ID: "streams-budget", RunnerVersion: domain.RunnerVersionArtifactTransfer}
+	for _, m := range []domain.Runner{old, modern} {
+		if err := s.PutRunner(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		count  int
+		value  byte
+		prompt int
+	}{{"plain", 9, 'a', 0}, {"json-escaped", 2, '<', 0}, {"large-prompt", 6, 'a', 2 << 20}} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := domain.Issue{ID: tc.name, Title: "Budget", ProjectID: "platform", Description: strings.Repeat("p", tc.prompt)}
+			var atts []IssueAttachment
+			for i := 0; i < tc.count; i++ {
+				atts = append(atts, IssueAttachment{ID: fmt.Sprintf("att-%d", i), Name: "budget.md", Kind: IssueAttachmentKindMarkdown, Data: bytes.Repeat([]byte{tc.value}, MaxInlineIssueAssetBytes)})
+			}
+			if err := s.CreateIssueWithAssets(issue, nil, atts); err != nil {
+				t.Fatal(err)
+			}
+			run := domain.Run{ID: "budget-" + tc.name, Status: "queued", Input: issue.Description, ExecutionContext: domain.TelemetryContext{IssueID: issue.ID, ExecutionRunnerID: old.ID}}
+			if err := s.CheckRunnerIssueAssets(run.ExecutionContext, old); !errors.Is(err, ErrIssueAssetTransferRequired) {
+				t.Fatalf("preflight: %v", err)
+			}
+			if err := s.PutRun(run); !errors.Is(err, ErrIssueAssetTransferRequired) {
+				t.Fatalf("admission: %v", err)
+			}
+			run.ExecutionContext.ExecutionRunnerID = modern.ID
+			if err := s.CheckRunnerIssueAssets(run.ExecutionContext, modern); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestRunAdmissionChecksFrozenIssueAssetsInTransaction(t *testing.T) {
 	s, err := OpenTest()

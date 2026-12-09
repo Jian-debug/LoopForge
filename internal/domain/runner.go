@@ -280,6 +280,10 @@ func (r Runner) SupportsProjectCredentials() bool {
 // RunnerVersionArtifactTransfer introduced task-scoped streaming for SOP files.
 const RunnerVersionArtifactTransfer = "0.13.0"
 
+// Older clients decode a claim response with an 8 MiB reader. The lease
+// and other claim-time fields are appended after the task is queued.
+const LegacyRunnerTaskPayloadLimit = (8 << 20) - (4 << 10)
+
 // RunnerVersionEvolutionReplay is the first runner version that honors
 // RunnerInvocation.DisableBrowser during isolated evolution replays.
 const RunnerVersionEvolutionReplay = "0.13.1"

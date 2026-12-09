@@ -1288,7 +1288,8 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 				return err
 			}
 			if machine.ID != "" && !(domain.Runner{RunnerVersion: machine.RunnerVersion}).SupportsArtifactTransfer() {
-				if err := checkInlineIssueAssets(tx, ec.IssueID, run.ID); err != nil {
+				task := domain.RunnerTask{RunnerID: machine.ID, RunID: run.ID, Prompt: run.Input, Sandbox: run.WorkflowSnapshot.SandboxSnapshot, ProjectCredentialIDs: run.WorkflowSnapshot.ProjectCredentialIDs}
+				if err := checkInlineIssueAssets(tx, ec.IssueID, run.ID, task); err != nil {
 					return err
 				}
 			}

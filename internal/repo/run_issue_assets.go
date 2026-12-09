@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,10 +40,14 @@ func (r *RunsRepo) CheckRunnerIssueAssets(ec domain.TelemetryContext, runner dom
 	if ec.IssueID == "" || runner.ID == "" || runner.SupportsArtifactTransfer() {
 		return nil
 	}
-	return checkInlineIssueAssets(r.DB, ec.IssueID, ec.ParentRunID)
+	input := ""
+	if issue, ok := r.issues.Issue(ec.IssueID); ok {
+		input = issue.Description
+	}
+	return checkInlineIssueAssets(r.DB, ec.IssueID, ec.ParentRunID, domain.RunnerTask{RunnerID: runner.ID, Prompt: input})
 }
 
-func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string) error {
+func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string, task domain.RunnerTask) error {
 	// Stream only the first budget+1 bytes. A larger value cannot be inlined.
 	var q *gorm.DB
 	if frozenRunID != "" {
@@ -56,6 +61,14 @@ func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string) error {
 		return err
 	}
 	defer rows.Close()
+	// Include known task fields and count escaped JSON bytes on the wire.
+	// Leave one legacy input file's budget for node-specific fields, the
+	// manifest and other handoffs. The final assembled task is checked again.
+	envelope, err := json.Marshal(map[string]any{"task": task})
+	if err != nil {
+		return err
+	}
+	remaining := domain.LegacyRunnerTaskPayloadLimit - len(envelope) - MaxInlineIssueAssetBytes
 	for rows.Next() {
 		var asset RunIssueAsset
 		if err := rows.Scan(&asset.Name, &asset.LegacyImage, &asset.Kind, &asset.MediaType, &asset.Data); err != nil {
@@ -63,6 +76,14 @@ func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string) error {
 		}
 		if err := asset.CheckInline(); err != nil {
 			return err
+		}
+		encoded, err := json.Marshal(domain.RunnerInputFile{Path: asset.Name, Content: string(asset.Data)})
+		if err != nil {
+			return err
+		}
+		remaining -= len(encoded) + 1
+		if remaining < 0 {
+			return fmt.Errorf("%w：附件合计编码后超出旧版 8 MiB 任务的可用容量，请升级 Runner 至 %s 或更高版本", ErrIssueAssetTransferRequired, domain.RunnerVersionArtifactTransfer)
 		}
 	}
 	return rows.Err()
