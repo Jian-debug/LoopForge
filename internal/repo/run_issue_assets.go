@@ -47,6 +47,19 @@ func (r *RunsRepo) CheckRunnerIssueAssets(ec domain.TelemetryContext, runner dom
 	return checkInlineIssueAssets(r.DB, ec.IssueID, ec.ParentRunID, domain.RunnerTask{RunnerID: runner.ID, Prompt: input})
 }
 
+// CheckQueuedRunnerIssueAssets uses exactly the snapshot the selected runner
+// would execute, even after a later edit to the issue or its parent.
+func (r *RunsRepo) CheckQueuedRunnerIssueAssets(run domain.Run, runner domain.Runner) error {
+	if run.ExecutionContext.IssueID == "" || runner.ID == "" || runner.SupportsArtifactTransfer() {
+		return nil
+	}
+	return checkInlineIssueAssets(r.DB, run.ExecutionContext.IssueID, run.ID, issueAssetTask(run, runner.ID))
+}
+
+func issueAssetTask(run domain.Run, runnerID string) domain.RunnerTask {
+	return domain.RunnerTask{RunnerID: runnerID, RunID: run.ID, Prompt: run.Input, Sandbox: run.WorkflowSnapshot.SandboxSnapshot, ProjectCredentialIDs: run.WorkflowSnapshot.ProjectCredentialIDs}
+}
+
 func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string, task domain.RunnerTask) error {
 	// Stream only the first budget+1 bytes. A larger value cannot be inlined.
 	var q *gorm.DB
