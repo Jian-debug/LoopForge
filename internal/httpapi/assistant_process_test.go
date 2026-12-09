@@ -16,6 +16,77 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func conversationInputFiles(root string) ([]runtime.ConversationFile, error) {
+	assets, err := conversationInputManifest(root)
+	if err != nil {
+		return nil, err
+	}
+	var files []runtime.ConversationFile
+	err = sendConversationInputBatches(context.Background(), root, assets, func(batch []runtime.ConversationFile) error {
+		files = append(files, batch...)
+		return nil
+	})
+	return files, err
+}
+
+func TestConversationInputBatchesLoadOnlyCurrentAttachments(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, conversationIssueAttachmentDir, "issue", "attachment")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const size = conversationSyncBatchBytes/2 + 1
+	for _, name := range []string{"a.md", "b.md"} {
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(size); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assets, err := conversationInputManifest(root)
+	if err != nil || len(assets) != 2 {
+		t.Fatalf("manifest has %d assets: %v", len(assets), err)
+	}
+	destination := t.TempDir()
+	pool := &runtime.ConversationProcessPool{}
+	err = sendConversationInputBatches(t.Context(), root, assets, func(batch []runtime.ConversationFile) error {
+		if len(batch) != 1 || len(batch[0].Data) != size {
+			t.Fatal("batch exceeded its byte budget or lost file contents")
+		}
+		_, err := pool.Handle(t.Context(), destination, "", nil, runtime.ConversationProcessRequest{
+			Operation: "sync", SourceRoot: root, Files: batch,
+		}, nil)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range assets {
+		info, err := os.Stat(filepath.Join(destination, asset.Path))
+		if err != nil || info.Size() != size {
+			t.Fatalf("remote attachment %s: %v", asset.Path, err)
+		}
+	}
+	var calls int
+	err = sendConversationInputBatches(t.Context(), root, assets, func(batch []runtime.ConversationFile) error {
+		calls++
+		if len(batch) != 1 || len(batch[0].Data) != size || !strings.HasSuffix(batch[0].Path, "a.md") {
+			t.Fatal("first batch did not contain exactly the first asset")
+		}
+		// A later file disappearing after the first acknowledgement must
+		// be detected, even though both files were in the original manifest.
+		return os.Remove(filepath.Join(dir, "b.md"))
+	})
+	if !errors.Is(err, os.ErrNotExist) || calls != 1 {
+		t.Fatalf("send calls=%d err=%v", calls, err)
+	}
+}
+
 func TestConversationRemoteSyncPreservesCompleteSkillTrees(t *testing.T) {
 	source, destination := t.TempDir(), t.TempDir()
 	skillDir := filepath.Join(source, "home", ".agents", "skills")
