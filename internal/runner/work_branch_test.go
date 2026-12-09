@@ -123,6 +123,27 @@ func TestCheckoutRepositoryKeepsTokenOutOfGitConfig(t *testing.T) {
 	}
 }
 
+func TestSyncLinkedWorkBranchPushesChangesToRemote(t *testing.T) {
+	remote := bareRemoteWithBaseline(t)
+	root := t.TempDir()
+	mainCheckout, checkout := filepath.Join(root, "main"), filepath.Join(root, "app")
+	runGitT(t, root, "clone", "-q", remote, mainCheckout)
+	runGitT(t, mainCheckout, "worktree", "add", "-b", "feature/linked", checkout)
+	runGitT(t, checkout, "config", "user.name", "Runner Test")
+	runGitT(t, checkout, "config", "user.email", "runner@example.com")
+	if err := os.WriteFile(filepath.Join(checkout, "file.txt"), []byte("linked change\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{Dir: "app", Ref: "master", WorkBranch: "feature/linked", SyncWorkBranch: true}}}
+	heads, err := syncTaskWorkBranches(t.Context(), root, inv, true, "push linked change")
+	if err != nil || len(heads) != 1 {
+		t.Fatalf("push linked checkout: %+v, %v", heads, err)
+	}
+	if runGitT(t, remote, "rev-parse", "feature/linked") != heads[0].Head || runGitT(t, remote, "show", "feature/linked:file.txt") != "linked change" {
+		t.Fatal("the remote work branch did not receive the linked checkout's change")
+	}
+}
+
 func TestInvocationCredentialsNeverReadLegacyRepositoryTokens(t *testing.T) {
 	inv := &domain.RunnerInvocation{Repository: &domain.RunnerRepository{GitToken: "legacy"}, Repositories: []domain.RunnerRepository{{GitToken: "legacy-other"}}}
 	if len(invocationGitCredentials(inv).GitHTTPCredentials) != 0 {

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,7 @@ func TestPushConversationWorkspaceCommitsAndPushesWorkBranch(t *testing.T) {
 	if out, err := exec.Command("git", "clone", "--bare", source, remote).CombinedOutput(); err != nil {
 		t.Fatalf("bare: %v %s", err, out)
 	}
+	remoteURL := (&url.URL{Scheme: "file", Path: "/" + strings.TrimLeft(filepath.ToSlash(remote), "/")}).String()
 
 	st, err := repo.OpenTest()
 	if err != nil {
@@ -43,17 +45,19 @@ func TestPushConversationWorkspaceCommitsAndPushesWorkBranch(t *testing.T) {
 		Input:            "改文案",
 		WorkflowSnapshot: domain.WorkflowDefinition{ID: "free-collaboration", Name: "自由协作", CollaborationMode: "group"},
 		ExecutionContext: domain.TelemetryContext{ProjectID: "platform", ExecutionMode: domain.ExecutionModeCloud},
-		Repositories:     []domain.RepositoryContext{{RepositoryID: "repo-1", Name: "app", CloneURL: remote, BaseBranch: "master", WorkBranch: "feature/direct", WorkspaceDir: "app"}},
+		Repositories:     []domain.RepositoryContext{{RepositoryID: "repo-1", Name: "app", CloneURL: remoteURL, BaseBranch: "master", WorkBranch: "feature/direct", WorkspaceDir: "app"}},
 		Nodes:            map[string]*domain.NodeRun{},
 	}
 	if err := st.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	checkout := filepath.Join(e.sandboxes.RunWorkspace(run.ID), "app")
-	if out, err := exec.Command("git", "clone", remote, checkout).CombinedOutput(); err != nil {
+	workspace := e.sandboxes.RunWorkspace(run.ID)
+	mainCheckout := filepath.Join(workspace, "main")
+	checkout := filepath.Join(workspace, "app")
+	if out, err := exec.Command("git", "clone", remoteURL, mainCheckout).CombinedOutput(); err != nil {
 		t.Fatalf("clone: %v %s", err, out)
 	}
-	testGit(t, checkout, "checkout", "-b", "feature/direct")
+	testGit(t, mainCheckout, "worktree", "add", "-b", "feature/direct", checkout)
 	if err := os.WriteFile(filepath.Join(checkout, "app.txt"), []byte("changed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

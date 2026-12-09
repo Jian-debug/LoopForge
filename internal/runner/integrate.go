@@ -45,6 +45,7 @@ func integrateTaskRepositories(ctx context.Context, workspace string, inv *domai
 	if inv == nil {
 		return results, nil
 	}
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	for _, repo := range inv.Repositories {
 		work, integrate := strings.TrimSpace(repo.WorkBranch), strings.TrimSpace(repo.IntegrateBranch)
 		if work == "" || integrate == "" {
