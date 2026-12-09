@@ -90,12 +90,13 @@ type assistantRequest struct {
 	roles []roleSubagent
 	// skills are skills mentioned in the conversation, written to the CLI
 	// home with the project's skills even when they are shared.
-	skills           []domain.SkillDefinition
-	attachmentIDs    map[string]bool
-	attachmentOwners map[string]int64
-	workspaceMode    bool
-	MCPServerIDs     []string           `json:"mcpServerIds,omitempty"`
-	Messages         []assistantMessage `json:"messages"`
+	skills             []domain.SkillDefinition
+	attachmentIDs      map[string]bool
+	attachmentOwners   map[string]int64
+	referencedIssueIDs []string
+	workspaceMode      bool
+	MCPServerIDs       []string           `json:"mcpServerIds,omitempty"`
+	Messages           []assistantMessage `json:"messages"`
 }
 type assistantHandlers struct {
 	runnerControls        *runnerControlHub
@@ -640,7 +641,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					return "", err
 				}
 				system := assistantSystemPromptForRequest(req, approvalMode)
-				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine)
+				phasePrompt := prompt + conversationAttachmentNote(cliRoot, req, turnEngine) + conversationIssueAttachmentNote(cliRoot, h.repo, req, turnEngine)
 				if turnEngine == assistantEngineCodex {
 					if req.workspaceMode {
 						phasePrompt = "用户要求生图且当前有 image_gen 工具时，调用生图模型。将工具本轮实际生成的图片复制到当前工作区，用 workbench_publish_artifact 的相对 path 交付图片。\n" + phasePrompt
@@ -1860,12 +1861,16 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 	handle = func(line string) {
 		line = strings.TrimSpace(line)
 		usageCollector.consume(line)
-		attempt.tools(line)
+		var events []assistantStreamEvent
+		if onEvent != nil || (attempt != nil && len(line) <= diagnosticProtocolLineLimit) {
+			events = assistantStreamEventsWithTasks(line, &backgroundTasks)
+		}
+		attempt.tools(line, events)
 		if failure := assistantCLIStreamFailure(line); failure != nil {
 			streamError = failure
 		}
 		if onEvent != nil {
-			for _, ev := range assistantStreamEventsWithTasks(line, &backgroundTasks) {
+			for _, ev := range events {
 				if !streamFilter.accept(ev) {
 					continue
 				}

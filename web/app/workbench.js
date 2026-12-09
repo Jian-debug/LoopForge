@@ -883,7 +883,7 @@ function credentialPanelHTML(user){
   return `<div class="credential-list">
     <div class="credential-task-preparation" data-i18n-skip>
       <div><b data-credential-configured-count>${credentialConfiguredCount(user)}</b>
-      <p>${lfT('按任务和执行方式选择所需凭据。访问私有仓库或推送代码时，检查对应仓库的授权。','Add credentials as needed for the task and execution method. Check repository access when using a private repository or pushing code.')}</p></div>
+      <p>${lfT('按本次任务和执行方式选配，无需配齐全部凭据。任务用到私有仓库或需要推送代码时，再配置对应仓库的授权。','Add only what this task and execution method need; you do not have to set up every credential. Set up repository access when the task uses a private repository or pushes code.')}</p></div>
       <button type="button" class="button ghost small" data-credential-check-workflow>${lfT('到流程模板检查运行条件','Check run requirements in templates')}</button>
     </div>
     ${CREDENTIAL_GROUPS.map(group=>credentialGroupHTML(group,user)).join('')}
@@ -891,8 +891,15 @@ function credentialPanelHTML(user){
   </div>`;
 }
 function credentialConfiguredCount(user){
-  const count=CREDENTIAL_KINDS.filter(kind=>credentialConfigured(kind,user)).length;
-  return lfT(`已添加 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} configured`);
+  // gitHttpCredentialsConfigured also covers the GitHub token and managed
+  // credentials; once the list is loaded, only personal tokens for other
+  // hosts make Git HTTPS a separate type.
+  const otherHosts=credentialUI().gitHttpOtherHosts;
+  const count=CREDENTIAL_KINDS.filter(kind=>kind.key==='gitHttpCredentials'
+    ?otherHosts??(credentialConfigured(kind,user)&&!user.gitHubCredentialConfigured)
+    :credentialConfigured(kind,user)).length;
+  if(!count)return lfT('尚未保存个人凭据','No personal credentials saved yet');
+  return lfT(`已保存 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} saved`);
 }
 function credentialGitRowsHTML(http,ssh,showGitHub){
   return [...http.filter(item=>item.host!=='github.com'||!showGitHub).map(item=>({...item,kind:'http'})),...ssh.map(item=>({...item,kind:'ssh'}))].map(item=>{
@@ -905,6 +912,9 @@ function credentialGitRowsHTML(http,ssh,showGitHub){
     </div></div>`;
   }).join('');
 }
+function rememberCredentialGitHosts(credentials){
+  credentialUI().gitHttpOtherHosts=credentials.some(item=>item.host!=='github.com'&&!item.managed);
+}
 async function loadCredentialGitRows(panel,user){
   const host=panel.querySelector('[data-credential-git-rows]');
   if(!host||!user.id)return;
@@ -913,6 +923,11 @@ async function loadCredentialGitRows(panel,user){
   const [httpRows,sshRows]=await Promise.allSettled([http,ssh]);
   if(!host.isConnected||state.currentUser?.id!==user.id)return;
   const listed=entry=>entry.status==='fulfilled'&&Array.isArray(entry.value)?entry.value:[];
+  if(httpRows.status==='fulfilled'){
+    rememberCredentialGitHosts(listed(httpRows));
+    const count=panel.querySelector('[data-credential-configured-count]');
+    if(count)count.textContent=credentialConfiguredCount(credentialUser());
+  }
   host.innerHTML=credentialGitRowsHTML(listed(httpRows),listed(sshRows),user.gitHubCredentialConfigured);
   const note=panel.querySelector('[data-credential-group="platform"] .credential-group-note');
   if(note)note.hidden=!user.gitHubCredentialConfigured&&!host.firstElementChild;
@@ -1223,6 +1238,7 @@ async function saveCredential(key,values={},options={}){
   if(key==='gitToken'){
     const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
     const listed=await api(endpoint,{method:'PUT',body:JSON.stringify({...(existing?{id:existing.id}:{}),name:'GitHub',platform:'github',host:'github.com',username:'x-access-token',token:values.secret})});
+    rememberCredentialGitHosts(listed);
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialSavePayload(kind,values))});
   if(key==='gitToken'&&!options.verified)state.gitTokenVerify=null;
@@ -1236,6 +1252,7 @@ async function deleteCredential(key){
   if(key==='gitToken'){
     const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
     const listed=existing?await api(`${endpoint}/${encodeURIComponent(existing.id)}`,{method:'DELETE'}):credentials;
+    rememberCredentialGitHosts(listed);
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialClearPayload(kind))});
   if(key==='gitToken')state.gitTokenVerify=null;
@@ -2735,11 +2752,13 @@ function renderDashboard(){
   const active=projectIssues.filter(i=>issueMatchesRunFilter(i,'active'));
   const closed=projectIssues.filter(i=>issueRunHealth(i)==='closed');
   updateApprovalBadge();
+  const ready=state.issueSnapshotReady,count=value=>ready?value:'—';
+  const listBox=(items,emptyText)=>items.length?items.map(row).join(''):`<div class="empty-box"${ready?'':' role="status"'}>${ready?emptyText:lfT('正在加载需求…','Loading requirements…')}</div>`;
   const statCards=[
-    {label:'需要介入',value:needMe.length,foot:'待审批、待确认结论、失败或已中断',color:'#c63c4b',filter:'attention'},
+    {label:'需要介入',value:count(needMe.length),foot:'待审批、待确认结论、失败或已中断',color:'#c63c4b',filter:'attention'},
     {label:'待我确认',value:approvalItems().length,foot:'批准后才会继续跑',color:'#fbbf24',to:'approvals'},
-    {label:'正在推进',value:active.length,foot:'Agent 正在执行',color:'#5b8cff',filter:'active'},
-    {label:'已经完成',value:closed.length,foot:'本项目已闭环',color:'#34d399',filter:'closed'},
+    {label:'正在推进',value:count(active.length),foot:'Agent 正在执行',color:'#5b8cff',filter:'active'},
+    {label:'已经完成',value:count(closed.length),foot:'本项目已闭环',color:'#34d399',filter:'closed'},
   ];
   const statsHost=$('#dashStats');
   statsHost.innerHTML=statCards.map(c=>`<div class="stat-card" ${c.filter!=null?`data-issue-filter="${c.filter}"`:`data-jump="${c.to}"`} style="--accent:${c.color}"><div class="label">${c.label}</div><div class="value">${c.value}</div><div class="foot">${c.foot}</div></div>`).join('');
@@ -2749,10 +2768,10 @@ function renderDashboard(){
     return `<div class="row-item ${out.key}" data-issue="${escapeHTML(i.id)}"><span class="dot ${out.key}"></span><div style="flex:1;min-width:0"><div class="strong ellipsis">${escapeHTML(i.title)}</div><div class="muted">${escapeHTML(issueKeyLabel(i))} · ${escapeHTML(stage.label)}</div></div><span class="status ${out.key}">${escapeHTML(out.short)}</span></div>`;
   };
   const bindIssueRows=host=>{host.querySelectorAll('[data-issue]').forEach(el=>el.onclick=()=>openIssueDetail(el.dataset.issue))};
-  $('#dashAttention').innerHTML=needMe.length?needMe.slice(0,8).map(row).join(''):'<div class="empty-box">没有需要你处理的需求</div>';
-  $('#dashActive').innerHTML=active.length?active.slice(0,8).map(row).join(''):'<div class="empty-box">当前没有进行中的需求</div>';
+  $('#dashAttention').innerHTML=listBox(needMe.slice(0,8),'没有需要你处理的需求');
+  $('#dashActive').innerHTML=listBox(active.slice(0,8),'当前没有进行中的需求');
   const results=closed.filter(i=>!issueManuallyClosed(i)&&!issueTrackerClosed(i)).sort((a,b)=>new Date(b.updatedAt||0)-new Date(a.updatedAt||0)).slice(0,8);
-  $('#dashResults').innerHTML=results.length?results.map(row).join(''):'<div class="empty-box">还没有跑完的需求</div>';
+  $('#dashResults').innerHTML=listBox(results,'还没有跑完的需求');
   bindIssueRows($('#dashAttention'));bindIssueRows($('#dashActive'));bindIssueRows($('#dashResults'));
   const cfg=state.data.syncConfig||{},logs=state.data.syncLogs||[];
   const synced=knownTime(cfg.lastSyncAt),syncResult=logs[0]?.status==='success'?lfT('成功','Succeeded'):logs[0]?.status==='failed'?lfT('失败','Failed'):'';
