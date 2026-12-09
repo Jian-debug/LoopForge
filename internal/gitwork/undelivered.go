@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,6 +24,8 @@ type UndeliveredWork struct {
 	BaseCommit      string
 	BaseRef         string
 	Diff            []byte
+	// Paths whose working bytes require an external filter to compare.
+	UncertainPaths []string
 }
 
 func (w UndeliveredWork) Empty() bool {
@@ -85,6 +88,40 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 		return UndeliveredWork{}, nil
 	}
 	args := append([]string{"diff", "--binary", work.Base, "--", "."}, ExcludePathspecs...)
+	if len(work.Files) > 0 {
+		// Query attributes, without running any conversion driver. A raw-byte
+		// difference for a filtered file is not a reliable recovery patch.
+		var paths strings.Builder
+		for _, file := range work.Files {
+			paths.WriteString(file.Path)
+			paths.WriteByte(0)
+		}
+		attributes, err := inspection.localGit(true, strings.NewReader(paths.String()), "check-attr", "-z", "--stdin", "filter")
+		if err != nil {
+			return UndeliveredWork{}, err
+		}
+		fields := bytes.Split(bytes.TrimSuffix(attributes, []byte{0}), []byte{0})
+		filtered := make(map[string]bool)
+		for i := 0; i+2 < len(fields); i += 3 {
+			if value := string(fields[i+2]); value != "unspecified" && value != "unset" && value != "set" && value != "" {
+				filtered[string(fields[i])] = true
+			}
+		}
+		work.Files = slices.DeleteFunc(work.Files, func(file PatchFileSummary) bool {
+			if !filtered[file.Path] {
+				return false
+			}
+			work.UncertainPaths = append(work.UncertainPaths, file.Path)
+			args = append(args, ":(exclude,literal)"+file.Path)
+			if file.RenameFrom != "" {
+				args = append(args, ":(exclude,literal)"+file.RenameFrom)
+			}
+			return true
+		})
+		if len(work.Files) == 0 && len(work.UncertainPaths) > 0 {
+			return work, nil
+		}
+	}
 	if work.Diff, err = inspection.git(nil, args...); err != nil {
 		return UndeliveredWork{}, fmt.Errorf("git diff undelivered work: %w", err)
 	}

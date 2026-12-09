@@ -77,7 +77,7 @@ func (w *workspaceInspection) stageForCommit(input io.Reader, args ...string) ([
 	return w.localGit(true, input, args...)
 }
 
-func (w *workspaceInspection) localGit(commitIndex bool, input io.Reader, args ...string) ([]byte, error) {
+func (w *workspaceInspection) localGit(useUserConfig bool, input io.Reader, args ...string) ([]byte, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("missing Git command")
 	}
@@ -101,7 +101,9 @@ func (w *workspaceInspection) localGit(commitIndex bool, input io.Reader, args .
 		"GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1",
 		"GIT_COMMON_DIR=" + commonDir,
 	}
-	if commitIndex {
+	// Listing untracked names with standard excludes reads ignore patterns,
+	// without converting any content.
+	if useUserConfig || (len(args) == 4 && args[0] == "ls-files" && args[1] == "-z" && args[2] == "--others" && args[3] == "--exclude-standard") {
 		env = nativeWorkspaceGitEnv(env)
 	} else {
 		if args[0] == "diff" || args[0] == "status" || args[0] == "add" {

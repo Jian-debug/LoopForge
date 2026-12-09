@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStageChangesEmptyAndExcludedCheckouts(t *testing.T) {
@@ -121,6 +123,14 @@ func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
 	workBranchGit(t, checkout, "config", "--global", "core.autocrlf", "true")
 	workBranchGit(t, checkout, "config", "--global", "filter.tidy.clean", "git stripspace")
 	workBranchGit(t, checkout, "config", "--global", "filter.tidy.required", "true")
+	ignore := filepath.Join(t.TempDir(), "ignore")
+	if err := os.WriteFile(ignore, []byte("local.tmp\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workBranchGit(t, checkout, "config", "--global", "core.excludesFile", ignore)
+	if err := os.WriteFile(filepath.Join(checkout, "local.tmp"), []byte("ignored"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for name, data := range map[string]string{".gitattributes": "*.trim -text filter=tidy\n", "notes.trim": "clean me   \n\n", "lines.txt": "first\r\nsecond\r\n"} {
 		if err := os.WriteFile(filepath.Join(checkout, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -136,6 +146,31 @@ func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
 			t.Fatalf("published blob %s: %q, %v", name, out, err)
 		}
 	}
+	if out := workBranchGit(t, checkout, "ls-tree", "--name-only", sha, "local.tmp"); out != "" {
+		t.Fatalf("globally ignored file was committed: %q", out)
+	}
+	path := filepath.Join(checkout, "notes.trim")
+	if err := os.Chtimes(path, time.Unix(1234567890, 0), time.Unix(1234567890, 0)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantNormalEdit bool) {
+		t.Helper()
+		work, err := DetectUndeliveredWork(checkout)
+		if err != nil || !slices.Equal(work.UncertainPaths, []string{"notes.trim"}) || strings.Contains(string(work.Diff), "notes.trim") || strings.Contains(string(work.Diff), "local.tmp") {
+			t.Fatalf("unexpected recovery data: %+v, %v", work, err)
+		}
+		if strings.Contains(string(work.Diff), "+ordinary edit") != wantNormalEdit {
+			t.Fatalf("ordinary file patch = %q", work.Diff)
+		}
+	}
+	check(false)
+	if err := os.WriteFile(path, []byte("real filtered edit  \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, "lines.txt"), []byte("ordinary edit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
 }
 
 func TestExistingWorkBranchPushAndPull(t *testing.T) {

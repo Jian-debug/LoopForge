@@ -53,7 +53,11 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 			log.Printf("detect undelivered work %s/%s: %v", r.ID, rc.Name, err)
 			continue
 		}
-		if work.Empty() {
+		if len(work.UncertainPaths) > 0 {
+			message := fmt.Sprintf(lang.Text("仓库 %q 有 %d 个路径使用 Git 内容过滤器，隔离检查无法确认是否已交付。请在原工作区使用 Git 核对，例如 %q。", "Repository %q has %d filtered paths with uncertain delivery status. Check with Git in the original workspace, for example %q."), rc.WorkspaceDir, len(work.UncertainPaths), work.UncertainPaths[0])
+			e.updateRun(r.ID, func(c *domain.Run) { e.event(c, owner, "workspace.delivery_uncertain", message) })
+		}
+		if work.Empty() || (len(work.UncertainPaths) > 0 && len(work.Files) == 0 && len(work.Diff) == 0) {
 			continue
 		}
 		name := "undelivered.patch"

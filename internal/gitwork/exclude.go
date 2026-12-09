@@ -566,8 +566,8 @@ func (w *workspaceInspection) stageUntracked() error {
 	return w.stageUntrackedWith(w.git)
 }
 
-func (w *workspaceInspection) stageUntrackedWith(add func(io.Reader, ...string) ([]byte, error)) error {
-	out, err := w.git(nil, "ls-files", "-z", "--others", "--exclude-standard")
+func (w *workspaceInspection) stageUntrackedWith(run func(io.Reader, ...string) ([]byte, error)) error {
+	out, err := run(nil, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return fmt.Errorf("list untracked files: %w", err)
 	}
@@ -583,7 +583,7 @@ func (w *workspaceInspection) stageUntrackedWith(add func(io.Reader, ...string) 
 		return nil
 	}
 	payload := strings.Join(files, "\x00") + "\x00"
-	if _, err := add(strings.NewReader(payload), "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+	if _, err := run(strings.NewReader(payload), "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 		return fmt.Errorf("intent-add untracked files: %w", err)
 	}
 	return nil
