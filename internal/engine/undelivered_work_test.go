@@ -127,6 +127,7 @@ func TestArchiveUndeliveredWorkExplainsPartialFilteredRecovery(t *testing.T) {
 	e, s := newRecoveryEngine(t)
 	workspace := t.TempDir()
 	dir := undeliveredCheckout(t, workspace, "app")
+	undeliveredGit(t, dir, "config", "filter.tidy.clean", "git stripspace")
 	for name, contents := range map[string]string{".gitattributes": "*.fmt filter=tidy\n", "notes.fmt": "committed\n", "plain.txt": "ordinary\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
 			t.Fatal(err)
