@@ -874,7 +874,7 @@ func collectWorkspaceChanges(ctx context.Context, root string, run domain.Run) (
 		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
 			continue
 		}
-		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+		out, err := gitwork.ReadWorkspaceStatus(ctx, repository.path)
 		if err != nil {
 			return changes, "Git 状态读取失败"
 		}

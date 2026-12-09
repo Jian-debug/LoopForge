@@ -80,3 +80,31 @@ func TestWorkspaceInspectionRejectsMetadataOutsideRun(t *testing.T) {
 		t.Fatal("workspace inspection accepted Git metadata outside its root")
 	}
 }
+
+func TestWorkspaceStatusAndHandoffDetectDirtySubmodule(t *testing.T) {
+	sub, _ := workBranchFixture(t)
+	_, checkout := workBranchFixture(t)
+	workBranchGit(t, checkout, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "child")
+	workBranchGit(t, checkout, "commit", "-qm", "add submodule")
+	workBranchGit(t, checkout, "push", "origin", "feature/existing")
+	if err := RecordBaselineContext(t.Context(), checkout, "feature/existing"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(dirty bool) {
+		t.Helper()
+		status, err := ReadWorkspaceStatus(t.Context(), checkout)
+		if err != nil || (len(status) > 0) != dirty || (dirty && string(status) != " M child\x00") || WorkspaceHasRepoWork(t.Context(), checkout) != dirty {
+			t.Fatalf("dirty=%t status=%q err=%v", dirty, status, err)
+		}
+	}
+	check(false)
+	file := filepath.Join(checkout, "child", "README.md")
+	if err := os.WriteFile(file, []byte("edited inside child\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	workBranchGit(t, filepath.Dir(file), "restore", "README.md")
+	check(false)
+	workBranchGit(t, checkout, "submodule", "deinit", "-f", "--", "child")
+	check(false)
+}

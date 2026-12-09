@@ -25,6 +25,10 @@ type workspaceInspection struct {
 
 func (w *workspaceInspection) close() {
 	w.root.Close()
+	w.closeContent()
+}
+
+func (w *workspaceInspection) closeContent() {
 	if w.contentDir != "" {
 		os.RemoveAll(w.contentDir)
 	}
@@ -44,16 +48,22 @@ func openWorkspaceInspection(ctx context.Context, dir string) (*workspaceInspect
 		root.Close()
 		return nil, err
 	}
-	if index, err := root.Lstat(filepath.Join(metadata.dir, "index")); err == nil {
-		if !index.Mode().IsRegular() {
-			root.Close()
-			return nil, fmt.Errorf("checkout index is not a regular file")
-		}
-	} else if !os.IsNotExist(err) {
+	if err := checkWorkspaceIndex(root, metadata.dir); err != nil {
 		root.Close()
 		return nil, err
 	}
 	return &workspaceInspection{ctx: ctx, root: root, checkout: checkout, metadata: metadata}, nil
+}
+
+func checkWorkspaceIndex(root *os.Root, gitDir string) error {
+	if index, err := root.Lstat(filepath.Join(gitDir, "index")); err == nil {
+		if !index.Mode().IsRegular() {
+			return fmt.Errorf("checkout index is not a regular file")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func (w *workspaceInspection) baseline() (string, error) {
@@ -262,6 +272,6 @@ func WorkspaceHasRepoWork(ctx context.Context, dir string) bool {
 	if err == nil && strings.TrimSpace(string(head)) != baseline {
 		return true
 	}
-	status, err := inspection.git(nil, "status", "--porcelain")
-	return err == nil && len(bytes.TrimSpace(status)) > 0
+	status, err := inspection.porcelainStatus()
+	return err != nil || len(status) > 0
 }
