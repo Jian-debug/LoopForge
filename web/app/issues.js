@@ -1315,6 +1315,9 @@ async function dispatchIssueById(issueId,rerun=false,workflowId='',{failedBefore
   issueDispatchInFlight.add(issueId);
   let dismiss;
   try{
+    const target=await chooseIssueExecution(issue);
+    if(!target)return null;
+    // An upload can start while the runner list or selection dialog is open.
     const uploads=issueAttachmentUploadState(issueId);
     if(uploads.pending.size||uploads.failed!==failedBefore){
       let dismissUploading=null;
@@ -1324,8 +1327,6 @@ async function dispatchIssueById(issueId,rerun=false,workflowId='',{failedBefore
       dismissUploading?.();
       if(!uploaded){issueDispatchInFlight.delete(issueId);return null}
     }
-    const target=await chooseIssueExecution(issue);
-    if(!target)return null;
     const sandboxStatus=sopSandboxPendingText(workflowId||issue?.workflowId||defaultSOPForIssue(issue));
     dismiss=sandboxStatus?toast(sandboxStatus,'info',0):null;
     const task=await api(`/api/issues/${encodeURIComponent(issueId)}/dispatch`,{method:'POST',body:JSON.stringify({rerun,workflowId,...target})});

@@ -180,6 +180,28 @@ test('a failed upload added while starting a LOOP stops the start', async (t) =>
   assert.equal(dispatch.disabled, false);
 });
 
+for (const uploadOK of [true, false]) {
+  test(`dispatch waits for an upload started during runner lookup (success=${uploadOK})`, async t => {
+    const app = await loadApp();
+    t.after(app.close);
+    let finishLookup, finishUpload, dispatches = 0;
+    app.router.get('/api/runners', () => new Promise(resolve => { finishLookup = resolve; }));
+    app.router.get('/api/issues/edit-detail/attachments', []);
+    app.router.post('/api/issues/edit-detail/attachments', () => new Promise(resolve => { finishUpload = resolve; }));
+    app.router.post('/api/issues/edit-detail/dispatch', () => { dispatches++; return { id: 'task', issueId: issue.id }; });
+    app.evaluate(`state.projectFilter='project-1';state.data.issues=[${JSON.stringify(issue)}];openIssue(state.data.issues[0]);void dispatchIssueById('edit-detail',false,'project-delivery')`);
+    await settle(2);
+    app.evaluate("void addIssueEditFiles([new File(['late'], 'late.md')])");
+    await settle(2);
+    finishLookup([]);
+    await settle(2);
+    assert.equal(dispatches, 0);
+    finishUpload(uploadOK ? [{ id: 'att', name: 'late.md' }] : { status: 500, body: { error: 'upload failed' } });
+    await settle(4);
+    assert.equal(dispatches, uploadOK ? 1 : 0);
+  });
+}
+
 test('new issue save explicitly rejects attachments added after POST starts', async t => {
   const app = await loadApp({ lang: 'en' });
   t.after(app.close);
