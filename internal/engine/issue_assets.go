@@ -106,7 +106,7 @@ func materializeIssueAssets(workspace string, assets []repo.RunIssueAsset) (stri
 
 // runnerIssueAssetInputs uses the same frozen inputs. Runners with artifact
 // transfer fetch files by ID; older runners receive supported text inline.
-func runnerIssueAssetInputs(assets []repo.RunIssueAsset, transfer bool) (string, []domain.RunnerInputFile) {
+func runnerIssueAssetInputs(assets []repo.RunIssueAsset, transfer bool) (string, []domain.RunnerInputFile, error) {
 	var manifest strings.Builder
 	var files []domain.RunnerInputFile
 	for _, asset := range assets {
@@ -118,12 +118,12 @@ func runnerIssueAssetInputs(assets []repo.RunIssueAsset, transfer bool) (string,
 			(asset.Kind == repo.IssueAttachmentKindMarkdown || asset.Kind == repo.IssueAttachmentKindHTML || strings.HasPrefix(asset.MediaType, "text/") || asset.MediaType == "application/json") {
 			files = append(files, domain.RunnerInputFile{Path: path, Content: string(asset.Data)})
 		} else {
-			continue
+			return "", nil, fmt.Errorf("执行机器不支持传输需求附件 %q（%d 字节），请升级 Runner 至 %s 或更高版本", asset.Name, len(asset.Data), domain.RunnerVersionArtifactTransfer)
 		}
 		writeIssueAssetManifest(&manifest, asset, path, digest)
 	}
 	if len(files) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
-	return issueAssetManifestHeading + strings.TrimSpace(manifest.String()), files
+	return issueAssetManifestHeading + strings.TrimSpace(manifest.String()), files, nil
 }

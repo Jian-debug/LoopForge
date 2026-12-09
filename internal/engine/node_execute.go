@@ -814,7 +814,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		var inputs []domain.RunnerInputFile
 		var staleInputs []string
 		artifactContext, inputs, staleInputs = runnerArtifactInputs(wf, node, current, runner.SupportsArtifactTransfer())
-		issueAssetCtx, issueAssetFiles := runnerIssueAssetInputs(issueAssets, runner.SupportsArtifactTransfer())
+		issueAssetCtx, issueAssetFiles, inputErr := runnerIssueAssetInputs(issueAssets, runner.SupportsArtifactTransfer())
+		if inputErr != nil {
+			failNode(inputErr, nodeRejects(node))
+			return
+		}
 		artifactContext = joinArtifactContexts(artifactContext, issueAssetCtx)
 		inputs = append(inputs, issueAssetFiles...)
 		reported = sb.beginReportedOutputs(node.ID, inputs)

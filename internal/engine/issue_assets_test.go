@@ -53,8 +53,8 @@ func TestMaterializeAndRunnerIssueAssets(t *testing.T) {
 	}
 
 	// Runner with transfer=true streams all 4 files by ArtifactID.
-	rManifest, rFiles := runnerIssueAssetInputs(assets, true)
-	if len(rFiles) != 4 || !strings.Contains(rManifest, proto.Name) {
+	rManifest, rFiles, err := runnerIssueAssetInputs(assets, true)
+	if err != nil || len(rFiles) != 4 || !strings.Contains(rManifest, proto.Name) {
 		t.Fatalf("expected 4 runner input files, got %d (%+v)", len(rFiles), rFiles)
 	}
 	if rFiles[0].ArtifactID != RunnerIssueImagePrefix+"img1" {
@@ -77,13 +77,25 @@ func TestMaterializeAndRunnerIssueAssets(t *testing.T) {
 		t.Fatalf("child run did not inherit the frozen attachment: %v", err)
 	}
 
-	// Legacy runner with transfer=false inlines UTF-8 text attachments (md + html) and skips binary.
-	_, inlineFiles := runnerIssueAssetInputs(assets, false)
-	if len(inlineFiles) != 2 {
+	// Old runners can still receive a complete set of small UTF-8 inputs.
+	_, inlineFiles, err := runnerIssueAssetInputs(assets[1:3], false)
+	if err != nil || len(inlineFiles) != 2 {
 		t.Fatalf("expected 2 inline text files for legacy runner, got %d (%+v)", len(inlineFiles), inlineFiles)
 	}
 	if inlineFiles[0].Content != string(md.Data) || inlineFiles[1].Content != string(proto.Data) {
 		t.Fatalf("unexpected inline contents: %+v", inlineFiles)
+	}
+	large := assets[1]
+	large.Data = make([]byte, maxArtifactBytes+1)
+	for _, unsupported := range []repo.RunIssueAsset{assets[0], assets[3], large} {
+		mixed := []repo.RunIssueAsset{assets[1], unsupported}
+		manifest, files, err := runnerIssueAssetInputs(mixed, false)
+		if err == nil || !strings.Contains(err.Error(), domain.RunnerVersionArtifactTransfer) || manifest != "" || files != nil {
+			t.Fatalf("incomplete legacy handoff: %q, %d files, err=%v", manifest, len(files), err)
+		}
+		if _, files, err := runnerIssueAssetInputs(mixed, true); err != nil || len(files) != 2 || files[1].ArtifactID == "" {
+			t.Fatalf("streamed handoff: %d files, err=%v", len(files), err)
+		}
 	}
 }
 
@@ -122,7 +134,7 @@ func TestHTMLArtifactInferenceAndHandoffExtension(t *testing.T) {
 	if got, err := materializeIssueAssets(t.TempDir(), nil); err != nil || got != "" {
 		t.Fatalf("materializeIssueAssets(nil) = %q %v", got, err)
 	}
-	if m, files := runnerIssueAssetInputs(nil, true); m != "" || len(files) != 0 {
+	if m, files, err := runnerIssueAssetInputs(nil, true); err != nil || m != "" || len(files) != 0 {
 		t.Fatalf("runnerIssueAssetInputs(nil) = %q %+v", m, files)
 	}
 }
