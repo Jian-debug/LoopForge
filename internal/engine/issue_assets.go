@@ -111,6 +111,12 @@ func runnerIssueAssetInputs(assets []repo.RunIssueAsset, transfer bool) (string,
 	for _, asset := range assets {
 		path, artifactID := describeIssueAsset(asset)
 		digest := sha256Hex(asset.Data)
+		if asset.LegacyImage && !transfer {
+			// Before file transfer, these images were references on the issue
+			// page. Keep that behavior explicit without advertising a local file.
+			fmt.Fprintf(&manifest, "- [需求页图片] %s（%d 字节，sha256: %s）。此执行机未接收图片内容；需要本机读取时请升级至 Runner %s 或更高版本。\n\n", asset.Name, len(asset.Data), digest, domain.RunnerVersionArtifactTransfer)
+			continue
+		}
 		if transfer {
 			files = append(files, domain.RunnerInputFile{Path: path, ArtifactID: artifactID, SHA256: digest})
 		} else {
@@ -121,7 +127,7 @@ func runnerIssueAssetInputs(assets []repo.RunIssueAsset, transfer bool) (string,
 		}
 		writeIssueAssetManifest(&manifest, asset, path, digest)
 	}
-	if len(files) == 0 {
+	if manifest.Len() == 0 {
 		return "", nil, nil
 	}
 	return issueAssetManifestHeading + strings.TrimSpace(manifest.String()), files, nil

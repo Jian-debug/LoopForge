@@ -488,8 +488,16 @@ func TestIssueDispatchChecksAttachmentTransferBeforeStarting(t *testing.T) {
 
 	textOnly := issue
 	textOnly.ID = "legacy-text"
-	if err := f.s.CreateIssueWithAssets(textOnly, nil, []repo.IssueAttachment{small}); err != nil {
+	historical := repo.IssueImage{ID: "old-screen", Name: "screen.png", MediaType: "image/png", Data: []byte{0x89, 0x50, 0x4e, 0x47}}
+	if err := f.s.CreateIssueWithImages(textOnly, []repo.IssueImage{historical}); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := f.s.AddIssueAttachments(textOnly.ID, []repo.IssueAttachment{small}, 10, 1024); err != nil {
+		t.Fatal(err)
+	}
+	preflight := cvBRequest(t, f, http.MethodPost, "/api/issues/"+textOnly.ID+"/dispatch-preflight", body, true)
+	if preflight.Code != http.StatusOK || !strings.Contains(preflight.Body.String(), "0.13.0") {
+		t.Fatalf("missing historical image warning: %d %s", preflight.Code, preflight.Body)
 	}
 	if rec := cvBRequest(t, f, http.MethodPost, "/api/issues/"+textOnly.ID+"/dispatch", body, true); rec.Code != http.StatusCreated {
 		t.Fatalf("legacy text: %d %s", rec.Code, rec.Body)

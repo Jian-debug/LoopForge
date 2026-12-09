@@ -60,14 +60,23 @@ func issueAssetTask(run domain.Run, runnerID string) domain.RunnerTask {
 	return domain.RunnerTask{RunnerID: runnerID, RunID: run.ID, Prompt: run.Input, Sandbox: run.WorkflowSnapshot.SandboxSnapshot, ProjectCredentialIDs: run.WorkflowSnapshot.ProjectCredentialIDs}
 }
 
+func (r *RunsRepo) HasLegacyIssueImages(ec domain.TelemetryContext) (bool, error) {
+	var count int64
+	q := r.DB.Model(&issueImageRow{}).Where("issue_id = ?", ec.IssueID)
+	if ec.ParentRunID != "" {
+		q = r.DB.Model(&runIssueAssetRow{}).Where("run_id = ? AND legacy_image = ?", ec.ParentRunID, true)
+	}
+	err := q.Count(&count).Error
+	return count != 0, err
+}
+
 func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string, task domain.RunnerTask) error {
 	// Stream only the first budget+1 bytes. A larger value cannot be inlined.
 	var q *gorm.DB
 	if frozenRunID != "" {
-		q = tx.Raw(`SELECT name, legacy_image, kind, media_type, substr(data, 1, ?) AS data FROM run_issue_assets WHERE run_id = ?`, MaxInlineIssueAssetBytes+1, frozenRunID)
+		q = tx.Raw(`SELECT name, kind, media_type, substr(data, 1, ?) AS data FROM run_issue_assets WHERE run_id = ? AND legacy_image = ?`, MaxInlineIssueAssetBytes+1, frozenRunID, false)
 	} else {
-		q = tx.Raw(`SELECT name, 1 AS legacy_image, '' AS kind, media_type, NULL AS data FROM issue_images WHERE issue_id = ?
-			UNION ALL SELECT name, 0, kind, media_type, substr(data, 1, ?) FROM issue_attachments WHERE issue_id = ?`, issueID, MaxInlineIssueAssetBytes+1, issueID)
+		q = tx.Raw(`SELECT name, kind, media_type, substr(data, 1, ?) FROM issue_attachments WHERE issue_id = ?`, MaxInlineIssueAssetBytes+1, issueID)
 	}
 	rows, err := q.Rows()
 	if err != nil {
@@ -84,7 +93,7 @@ func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string, task domai
 	remaining := domain.LegacyRunnerTaskPayloadLimit - len(envelope) - MaxInlineIssueAssetBytes
 	for rows.Next() {
 		var asset RunIssueAsset
-		if err := rows.Scan(&asset.Name, &asset.LegacyImage, &asset.Kind, &asset.MediaType, &asset.Data); err != nil {
+		if err := rows.Scan(&asset.Name, &asset.Kind, &asset.MediaType, &asset.Data); err != nil {
 			return err
 		}
 		if err := asset.CheckInline(); err != nil {

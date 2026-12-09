@@ -87,7 +87,11 @@ func TestMaterializeAndRunnerIssueAssets(t *testing.T) {
 	}
 	large := assets[1]
 	large.Data = make([]byte, maxArtifactBytes+1)
-	for _, unsupported := range []repo.RunIssueAsset{assets[0], assets[3], large} {
+	note, refs, err := runnerIssueAssetInputs(assets[:1], false)
+	if err != nil || len(refs) != 0 || !strings.Contains(note, img.Name) || !strings.Contains(note, sha256Hex(img.Data)) || !strings.Contains(note, "未接收图片内容") || strings.Contains(note, "path:") {
+		t.Fatalf("issue-page-only image on legacy runner: %q, files %v, err %v", note, refs, err)
+	}
+	for _, unsupported := range []repo.RunIssueAsset{assets[3], large} {
 		mixed := []repo.RunIssueAsset{assets[1], unsupported}
 		manifest, files, err := runnerIssueAssetInputs(mixed, false)
 		if err == nil || !strings.Contains(err.Error(), domain.RunnerVersionArtifactTransfer) || manifest != "" || files != nil {
