@@ -96,6 +96,14 @@ func TestWorkspaceStatusAndHandoffDetectDirtySubmodule(t *testing.T) {
 		if err != nil || (len(status) > 0) != dirty || (dirty && string(status) != " M child\x00") || WorkspaceHasRepoWork(t.Context(), checkout) != dirty {
 			t.Fatalf("dirty=%t status=%q err=%v", dirty, status, err)
 		}
+		inventory, err := PatchInventoryContext(t.Context(), checkout)
+		if err != nil || (len(inventory) > 0) != dirty || dirty && !strings.Contains(string(inventory), "M\tchild\t") {
+			t.Fatalf("dirty=%t handoff=%q err=%v", dirty, inventory, err)
+		}
+		recovery, err := DetectUndeliveredWorkContext(t.Context(), checkout)
+		if err != nil || (len(recovery.UncertainPaths) != 0) != dirty || dirty && recovery.UncertainPaths[0] != "child" {
+			t.Fatalf("dirty=%t recovery paths=%v err=%v", dirty, recovery.UncertainPaths, err)
+		}
 	}
 	check(false)
 	file := filepath.Join(checkout, "child", "README.md")

@@ -31,7 +31,7 @@ func (w *workspaceInspection) porcelainStatus() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	index, err := w.git(nil, "ls-files", "--stage", "-z")
+	dirty, err := w.dirtySubmodules()
 	if err != nil {
 		return nil, err
 	}
@@ -46,30 +46,43 @@ func (w *workspaceInspection) porcelainStatus() ([]byte, error) {
 		skipSource = record[0] == 'R' || record[0] == 'C' || record[1] == 'R' || record[1] == 'C'
 	}
 	var extra bytes.Buffer
+	for _, name := range dirty {
+		if record := records[name]; record != nil {
+			if record[1] == ' ' {
+				record[1] = 'M'
+			}
+		} else {
+			extra.WriteString(" M ")
+			extra.WriteString(name)
+			extra.WriteByte(0)
+		}
+	}
+	return append(status, extra.Bytes()...), nil
+}
+
+// Paths are relative to the parent checkout. Use the same exclusions as the
+// parent diff when building an inventory or checking terminal recovery.
+func (w *workspaceInspection) dirtySubmodules(excludes ...string) ([]string, error) {
+	index, err := w.git(nil, append([]string{"ls-files", "--stage", "-z", "--", "."}, excludes...)...)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
 	for entry := range bytes.SplitSeq(index, []byte{0}) {
 		meta, path, ok := bytes.Cut(entry, []byte{'\t'})
 		if !ok || !bytes.HasPrefix(meta, []byte("160000 ")) || !bytes.HasSuffix(meta, []byte(" 0")) {
 			continue
 		}
 		name := string(path)
-		if record := records[name]; record != nil && record[1] != ' ' {
-			continue
-		}
 		dirty, err := w.submoduleDirty(name)
 		if err != nil {
 			return nil, fmt.Errorf("inspect submodule %q: %w", name, err)
 		}
 		if dirty {
-			if record := records[name]; record != nil {
-				record[1] = 'M'
-			} else {
-				extra.WriteString(" M ")
-				extra.Write(path)
-				extra.WriteByte(0)
-			}
+			names = append(names, name)
 		}
 	}
-	return append(status, extra.Bytes()...), nil
+	return names, nil
 }
 
 func (w *workspaceInspection) submoduleDirty(path string) (bool, error) {
@@ -78,6 +91,13 @@ func (w *workspaceInspection) submoduleDirty(path string) (bool, error) {
 		return false, fmt.Errorf("invalid submodule path")
 	}
 	checkout := filepath.Join(w.checkout, rel)
+	entry, err := w.root.Lstat(checkout)
+	if os.IsNotExist(err) || err == nil && !entry.IsDir() {
+		return false, nil // Git reports deleted or replaced gitlinks in the parent diff.
+	}
+	if err != nil {
+		return false, err
+	}
 	record := filepath.Join(checkout, ".git")
 	info, err := w.root.Lstat(record)
 	if os.IsNotExist(err) {

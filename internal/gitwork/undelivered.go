@@ -24,7 +24,7 @@ type UndeliveredWork struct {
 	BaseCommit      string
 	BaseRef         string
 	Diff            []byte
-	// Paths whose working bytes require an external filter to compare.
+	// Paths with working content that the parent repository patch cannot preserve.
 	UncertainPaths []string
 }
 
@@ -79,7 +79,11 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 	if err != nil {
 		return UndeliveredWork{}, err
 	}
-	work.UncertainPaths = uncertain
+	submodules, err := inspection.dirtySubmodules(ExcludePathspecs...)
+	if err != nil {
+		return UndeliveredWork{}, err
+	}
+	work.UncertainPaths = append(uncertain, submodules...)
 	paths := append([]string{"."}, ExcludePathspecs...)
 	var indexPaths []string
 	for _, name := range filtered {

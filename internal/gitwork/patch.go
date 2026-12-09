@@ -168,10 +168,27 @@ func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(nameStatus)) == 0 && len(bytes.TrimSpace(numstat)) == 0 {
+	files := ParseNameStatusNumstat(nameStatus, numstat)
+	dirty, err := inspection.dirtySubmodules(ExcludePathspecs...)
+	if err != nil {
+		return nil, err
+	}
+	if len(dirty) > 0 {
+		listed := make(map[string]bool, len(files))
+		for _, file := range files {
+			listed[file.Path] = true
+		}
+		for _, path := range dirty {
+			if !listed[path] {
+				files = append(files, PatchFileSummary{Path: path, Status: "M"})
+			}
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	}
+	if len(files) == 0 {
 		return nil, nil
 	}
-	summary := []byte(RenderPatchInventory(ParseNameStatusNumstat(nameStatus, numstat)))
+	summary := []byte(RenderPatchInventory(files))
 	if len(bytes.TrimSpace(summary)) == 0 {
 		return nil, nil
 	}
