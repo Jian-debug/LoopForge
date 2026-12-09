@@ -695,6 +695,17 @@ exec sleep 30
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	e, id := checkpointFixture(t)
+	// The fake Chromium and Playwright executables above run on the host.
+	run, ok := e.repo.RunState(id)
+	if !ok {
+		t.Fatal("checkpoint run not found")
+	}
+	run.WorkflowSnapshot.SandboxSnapshot = &domain.RunnerSandboxSpec{
+		Profile: domain.SandboxProfile{ID: "test-native", Driver: domain.SandboxDriverNative},
+	}
+	if err := e.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		_, _ = runtime.HandleBrowser(context.Background(), id, domain.BrowserRequest{Operation: "stop"})
 		_ = e.releaseRunEnvironment(id, true)
