@@ -269,6 +269,13 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	if err := e.requireRunnerRepositoryCapabilities(ec.ExecutionRunnerID, repositories); err != nil {
 		return out, err
 	}
+	if ec.IssueID != "" && ec.ExecutionRunnerID != "" && !autoAssign {
+		if machine, ok := e.repo.Runner(ec.ExecutionRunnerID); ok {
+			if err := e.repo.CheckRunnerIssueAssets(ec, machine); err != nil {
+				return out, err
+			}
+		}
+	}
 	if err := e.requireRunnerExecutors(wf, ec); err != nil {
 		return out, err
 	}

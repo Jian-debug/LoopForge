@@ -2,6 +2,9 @@ package repo
 
 import (
 	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 
@@ -16,6 +19,53 @@ type RunIssueAsset struct {
 	Kind        string `gorm:"size:16"`
 	MediaType   string `gorm:"size:128"`
 	Data        []byte `gorm:"type:mediumblob"`
+}
+
+const MaxInlineIssueAssetBytes = 1 << 20
+
+var ErrIssueAssetTransferRequired = errors.New("执行机器不支持传输需求附件")
+
+func (a RunIssueAsset) CheckInline() error {
+	if !a.LegacyImage && len(a.Data) <= MaxInlineIssueAssetBytes && utf8.Valid(a.Data) &&
+		(a.Kind == IssueAttachmentKindMarkdown || a.Kind == IssueAttachmentKindHTML || strings.HasPrefix(a.MediaType, "text/") || a.MediaType == "application/json") {
+		return nil
+	}
+	return fmt.Errorf("%w %q，请升级 Runner 至 %s 或更高版本", ErrIssueAssetTransferRequired, a.Name, domain.RunnerVersionArtifactTransfer)
+}
+
+// CheckRunnerIssueAssets checks the prospective inputs at preflight. Child
+// LOOPs inherit their parent's frozen snapshot, even if the issue was edited.
+func (r *RunsRepo) CheckRunnerIssueAssets(ec domain.TelemetryContext, runner domain.Runner) error {
+	if ec.IssueID == "" || runner.ID == "" || runner.SupportsArtifactTransfer() {
+		return nil
+	}
+	return checkInlineIssueAssets(r.DB, ec.IssueID, ec.ParentRunID)
+}
+
+func checkInlineIssueAssets(tx *gorm.DB, issueID, frozenRunID string) error {
+	// Stream only the first budget+1 bytes. A larger value cannot be inlined.
+	var q *gorm.DB
+	if frozenRunID != "" {
+		q = tx.Raw(`SELECT name, legacy_image, kind, media_type, substr(data, 1, ?) AS data FROM run_issue_assets WHERE run_id = ?`, MaxInlineIssueAssetBytes+1, frozenRunID)
+	} else {
+		q = tx.Raw(`SELECT name, 1 AS legacy_image, '' AS kind, media_type, NULL AS data FROM issue_images WHERE issue_id = ?
+			UNION ALL SELECT name, 0, kind, media_type, substr(data, 1, ?) FROM issue_attachments WHERE issue_id = ?`, issueID, MaxInlineIssueAssetBytes+1, issueID)
+	}
+	rows, err := q.Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var asset RunIssueAsset
+		if err := rows.Scan(&asset.Name, &asset.LegacyImage, &asset.Kind, &asset.MediaType, &asset.Data); err != nil {
+			return err
+		}
+		if err := asset.CheckInline(); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 type runIssueAssetRow struct {

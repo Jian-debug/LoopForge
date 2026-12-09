@@ -444,6 +444,66 @@ func TestRunnerProjectSharing(t *testing.T) {
 	}
 }
 
+func TestIssueDispatchChecksAttachmentTransferBeforeStarting(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	f.e.ConfigureExecution("api", "api", time.Minute, false)
+	project := domain.Project{ID: "transfer-project", Name: "Assets", OwnerID: f.user.ID}
+	wf := domain.WorkflowDefinition{ID: "assets-flow", Name: "Assets", ProjectID: project.ID, SandboxProfileID: repo.DefaultSandboxProfileID,
+		Nodes: []domain.WorkflowNode{{ID: "accept", Name: "Accept", Type: "approval"}}}
+	machine := domain.Runner{ID: "legacy-machine", OS: "windows", Status: domain.RunnerStatusOnline, OwnerUserID: f.user.ID, RunnerVersion: "0.12.0"}
+	issue := domain.Issue{ID: "asset-issue", ProjectID: project.ID, Title: "Assets", Status: "todo", AssigneeUserID: f.user.ID, WorkflowID: wf.ID}
+	small := repo.IssueAttachment{ID: "brief", Name: "brief.md", Kind: repo.IssueAttachmentKindMarkdown, Data: []byte("brief")}
+	for _, err := range []error{f.s.PutProject(project), f.s.PutWorkflow(wf), f.s.PutRunner(machine),
+		f.s.SetRunnerSharedProjects(machine.ID, f.user.ID, []string{project.ID}), f.s.CreateIssueWithAssets(issue, nil, []repo.IssueAttachment{small})} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := map[string]any{"runnerId": machine.ID, "sandboxDriver": "local"}
+	path := "/api/issues/" + issue.ID + "/dispatch"
+	check := func(want string) {
+		t.Helper()
+		r := cvBRequest(t, f, http.MethodPost, path+"-preflight", body, true)
+		var pre engine.SOPRunPreflight
+		if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &pre) != nil || (want == "" && pre.Blocker != "") || !strings.Contains(pre.Blocker, want) {
+			t.Fatalf("preflight: %d %s", r.Code, r.Body)
+		}
+	}
+	check("")
+	// The inputs can change after a successful browser preflight.
+	photo := repo.IssueAttachment{ID: "photo", Name: "photo.png", Kind: repo.IssueAttachmentKindImage, Data: []byte("png")}
+	if _, err := f.s.AddIssueAttachments(issue.ID, []repo.IssueAttachment{photo}, 10, 1024); err != nil {
+		t.Fatal(err)
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, path, body, true); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), domain.RunnerVersionArtifactTransfer) {
+		t.Fatalf("dispatch with changed assets: %d %s", rec.Code, rec.Body)
+	}
+	check(domain.RunnerVersionArtifactTransfer)
+	if has, err := f.s.IssueHasTasks(issue.ID); err != nil || has {
+		t.Fatalf("reserved task: %t, %v", has, err)
+	}
+	if stored, _ := f.s.Issue(issue.ID); stored.Status != "todo" || stored.LatestTaskID != "" {
+		t.Fatalf("rejected issue: %+v", stored)
+	}
+
+	textOnly := issue
+	textOnly.ID = "legacy-text"
+	if err := f.s.CreateIssueWithAssets(textOnly, nil, []repo.IssueAttachment{small}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, "/api/issues/"+textOnly.ID+"/dispatch", body, true); rec.Code != http.StatusCreated {
+		t.Fatalf("legacy text: %d %s", rec.Code, rec.Body)
+	}
+	machine.RunnerVersion = domain.RunnerVersionArtifactTransfer
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if rec := cvBRequest(t, f, http.MethodPost, path, body, true); rec.Code != http.StatusCreated {
+		t.Fatalf("first dispatch after upgrade: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestIssueDispatchPinsWindowsRunnerAndSandbox(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	f.e.ConfigureExecution("api", "api", time.Minute, false)

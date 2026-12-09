@@ -105,6 +105,9 @@ func autoAssignRunnerCapabilities(runner domain.Runner, wf domain.WorkflowDefini
 }
 
 func (e *Engine) planAutoAssignCandidate(candidate *autoAssignCandidate, wf domain.WorkflowDefinition, ec domain.TelemetryContext, repositories []domain.RepositoryContext) error {
+	if err := e.repo.CheckRunnerIssueAssets(ec, candidate.runner); err != nil {
+		return err
+	}
 	if err := autoAssignRunnerCapabilities(candidate.runner, wf, ec, repositories); err != nil {
 		return err
 	}

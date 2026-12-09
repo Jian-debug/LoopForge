@@ -8,6 +8,49 @@ import (
 	"agentflow/internal/domain"
 )
 
+func TestRunAdmissionChecksFrozenIssueAssetsInTransaction(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	machine := domain.Runner{ID: "old", RunnerVersion: "0.12.0"}
+	issue := domain.Issue{ID: "late-assets", ProjectID: "platform", Title: "Changed assets"}
+	if err := s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateIssueWithAssets(issue, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "freeze", Status: "queued", ExecutionContext: domain.TelemetryContext{IssueID: issue.ID, ExecutionRunnerID: machine.ID}}
+	if err := s.CheckRunnerIssueAssets(run.ExecutionContext, machine); err != nil {
+		t.Fatal(err)
+	}
+	att := IssueAttachment{ID: "late", Name: "late.md", Kind: IssueAttachmentKindMarkdown, Data: bytes.Repeat([]byte("x"), MaxInlineIssueAssetBytes+1)}
+	if _, err := s.AddIssueAttachments(issue.ID, []IssueAttachment{att}, 2, 2<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(run); !errors.Is(err, ErrIssueAssetTransferRequired) {
+		t.Fatalf("run admission: %v", err)
+	}
+	if _, ok := s.RunState(run.ID); ok {
+		t.Fatal("failed admission persisted a run")
+	}
+	if assets, err := s.RunIssueAssets(run.ID); err != nil || len(assets) != 0 {
+		t.Fatalf("rolled back assets: %d, %v", len(assets), err)
+	}
+	machine.RunnerVersion = domain.RunnerVersionArtifactTransfer
+	if err := s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if assets, err := s.RunIssueAssets(run.ID); err != nil || len(assets) != 1 || !bytes.Equal(assets[0].Data, att.Data) {
+		t.Fatalf("frozen assets: %d, %v", len(assets), err)
+	}
+}
+
 func TestIssueAttachmentsLifecycleAndLimits(t *testing.T) {
 	store, err := OpenTest()
 	if err != nil {

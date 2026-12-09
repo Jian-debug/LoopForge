@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -114,11 +113,11 @@ func runnerIssueAssetInputs(assets []repo.RunIssueAsset, transfer bool) (string,
 		digest := sha256Hex(asset.Data)
 		if transfer {
 			files = append(files, domain.RunnerInputFile{Path: path, ArtifactID: artifactID, SHA256: digest})
-		} else if !asset.LegacyImage && len(asset.Data) <= maxArtifactBytes && utf8.Valid(asset.Data) &&
-			(asset.Kind == repo.IssueAttachmentKindMarkdown || asset.Kind == repo.IssueAttachmentKindHTML || strings.HasPrefix(asset.MediaType, "text/") || asset.MediaType == "application/json") {
-			files = append(files, domain.RunnerInputFile{Path: path, Content: string(asset.Data)})
 		} else {
-			return "", nil, fmt.Errorf("执行机器不支持传输需求附件 %q（%d 字节），请升级 Runner 至 %s 或更高版本", asset.Name, len(asset.Data), domain.RunnerVersionArtifactTransfer)
+			if err := asset.CheckInline(); err != nil {
+				return "", nil, err
+			}
+			files = append(files, domain.RunnerInputFile{Path: path, Content: string(asset.Data)})
 		}
 		writeIssueAssetManifest(&manifest, asset, path, digest)
 	}

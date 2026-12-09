@@ -285,6 +285,16 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		return domain.Task{}, err
 	}
 	project, workflowID, repositories := plan.project, plan.workflowID, plan.repositories
+	if id := plan.execution.ExecutionRunnerID; id != "" {
+		if machine, ok := d.repo.Runner(id); ok {
+			if err := d.repo.CheckRunnerIssueAssets(plan.execution, machine); err != nil {
+				if errors.Is(err, repo.ErrIssueAssetTransferRequired) {
+					return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
+				}
+				return domain.Task{}, err
+			}
+		}
+	}
 	scheduled := plan.execution.ScheduleJobID != ""
 	input, clarification := issueRunInput(issue, req.Clarification, locale.Language(req.Language))
 	// Assign workspace directories before building the prompt so the Agent
@@ -345,8 +355,10 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 正在创建或已经完成首次执行，请选择重新运行"}
 	}
+	var previousStatus, previousTaskID string
 	if req.WorkspaceRunID == "" {
 		if _, err := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+			previousStatus, previousTaskID = current.Status, current.LatestTaskID
 			current.LatestTaskID = stored.ID
 			current.Status = "in_progress"
 			return nil
@@ -370,6 +382,25 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	run, err := d.engine.StartWithRepositoriesContext(workflowID, input, repositories, exec)
 	if err != nil {
+		if errors.Is(err, repo.ErrIssueAssetTransferRequired) {
+			if req.WorkspaceRunID == "" {
+				if _, restoreErr := d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+					if current.LatestTaskID == task.ID {
+						current.LatestTaskID = previousTaskID
+						if current.Status == "in_progress" {
+							current.Status = previousStatus
+						}
+					}
+					return nil
+				}); restoreErr != nil {
+					return domain.Task{}, errors.Join(err, restoreErr)
+				}
+			}
+			if releaseErr := d.repo.ReleaseTaskReservation(task.ID); releaseErr != nil {
+				return domain.Task{}, errors.Join(err, releaseErr)
+			}
+			return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
+		}
 		if req.WorkspaceRunID != "" {
 			if releaseErr := d.repo.ReleaseTaskReservation(task.ID); releaseErr != nil {
 				return domain.Task{}, errors.Join(err, releaseErr)

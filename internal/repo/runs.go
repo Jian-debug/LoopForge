@@ -1281,6 +1281,18 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 		if err := r.freezeRunIssueAssets(tx, run); err != nil {
 			return fmt.Errorf("freeze run %s issue attachments: %w", run.ID, err)
 		}
+		ec := run.ExecutionContext
+		if !run.IsWorkspace() && ec.IssueID != "" && ec.ExecutionRunnerID != "" {
+			var machine runnerRow
+			if err := tx.Select("id", "runner_version").Where("id = ?", ec.ExecutionRunnerID).Find(&machine).Error; err != nil {
+				return err
+			}
+			if machine.ID != "" && !(domain.Runner{RunnerVersion: machine.RunnerVersion}).SupportsArtifactTransfer() {
+				if err := checkInlineIssueAssets(tx, ec.IssueID, run.ID); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	// Nodes: upsert every node of the run.
 	for id, node := range run.Nodes {
