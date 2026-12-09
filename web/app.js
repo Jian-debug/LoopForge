@@ -83,7 +83,7 @@ function bindPager(root){
 
 let apiInflight=0, toastTimer=null;
 async function api(path, options={}) {
-  const {silent, ...fetchOpts}=options;
+  const {silent, strictJSON, ...fetchOpts}=options;
   const bar=$('#globalProgress');
   if(!silent){
     apiInflight++;
@@ -96,10 +96,13 @@ async function api(path, options={}) {
       request.headers={'X-LoopForge-Language':window.lfLang(),...request.headers};
     }
     const res = await fetch(path, request);
-    const body = await res.json().catch(()=>({}));
+    const body = await res.json().catch(error=>{
+      if(strictJSON&&res.ok)throw error;
+      return {};
+    });
     if (!res.ok) {
-      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';
-      if(body.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
+      const err=new Error(body?.error || `HTTP ${res.status}`);err.code=body?.code||'';
+      if(body?.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
       throw err;
     }
     return body;
@@ -1011,6 +1014,7 @@ function shouldAutoSSORedirect({isGuest, hostname, bypassAutoAuth, authErr, logi
 async function boot(){
   state.data = {runs:[],issues:[],tasks:[],workflowMetrics:[],syncLogs:[],agents:[],workflows:[],projects:[],repositories:[],users:[],rules:[],skills:[],mcpServers:[],executors:[],sandboxes:[]};
   bind(); renderProjectSwitcher(); updateApprovalBadge();
+  if(typeof initHealthStatus==='function')initHealthStatus();
 
   // 1. 检查 URL 中是否有 SSO 回调的 code
   const urlParams = new URLSearchParams(window.location.search);

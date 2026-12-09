@@ -68,7 +68,7 @@ curl -H "Authorization: Bearer $AGENTFLOW_TOKEN" "$AGENTFLOW_URL/api/health"
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/health` | 健康检查，返回 `{"status":"ok","role":"api"}` |
+| `GET` | `/api/health` | 健康检查，返回 `status`、`role`、`pid`、`commit`、`startedAt`、`uptimeSeconds` |
 | `GET` | `/api/capabilities` | 列出公共 HTTP/MCP 操作清单 |
 | `GET` | `/api/bootstrap` | 一次获取 Studio 初始化目录和存储信息 |
 | `POST`, `DELETE` | `/mcp` | 无状态 MCP Streamable HTTP 入口 |
