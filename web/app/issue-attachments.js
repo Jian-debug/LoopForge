@@ -162,6 +162,9 @@ function ensureReqAssetPreviewModal() {
     if (e.target === modal || e.target.closest?.('[data-close-asset-preview]')) closeReqAssetPreview();
   });
   modal.addEventListener('close', () => {
+    // A native dialog can deliver its previous close event after reopening.
+    if (modal.open) return;
+    reqAssetPreviewVersion++;
     modal.classList.remove('open');
     const body = modal.querySelector('#reqAssetPreviewBody');
     if (body) body.replaceChildren();
@@ -172,9 +175,11 @@ function ensureReqAssetPreviewModal() {
 }
 
 let reqAssetPreviewEscBound = false;
+let reqAssetPreviewVersion = 0;
 function closeReqAssetPreview() {
   const modal = document.getElementById('reqAssetPreviewModal');
   if (!modal) return;
+  reqAssetPreviewVersion++;
   modal.classList.remove('open');
   if (typeof modal.close === 'function' && modal.open) {
     modal.close();
@@ -186,6 +191,8 @@ function closeReqAssetPreview() {
 async function openReqAssetPreview(item) {
   if (!item) return;
   const modal = ensureReqAssetPreviewModal();
+  const version = ++reqAssetPreviewVersion;
+  const current = () => version === reqAssetPreviewVersion;
   if (!reqAssetPreviewEscBound) {
     reqAssetPreviewEscBound = true;
     document.addEventListener('keydown', e => {
@@ -202,6 +209,9 @@ async function openReqAssetPreview(item) {
   modal.querySelector('#reqAssetPreviewSize').textContent = item.size ? formatAttachmentSize(item.size) : '';
   const tools = modal.querySelector('#reqAssetPreviewTools');
   const body = modal.querySelector('#reqAssetPreviewBody');
+  const showError = err => {
+    if (current()) body.innerHTML = `<div class="req-asset-error">${escapeHTML(err.message)}</div>`;
+  };
   tools.replaceChildren();
   body.replaceChildren();
   modal.classList.add('open');
@@ -263,7 +273,8 @@ async function openReqAssetPreview(item) {
     addDownloadTool();
     hydrateReqAssetIcons(tools);
 
-    const renderHtmlStage = async () => {
+    let renderVersion = 0;
+    const renderHtmlStage = async isCurrentView => {
       body.innerHTML = '<div class="req-asset-loading">正在加载 HTML 原型…</div>';
       if (mode === 'preview') {
         vpGroup.hidden = false;
@@ -279,12 +290,14 @@ async function openReqAssetPreview(item) {
           mountSandboxedHtmlFrame(frame, { url: item.previewUrl });
         } else {
           if (cachedSource === null) cachedSource = await resolveReqAssetText(item);
+          if (!isCurrentView()) return;
           mountSandboxedHtmlFrame(frame, { source: cachedSource });
         }
       } else {
         vpGroup.hidden = true;
         modeBtn.textContent = '交互预览';
         if (cachedSource === null) cachedSource = await resolveReqAssetText(item);
+        if (!isCurrentView()) return;
         const pre = document.createElement('pre');
         pre.className = 'req-asset-code';
         const code = document.createElement('code');
@@ -294,6 +307,11 @@ async function openReqAssetPreview(item) {
       }
     };
 
+    const updateHtmlStage = () => {
+      const view = ++renderVersion;
+      const isCurrentView = () => current() && view === renderVersion;
+      renderHtmlStage(isCurrentView).catch(err => { if (isCurrentView()) showError(err); });
+    };
     vpGroup.querySelectorAll('[data-vp]').forEach(btn => {
       btn.onclick = () => {
         viewport = btn.dataset.vp;
@@ -304,16 +322,17 @@ async function openReqAssetPreview(item) {
     });
     modeBtn.onclick = () => {
       mode = mode === 'preview' ? 'source' : 'preview';
-      renderHtmlStage().catch(err => { body.innerHTML = `<div class="req-asset-error">${escapeHTML(err.message)}</div>`; });
+      updateHtmlStage();
     };
     copyBtn.onclick = async () => {
       try {
         if (cachedSource === null) cachedSource = await resolveReqAssetText(item);
+        if (!current()) return;
         await navigator.clipboard.writeText(cachedSource);
         toast('已复制 HTML 源码', 'ok');
       } catch (err) { toast('复制失败：' + (err?.message || ''), 'err'); }
     };
-    renderHtmlStage().catch(err => { body.innerHTML = `<div class="req-asset-error">${escapeHTML(err.message)}</div>`; });
+    updateHtmlStage();
     return;
   }
 
@@ -334,8 +353,9 @@ async function openReqAssetPreview(item) {
     body.innerHTML = '<div class="req-asset-loading">正在加载 Markdown…</div>';
     try {
       text = await resolveReqAssetText(item);
+      if (!current()) return;
     } catch (err) {
-      body.innerHTML = `<div class="req-asset-error">${escapeHTML(err.message)}</div>`;
+      showError(err);
       return;
     }
     const renderMdStage = () => {
@@ -371,6 +391,7 @@ async function openReqAssetPreview(item) {
   body.innerHTML = '<div class="req-asset-loading">正在加载文件内容…</div>';
   try {
     const text = await resolveReqAssetText(item);
+    if (!current()) return;
     const pre = document.createElement('pre');
     pre.className = 'req-asset-code';
     const code = document.createElement('code');
@@ -378,7 +399,7 @@ async function openReqAssetPreview(item) {
     pre.appendChild(code);
     body.replaceChildren(pre);
   } catch (err) {
-    body.innerHTML = `<div class="req-asset-error">${escapeHTML(err.message)}</div>`;
+    showError(err);
   }
 }
 

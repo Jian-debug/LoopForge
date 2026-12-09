@@ -178,6 +178,37 @@ test('issue activity falls back to the frozen skip when run events are omitted',
   assert.match(labels[1], /已有跳过事件/);
 });
 
+test('late attachment reads cannot replace the next preview or its mode', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  const body = () => app.document.querySelector('#reqAssetPreviewBody');
+  for (const kind of ['markdown', 'file', 'html']) {
+    for (const fails of [false, true]) {
+      let resolve, reject;
+      const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
+      app.window.delayedItem = { kind, name: 'old', file: { text: () => pending } };
+      const previous = app.evaluate('openReqAssetPreview(window.delayedItem)');
+      app.evaluate("closeReqAssetPreview(); openReqAssetPreview({kind:'image',name:'new.png',url:'/new.png', downloadUrl:'/new.png'})");
+      if (fails) reject(new Error('old error')); else resolve('old content');
+      await previous;
+      await settle();
+      assert.equal(body().querySelector('img')?.getAttribute('alt'), 'new.png', kind);
+      assert.equal(app.document.querySelector('#reqAssetPreviewTitle').textContent, 'new.png');
+      assert.equal(app.document.querySelector('#reqAssetPreviewTools a[download]').download, 'new.png');
+    }
+  }
+  let finish;
+  app.window.delayedItem = { kind: 'html', name: 'prototype', previewUrl: '/preview', file: { text: () => new Promise(r => { finish = r; }) } };
+  await app.evaluate('openReqAssetPreview(window.delayedItem)');
+  const toggle = [...app.document.querySelectorAll('#reqAssetPreviewTools button')].find(b => b.textContent === '查看源码');
+  toggle.click();
+  toggle.click();
+  finish('old source');
+  await settle();
+  assert.ok(body().querySelector('iframe'));
+  assert.equal(body().querySelector('pre'), null);
+});
+
 // The attachment preview and HTML prototype modals open from inside the issue
 // drawer, so their stacking must sit above .drawer (z-index:2000); otherwise
 // the drawer covers the modal and the editor cannot be focused (see the
