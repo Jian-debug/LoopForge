@@ -85,6 +85,60 @@ func TestBindPoolRunnerDiscardsLocalSandbox(t *testing.T) {
 	}
 }
 
+func TestCloudPoolBindsFrozenAttachmentsToCompatibleRunner(t *testing.T) {
+	for _, previous := range []string{"", "offline", "downgraded"} {
+		t.Run("previous-"+previous, func(t *testing.T) {
+			e, s := retryEngine(t)
+			e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "asset-pool", Projects: []string{"*"}, Required: true})
+			start := domain.Runner{ID: previous, Name: previous, Status: domain.RunnerStatusOnline, RunnerVersion: "0.13.0", Labels: []string{"asset-pool"}}
+			if previous != "" {
+				if err := s.PutRunner(start); err != nil {
+					t.Fatal(err)
+				}
+			}
+			issue := domain.Issue{ID: "asset-pool-issue", Title: "Pool", ProjectID: "platform"}
+			photo := repo.IssueAttachment{ID: "photo", Name: "photo.png", Kind: repo.IssueAttachmentKindImage, Data: []byte("image bytes")}
+			if err := s.CreateIssueWithAssets(issue, nil, []repo.IssueAttachment{photo}); err != nil {
+				t.Fatal(err)
+			}
+			ec := domain.TelemetryContext{ProjectID: issue.ProjectID, IssueID: issue.ID, ExecutionPool: domain.ExecutionModeCloud, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: previous}
+			run := domain.Run{ID: "cloud-asset", Status: "running", ExecutionContext: ec, Nodes: map[string]*domain.NodeRun{"work": {NodeID: "work", Status: "running"}}}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DeleteIssueAttachment(issue.ID, photo.ID); err != nil {
+				t.Fatal(err)
+			}
+			if previous != "" {
+				if previous == "offline" {
+					start.Status = domain.RunnerStatusOffline
+				} else {
+					start.RunnerVersion = "0.12.0"
+				}
+				if err := s.PutRunner(start); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, m := range []domain.Runner{
+				{ID: "older", RunnerVersion: "0.12.0", Status: domain.RunnerStatusOnline, Labels: start.Labels},
+				{ID: "compatible", RunnerVersion: "0.13.0", Status: domain.RunnerStatusOnline, Labels: start.Labels},
+			} {
+				if err := s.PutRunner(m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bound, err := e.bindPoolRunner(t.Context(), run, "work")
+			if err != nil || bound.ExecutionContext.ExecutionRunnerID != "compatible" {
+				t.Fatalf("bound %s, err %v", bound.ExecutionContext.ExecutionRunnerID, err)
+			}
+			got, err := s.RunIssueAsset(run.ID, photo.ID, false)
+			if err != nil || string(got.Data) != string(photo.Data) {
+				t.Fatalf("frozen photo: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestBindPoolRunnerWaitsForOriginalWorkspace(t *testing.T) {
 	t.Parallel()
 	for _, shared := range []bool{false, true} {

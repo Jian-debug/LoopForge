@@ -384,7 +384,9 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 		executionContext.WorkspaceRunID = ""
 	}
 	if executionContext.ExecutionRunnerID == "" && !executionContext.ExecutionPinned {
-		if runner, ok := e.cloudPoolRunner(executionContext.ProjectID); ok {
+		if runner, ok := e.cloudPoolRunner(executionContext.ProjectID, func(r domain.Runner) bool {
+			return e.repo.CheckRunnerIssueAssets(*executionContext, r) == nil
+		}); ok {
 			executionContext.ExecutionRunnerID = runner.ID
 			executionContext.ExecutionPool = domain.ExecutionModeCloud
 		} else if e.cloudPoolRequired(executionContext.ProjectID) {

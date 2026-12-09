@@ -51,14 +51,14 @@ func ParseCloudRunnerProjects(raw string) []string {
 // cloudPoolRunner picks an online pool runner for a new run of projectID.
 // It reports false when the pool is off for the project or has no runner
 // able to execute a run end to end; the run then executes on this host.
-func (e *Engine) cloudPoolRunner(projectID string) (domain.Runner, bool) {
+func (e *Engine) cloudPoolRunner(projectID string, allowed ...func(domain.Runner) bool) (domain.Runner, bool) {
 	e.mu.Lock()
 	pool := e.cloudPool
 	e.mu.Unlock()
 	if !pool.serves(projectID) {
 		return domain.Runner{}, false
 	}
-	return e.pickPoolRunner(pool.Label)
+	return e.pickPoolRunner(pool.Label, allowed...)
 }
 
 // ConversationCloudRunner allocates once. Later turns use the conversation's
@@ -237,7 +237,10 @@ func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID stri
 	if previous != "" && !convert {
 		runner, ok := e.repo.Runner(previous)
 		if ok && runner.Status == domain.RunnerStatusOnline {
-			return run, nil
+			err := e.repo.CheckQueuedRunnerIssueAssets(run, runner)
+			if err == nil || (hasCodeWorkspace(run) && hasWorkspaceProgress(run, nodeID)) {
+				return run, err
+			}
 		}
 		// The checkout lives only on that machine: nodes do not push
 		// intermediate commits, so another machine would continue without
@@ -255,27 +258,39 @@ func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID stri
 		return run, errors.New("云端执行池未配置，无法为该运行分配执行机器")
 	}
 	deadline := time.Now().Add(poolBindWait)
-	var compatible func(domain.Runner) bool
-	if snapshot := run.WorkflowSnapshot.SandboxSnapshot; run.WorkflowSnapshot.AutoSelectSandbox && snapshot != nil && snapshot.Profile.Driver != domain.SandboxDriverDocker {
-		repositories := run.RepositoryContexts()
-		compatible = func(runner domain.Runner) bool {
-			return sopNativeRunnerSupports(runner, snapshot.Profile.Driver, run.WorkflowSnapshot, repositories)
+	repositories := run.RepositoryContexts()
+	var assetErr error
+	compatible := func(runner domain.Runner) bool {
+		if err := e.repo.CheckQueuedRunnerIssueAssets(run, runner); err != nil {
+			assetErr = err
+			return false
 		}
+		snapshot := run.WorkflowSnapshot.SandboxSnapshot
+		return !run.WorkflowSnapshot.AutoSelectSandbox || snapshot == nil || snapshot.Profile.Driver == domain.SandboxDriverDocker ||
+			sopNativeRunnerSupports(runner, snapshot.Profile.Driver, run.WorkflowSnapshot, repositories)
 	}
 	var runner domain.Runner
-	announced := false
+	lastWait := ""
 	for {
 		var ok bool
+		assetErr = nil
 		if runner, ok = e.pickPoolRunner(label, compatible); ok {
 			break
 		}
+		wait := fmt.Sprintf("云端执行池（%s）暂无兼容的在线执行机器，最多等待 %d 分钟", label, int(poolBindWait/time.Minute))
+		if assetErr != nil {
+			wait += "：" + assetErr.Error()
+		}
 		if time.Now().After(deadline) {
+			if assetErr != nil {
+				return run, fmt.Errorf("云端执行池（%s）等待兼容的执行机器超时：%w", label, assetErr)
+			}
 			return run, fmt.Errorf("云端执行池（%s）在 %d 分钟内没有在线的执行机器，请确认执行机器已启动并在线后重试", label, int(poolBindWait/time.Minute))
 		}
-		if !announced {
-			announced = true
+		if lastWait != wait {
+			lastWait = wait
 			e.updateRun(run.ID, func(c *domain.Run) {
-				e.event(c, nodeID, "execution.waiting", fmt.Sprintf("云端执行池（%s）暂无在线的执行机器，最多等待 %d 分钟", label, int(poolBindWait/time.Minute)))
+				e.event(c, nodeID, "execution.waiting", wait)
 			})
 		}
 		select {
@@ -329,6 +344,9 @@ func (e *Engine) waitForBoundPoolRunner(ctx context.Context, run domain.Run, nod
 			return run, fmt.Errorf("执行机器 %s 在 %d 分钟内未恢复在线，工作区和之前节点的代码改动仍保留在原机器上；请等该机器恢复后重试，或从头重跑", name, int(poolBindWait/time.Minute))
 		}
 		if runner, ok := e.repo.Runner(run.ExecutionContext.ExecutionRunnerID); ok && runner.Status == domain.RunnerStatusOnline {
+			if err := e.repo.CheckQueuedRunnerIssueAssets(run, runner); err != nil {
+				return run, err
+			}
 			e.updateRun(run.ID, func(c *domain.Run) {
 				e.event(c, nodeID, "execution.resumed", fmt.Sprintf("执行机器 %s 已恢复在线，继续使用原工作区", name))
 			})
