@@ -180,6 +180,47 @@ test('a failed upload added while starting a LOOP stops the start', async (t) =>
   assert.equal(dispatch.disabled, false);
 });
 
+test('new issue save explicitly rejects attachments added after POST starts', async t => {
+  const app = await loadApp({ lang: 'en' });
+  t.after(app.close);
+  let finish;
+  app.router.post('/api/issues', () => new Promise(resolve => { finish = resolve; }));
+  app.evaluate("state.projectFilter='project-1';openIssue()");
+  const form = app.document.querySelector('#issueForm');
+  form.elements.title.value = 'Attachment race';
+  form.querySelector('[name="syncTarget"][value="local"]').checked = true;
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(typeof finish, 'function');
+  await app.evaluate("addIssueEditFiles([new File(['late'], 'late.txt')])");
+  assert.match(app.document.querySelector('#toastContainer').textContent, /attachment was not added/i);
+  assert.equal(app.evaluate('issueEditAttachmentsState.items.length'), 0);
+  finish({ ...issue, id: 'new-issue' });
+  await settle(3);
+  assert.ok(!app.document.querySelector('#issueModal').classList.contains('open'));
+});
+
+test('ordinary save keeps the editor open when an outstanding attachment upload fails', async t => {
+  const app = await loadApp();
+  t.after(app.close);
+  let finish, saves = 0;
+  app.router.get('/api/issues/edit-detail/attachments', []);
+  app.router.post('/api/issues/edit-detail/attachments', () => new Promise(resolve => { finish = resolve; }));
+  app.router.put('/api/issues', () => { saves++; return issue; });
+  app.evaluate(`state.projectFilter='project-1';state.data.issues=[${JSON.stringify(issue)}];openIssue(state.data.issues[0]);void addIssueEditFiles([new File(['spec'], 'spec.md')])`);
+  await settle(2);
+  const form = app.document.querySelector('#issueForm');
+  form.dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await settle(2);
+  assert.equal(saves, 0);
+  finish({ status: 500, body: { error: 'attachment upload failed' } });
+  await settle(3);
+  assert.equal(saves, 0);
+  assert.ok(app.document.querySelector('#issueModal').classList.contains('open'));
+  assert.match(app.document.querySelector('#toastContainer').textContent, /attachment upload failed/);
+  assert.equal(form.querySelector('button[type="submit"]').disabled, false);
+});
+
 test('saving an edit started from the detail drawer reopens that drawer on its tab', async (t) => {
   const app = await loadApp();
   t.after(app.close);

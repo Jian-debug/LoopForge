@@ -883,6 +883,7 @@ function renderIssueEditAttachments(){
   const edit=issueEditAttachmentsState;
   renderReqAttachmentTray(list,edit.items,{
     onRemove:async index=>{
+      if(edit.saving)return toast(lfT('正在保存，请稍后再移除附件。','Saving. Try removing the attachment after saving.'));
       const item=edit.items[index];
       if(!item)return;
       if(item.isPending){
@@ -931,6 +932,7 @@ function mapServerIssueAttachment(issueId,att){
 }
 async function addIssueEditFiles(files){
   const edit=issueEditAttachmentsState;
+  if(edit.saving)return toast(lfT('正在保存，附件未添加。请在保存完成后重新添加。','Saving. The attachment was not added. Add it again after saving.'));
   const {accepted,error}=validateReqAttachmentAddition(edit.items,files);
   if(error)toast(error,'err');
   if(!accepted.length)return;
@@ -1247,10 +1249,15 @@ async function saveIssue(e){
   e.preventDefault();
   const button=e.currentTarget.querySelector('button[type="submit"]');
   const edit=issueEditAttachmentsState;
+  if(edit.saving||edit.dispatching)return;
+  edit.saving=true;
   try{
     button.disabled=true;
     button.textContent='正在保存…';
-    const saved=await persistIssue(issueFromForm());
+    const draft=issueFromForm();
+    if(!await settleIssueAttachmentUploads(edit.issueId,issueAttachmentUploadFailures(edit.issueId)))return;
+    if(edit!==issueEditAttachmentsState)return;
+    const saved=await persistIssue(draft);
     if(edit!==issueEditAttachmentsState)return;
     resetIssueEditAttachments();
     state.selectedIssue=saved.id;
@@ -1258,12 +1265,14 @@ async function saveIssue(e){
     renderIssues();
     if(!returnFromIssueEdit(saved.id,true))toast('需求已保存');
   }catch(err){toast(err.message)}
-  finally{button.disabled=false;button.textContent='保存'}
+  finally{edit.saving=false;button.disabled=false;button.textContent='保存'}
 }
 async function dispatchIssue(){
   const button=$('#dispatchIssue'),form=$('#issueForm');
-  if(button.disabled)return;
+  const edit=issueEditAttachmentsState;
+  if(button.disabled||edit.saving)return;
   button.disabled=true;
+  edit.dispatching=true;
   try{
     const draft=issueFromForm(),blocked=issueExecutionBlocked(draft);
     if(blocked)return toast(blocked);
@@ -1272,7 +1281,12 @@ async function dispatchIssue(){
     const onWait=()=>{button.textContent=lfT('正在上传附件…','Uploading attachments…')};
     if(!await settleIssueAttachmentUploads(uploadIssueId,failedBefore,onWait))return;
     button.textContent=lfT('正在保存…','Saving…');
-    const issue=await persistIssue(draft);
+    if(edit!==issueEditAttachmentsState)return;
+    edit.saving=true;
+    let issue;
+    try{issue=await persistIssue(draft)}finally{edit.saving=false}
+    if(edit!==issueEditAttachmentsState)return;
+    edit.issueId=issue.id;
     form.elements.id.value=issue.id;
     const workflowId=issue.workflowId||defaultSOPForIssue(issue);
     const rerun=(state.data.tasks||[]).some(task=>task.issueId===issue.id&&task.workflowId===workflowId);
@@ -1282,6 +1296,7 @@ async function dispatchIssue(){
     if(await dispatchIssueById(issue.id,rerun,workflowId,{failedBefore,onWait}))$('#issueModal').classList.remove('open');
   }catch(error){toast(error.message)}
   finally{
+    edit.dispatching=false;
     button.disabled=false;
     button.textContent=lfT('启动 LOOP','Start LOOP');
   }
