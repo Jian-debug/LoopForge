@@ -3,19 +3,22 @@ package gitwork
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
 type workspaceInspection struct {
-	ctx      context.Context
-	root     *os.Root
-	checkout string
-	metadata checkoutMetadata
+	ctx        context.Context
+	root       *os.Root
+	checkout   string
+	metadata   checkoutMetadata
+	eolOptions []string
 }
 
 func openWorkspaceInspection(ctx context.Context, dir string) (*workspaceInspection, error) {
@@ -92,27 +95,29 @@ func (w *workspaceInspection) localGit(commitIndex bool, input io.Reader, args .
 		commonDir = filepath.Join(w.root.Name(), w.metadata.common)
 	}
 	opts := []string{"-c", "safe.directory=", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}
-	cmd := checkoutCommand(ctx, worktree, gitDir, append(opts, args...)...)
-	// Start from the same executable-option overrides as checkout discovery.
-	// Exclude inherited overrides for the index, object store, and Git config.
-	cmd.Env = []string{
+	env := []string{
 		"PATH=" + os.Getenv("PATH"), "LC_ALL=C",
 		"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
 		"GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1",
 		"GIT_COMMON_DIR=" + commonDir,
 	}
 	if commitIndex {
-		// Use the native user's Git configuration for EOL and clean filters.
-		// Keep the pinned index location, hook overrides and isolated process
-		// environment. Do not inherit task credentials or Git command overrides.
-		for _, key := range []string{"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "SystemRoot", "TMP", "TEMP", "TMPDIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM"} {
-			if value, ok := os.LookupEnv(key); ok {
-				cmd.Env = append(cmd.Env, key+"="+value)
-			}
-		}
+		env = nativeWorkspaceGitEnv(env)
 	} else {
-		cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1")
+		if args[0] == "diff" || args[0] == "status" || args[0] == "add" {
+			if w.eolOptions == nil {
+				options, err := workspaceEOLOptions(ctx, worktree, gitDir, env)
+				if err != nil {
+					return nil, err
+				}
+				w.eolOptions = options
+			}
+			opts = append(opts, w.eolOptions...)
+		}
+		env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1")
 	}
+	cmd := checkoutCommand(ctx, worktree, gitDir, append(opts, args...)...)
+	cmd.Env = env
 	cmd.Stdin = input
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
@@ -122,6 +127,34 @@ func (w *workspaceInspection) localGit(commitIndex bool, input io.Reader, args .
 		return out, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+func nativeWorkspaceGitEnv(env []string) []string {
+	for _, key := range []string{"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "SystemRoot", "TMP", "TEMP", "TMPDIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
+// Read only Git's scalar line-ending policy. The inspection itself keeps
+// credential helpers, hooks and executable conversion drivers isolated.
+func workspaceEOLOptions(ctx context.Context, worktree, gitDir string, env []string) ([]string, error) {
+	cmd := checkoutCommand(ctx, worktree, gitDir, "config", "--null", "--get-regexp", `^core\.(autocrlf|eol|safecrlf)$`)
+	cmd.Env = nativeWorkspaceGitEnv(env)
+	raw, err := cmd.Output()
+	var exit *exec.ExitError
+	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+		return nil, fmt.Errorf("read Git line-ending policy: %w", err)
+	}
+	options := []string{}
+	for _, entry := range strings.Split(string(raw), "\x00") {
+		if key, value, ok := strings.Cut(entry, "\n"); ok {
+			options = append(options, "-c", key+"="+value)
+		}
+	}
+	return options, nil
 }
 
 func WorkspaceHasRepoWork(ctx context.Context, dir string) bool {
