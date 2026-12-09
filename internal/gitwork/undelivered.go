@@ -135,7 +135,7 @@ func DetectUndeliveredWorkContext(ctx context.Context, workspace string) (Undeli
 func (w *workspaceInspection) recoveryFilteredPaths(base string) (filtered, uncertain []string, err error) {
 	changed := make(map[string]bool)
 	for _, cached := range []bool{true, false} {
-		args := []string{"diff", "--name-only", "--no-renames", "-z"}
+		args := []string{"diff", "--name-status", "--no-renames", "-z"}
 		if cached {
 			args = append(args, "--cached", "--ita-invisible-in-index", base)
 		}
@@ -144,10 +144,16 @@ func (w *workspaceInspection) recoveryFilteredPaths(base string) (filtered, unce
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, path := range strings.Split(string(raw), "\x00") {
-			if path != "" {
-				changed[path] = !cached
+		entries := strings.Split(string(raw), "\x00")
+		for i := 0; i+1 < len(entries); i += 2 {
+			status, path := entries[i], entries[i+1]
+			// A working-tree deletion has no bytes to convert. Archive
+			// the actual deletion even if the index contains earlier edits.
+			if !cached && status == "D" {
+				delete(changed, path)
+				continue
 			}
+			changed[path] = !cached
 		}
 	}
 	if len(changed) == 0 {

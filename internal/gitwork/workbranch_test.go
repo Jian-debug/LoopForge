@@ -191,6 +191,25 @@ func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
 	if got := workBranchGit(t, fresh, "show", ":notes.trim"); got != "real filtered edit" {
 		t.Fatalf("recovered filtered file = %q", got)
 	}
+	// Remove the filtered file in a clean clone: the deletion itself
+	// is fully recoverable even with an external clean driver.
+	workBranchGit(t, fresh, "reset", "--hard", "HEAD")
+	if err := os.Remove(filepath.Join(fresh, "notes.trim")); err != nil {
+		t.Fatal(err)
+	}
+	deletion, err := DetectUndeliveredWork(fresh)
+	if err != nil || len(deletion.UncertainPaths) != 0 || len(deletion.Files) != 1 || deletion.Files[0].Status != "D" {
+		t.Fatalf("filtered deletion: %+v, %v", deletion, err)
+	}
+	workBranchGit(t, fresh, "checkout", "HEAD", "--", "notes.trim")
+	cmd = exec.Command("git", "-C", fresh, "apply", "--index", "-")
+	cmd.Stdin = strings.NewReader(string(deletion.Diff))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("apply deletion patch: %s %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(fresh, "notes.trim")); !os.IsNotExist(err) {
+		t.Fatalf("filtered file remained: %v", err)
+	}
 }
 
 func TestExistingWorkBranchPushAndPull(t *testing.T) {
