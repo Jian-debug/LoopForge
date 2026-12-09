@@ -123,6 +123,34 @@ func TestArchiveUndeliveredWorkKeepsDiffAndWarns(t *testing.T) {
 	}
 }
 
+func TestArchiveUndeliveredWorkExplainsPartialFilteredRecovery(t *testing.T) {
+	e, s := newRecoveryEngine(t)
+	workspace := t.TempDir()
+	dir := undeliveredCheckout(t, workspace, "app")
+	for name, contents := range map[string]string{".gitattributes": "*.fmt filter=tidy\n", "notes.fmt": "committed\n", "plain.txt": "ordinary\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	undeliveredGit(t, dir, "add", ".")
+	undeliveredGit(t, dir, "commit", "-m", "unpublished")
+	if err := os.WriteFile(filepath.Join(dir, "notes.fmt"), []byte("later working edit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := putUndeliveredRun(t, e, s.PutRun, domain.RepositoryContext{RepositoryID: "app", Name: "app", WorkspaceDir: "app", CloneURL: "https://example.com/app.git"})
+	e.archiveUndeliveredWork(run, workspace)
+	got, ok := s.Run(run.ID)
+	if !ok || len(got.Artifacts) != 1 || !strings.Contains(got.Artifacts[0].Content, "+committed") || strings.Contains(got.Artifacts[0].Content, "later working edit") {
+		t.Fatalf("missing canonical recovery patch")
+	}
+	for _, ev := range got.Events {
+		if ev.Type == domain.RunEventUndeliveredChanges && strings.Contains(ev.Message, "未暂存") && strings.Contains(ev.Message, "notes.fmt") && !strings.Contains(ev.Message, "完整 diff") {
+			return
+		}
+	}
+	t.Fatal("run did not identify the omitted unstaged filtered path")
+}
+
 func TestArchiveUndeliveredWorkSilentWhenDelivered(t *testing.T) {
 	t.Parallel()
 	e, s := newRecoveryEngine(t)

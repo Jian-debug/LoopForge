@@ -122,6 +122,7 @@ func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
 	remote, checkout := workBranchFixture(t)
 	workBranchGit(t, checkout, "config", "--global", "core.autocrlf", "true")
 	workBranchGit(t, checkout, "config", "--global", "filter.tidy.clean", "git stripspace")
+	workBranchGit(t, checkout, "config", "--global", "filter.tidy.smudge", "git stripspace")
 	workBranchGit(t, checkout, "config", "--global", "filter.tidy.required", "true")
 	ignore := filepath.Join(t.TempDir(), "ignore")
 	if err := os.WriteFile(ignore, []byte("local.tmp\n"), 0600); err != nil {
@@ -171,6 +172,25 @@ func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+	workBranchGit(t, checkout, "add", "notes.trim", "lines.txt")
+	workBranchGit(t, checkout, "commit", "-qm", "local delivery")
+	if err := os.WriteFile(path, []byte("additional unstaged bytes  \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, err := DetectUndeliveredWork(checkout)
+	if err != nil || work.UnpushedCommits != 1 || !slices.Equal(work.UncertainPaths, []string{"notes.trim"}) || !strings.Contains(string(work.Diff), "+real filtered edit\n") || !strings.Contains(string(work.Diff), "+ordinary edit") || strings.Contains(string(work.Diff), "additional unstaged bytes") {
+		t.Fatalf("lost committed recovery data: %+v, %v", work, err)
+	}
+	fresh := t.TempDir()
+	workBranchGit(t, fresh, "clone", "-q", "--branch", "feature/existing", remote, ".")
+	cmd := exec.Command("git", "-C", fresh, "apply", "--index", "-")
+	cmd.Stdin = strings.NewReader(string(work.Diff))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("apply recovery patch: %s %v", out, err)
+	}
+	if got := workBranchGit(t, fresh, "show", ":notes.trim"); got != "real filtered edit" {
+		t.Fatalf("recovered filtered file = %q", got)
+	}
 }
 
 func TestExistingWorkBranchPushAndPull(t *testing.T) {
