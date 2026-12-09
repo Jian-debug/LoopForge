@@ -234,7 +234,7 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		return
 	}
 
-	browseCtx := c.Request.Context()
+	browseCtx := gitwork.WithWorkspaceCheckoutRoot(c.Request.Context(), root)
 	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath(), c.Query("base")), Ref: c.Query("ref")}
 	if read.IsFileOperation() {
 		release := h.acquireWorkspaceFileSlot(c, owner.ID)

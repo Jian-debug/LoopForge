@@ -13,6 +13,38 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func TestReadRunnerWorkspaceBrowsesLinkedCheckout(t *testing.T) {
+	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}
+	req := domain.RunnerWorkspaceRequest{RunID: "linked-run", WorkspaceLayout: domain.RunnerWorkspaceLayoutShared,
+		Repositories: []domain.RepositoryContext{{WorkspaceDir: "linked"}}}
+	root, err := d.runnerWorkspaceRoot(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(root, "main")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, "notes.txt"), []byte("before\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cvRGit(t, main, "init", "-q")
+	cvRGit(t, main, "add", "notes.txt")
+	cvRGit(t, main, "-c", "user.name=qa", "-c", "user.email=qa@example.test", "commit", "-qm", "initial")
+	cvRGit(t, main, "worktree", "add", "--detach", filepath.Join(root, "linked"))
+	if err := os.WriteFile(filepath.Join(root, "linked", "notes.txt"), []byte("after\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req.Path = "linked/notes.txt"
+	for op, want := range map[string]string{domain.RunnerWorkspaceOperationInfo: req.Path, domain.RunnerWorkspaceOperationDiff: "+after"} {
+		req.Operation = op
+		res := d.readRunnerWorkspace(t.Context(), req)
+		if res.Error != "" || !strings.Contains(string(res.Payload), want) {
+			t.Fatalf("%s: %s %s", op, res.Error, res.Payload)
+		}
+	}
+}
+
 func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "runs", "run-safe", "workspace")
