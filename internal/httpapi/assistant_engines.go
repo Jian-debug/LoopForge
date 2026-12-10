@@ -353,7 +353,6 @@ func assistantScheduledModel(id string, catalog assistantModelCatalog) string {
 
 type assistantModelDiscovery struct {
 	models                []assistantDiscoveredModel
-	cursorPending         bool
 	enterpriseUnavailable bool
 }
 
@@ -368,13 +367,6 @@ func assistantDiscoveredModelsFor(ctx context.Context, user domain.User, engine 
 			protocol = runtime.AgentCLIProtocolMessages
 		}
 		result.models, result.enterpriseUnavailable = cachedAssistantEngineDiscovery(ctx, engine, protocol, key, baseURL)
-	}
-	if engine == runtime.AgentCLICursor && key != "" && !user.AgentCLICredentials[engine].ModelsCustomized {
-		fresh, pending := cachedCursorModels(key)
-		if len(fresh) > 0 {
-			result.models = fresh
-		}
-		result.cursorPending = pending
 	}
 	return result
 }
@@ -401,14 +393,12 @@ func assistantUsesBuiltinModels(user domain.User, engine string) bool {
 
 // assistantModelsForEngine returns unprefixed IDs for the single-CLI picker.
 // The combined catalog prefixes those same IDs to identify their executor.
-func assistantModelsForEngine(ctx context.Context, user domain.User, engine string, runnerLogin bool) ([]assistantModel, bool) {
+func assistantModelsForEngine(ctx context.Context, user domain.User, engine string, runnerLogin bool) []assistantModel {
 	var listed []assistantDiscoveredModel
-	var pending bool
 	if runnerLogin {
 		listed = assistantSavedModels(user, engine)
 	} else {
-		discovery := assistantDiscoveredModelsFor(ctx, user, engine)
-		listed, pending = discovery.models, discovery.cursorPending
+		listed = assistantDiscoveredModelsFor(ctx, user, engine).models
 	}
 	if len(listed) == 0 && (runnerLogin || assistantUsesBuiltinModels(user, engine)) {
 		listed = assistantEngineBuiltinModels(engine)
@@ -429,23 +419,22 @@ func assistantModelsForEngine(ctx context.Context, user domain.User, engine stri
 			Efforts: assistantModelEffortsForBaseURL(engine+":"+item.ID, catalog, baseURL),
 		})
 	}
-	return models, pending
+	return models
 }
 
-func assistantEngineModels(ctx context.Context, user domain.User, runnerLogin map[string]bool) (models []assistantModel, cursorModelsPending bool) {
+func assistantEngineModels(ctx context.Context, user domain.User, runnerLogin map[string]bool) (models []assistantModel) {
 	for _, engine := range assistantCLIEngines() {
 		key, _ := assistantEngineCredential(user, engine)
 		if key == "" && !runnerLogin[engine] && len(assistantSavedModels(user, engine)) == 0 {
 			continue
 		}
-		listed, pending := assistantModelsForEngine(ctx, user, engine, runnerLogin[engine])
-		cursorModelsPending = cursorModelsPending || pending
+		listed := assistantModelsForEngine(ctx, user, engine, runnerLogin[engine])
 		for _, model := range listed {
 			model.ID = engine + ":" + model.ID
 			models = append(models, model)
 		}
 	}
-	return models, cursorModelsPending
+	return models
 }
 
 type assistantDiscoveredModel struct {
@@ -479,7 +468,7 @@ const (
 	// These are defensive limits for a broken provider that never stops
 	// paginating, not product caps. Reaching them returns an error rather than
 	// a partial model list.
-	assistantDiscoverySafetyMaxModels = 10000
+	assistantDiscoverySafetyMaxModels = repo.MaxDiscoveredCLIModels
 	assistantDiscoveryMaxPages        = 100
 )
 
@@ -585,33 +574,28 @@ func cachedCursorModels(apiKey string) ([]assistantDiscoveredModel, bool) {
 	return stale, true
 }
 
-// saveCursorCatalog stores as many discovered Cursor models as the credential
-// catalog accepts. Chat turns and LOOP nodes use the saved effort-to-ID mappings
-// across instances and restarts.
-func (h *assistantHandlers) saveCursorCatalog(user domain.User) {
-	if h == nil || h.repo == nil || user.ID <= 0 || user.AgentCLICredentials[runtime.AgentCLICursor].ModelsCustomized {
-		return
-	}
+// Only publish mappings that chat and Runner can resolve from the same credential.
+func (d *deps) refreshCursorCatalog(user domain.User) (domain.User, bool) {
 	key, _ := assistantEngineCredential(user, runtime.AgentCLICursor)
-	if key == "" {
-		return
+	if d == nil || d.repo == nil || user.ID <= 0 || key == "" || user.AgentCLICredentials[runtime.AgentCLICursor].ModelsCustomized {
+		return user, false
 	}
-	fresh, _ := cachedCursorModels(key)
+	fresh, pending := cachedCursorModels(key)
 	if len(fresh) == 0 {
-		return
-	}
-	if len(fresh) > repo.MaxCLIModels {
-		fresh = fresh[:repo.MaxCLIModels]
+		return user, pending
 	}
 	models := cliModelsOf(fresh)
 	if cursorCatalogEqual(models, assistantCursorCatalog(user)) {
-		return
+		return user, pending
 	}
-	if _, err := h.repo.UpdateUserCredentials(user.ID, repo.UserCredentialUpdate{
+	stored, err := d.repo.UpdateUserCredentials(user.ID, repo.UserCredentialUpdate{
 		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{runtime.AgentCLICursor: {Models: &models, DiscoveredForKey: key}},
-	}); err != nil {
+	})
+	if err != nil {
 		log.Printf("cursor model catalog save skipped user=%d: %v", user.ID, err)
+		return user, pending
 	}
+	return stored, pending
 }
 
 func cursorCatalogEqual(a, b []domain.CLIModel) bool {

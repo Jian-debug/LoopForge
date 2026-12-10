@@ -815,6 +815,9 @@ func (h *assistantHandlers) testRunnerCLI(ctx context.Context, runnerID, provide
 			model = personalCodeBuddyCatalog(ctx, user).Default
 		}
 	} else if !runnerLogin {
+		if provider == runtime.AgentCLICursor {
+			user, _ = h.refreshCursorCatalog(user)
+		}
 		models := assistantDiscoveredModelsFor(ctx, user, provider).models
 		if len(models) == 0 {
 			models = assistantEngineBuiltinModels(provider)

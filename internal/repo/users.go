@@ -516,7 +516,11 @@ func applyAgentCLICredentialUpdates(user *domain.User, updates map[string]AgentC
 		}
 		discovered := update.DiscoveredForKey != ""
 		if update.Models != nil && (!discovered || (!cred.ModelsCustomized && cred.APIKey == update.DiscoveredForKey)) {
-			models, err := normalizeCLIModels(*update.Models)
+			limit := MaxCLIModels
+			if discovered && kind == "cursor" {
+				limit = MaxDiscoveredCLIModels
+			}
+			models, err := normalizeCLIModelsWithLimit(*update.Models, limit)
 			if err != nil {
 				return err
 			}
@@ -550,9 +554,10 @@ func encodeAgentCLICredentials(creds map[string]domain.AgentCLICredential) any {
 }
 
 const (
-	// MaxCLIModels limits the number of entries in a saved CLI model catalog.
-	MaxCLIModels        = 100
-	maxCLIModelNameRune = 64
+	// Manual catalogs and automatic discovery have separate size limits.
+	MaxDiscoveredCLIModels = 10000
+	MaxCLIModels           = 100
+	maxCLIModelNameRune    = 64
 )
 
 func decodeCLIModels(raw *string) []domain.CLIModel {
@@ -578,8 +583,12 @@ func encodeCLIModels(models []domain.CLIModel) any {
 }
 
 func normalizeCLIModels(models []domain.CLIModel) ([]domain.CLIModel, error) {
-	if len(models) > MaxCLIModels {
-		return nil, fmt.Errorf("模型目录最多 %d 个", MaxCLIModels)
+	return normalizeCLIModelsWithLimit(models, MaxCLIModels)
+}
+
+func normalizeCLIModelsWithLimit(models []domain.CLIModel, limit int) ([]domain.CLIModel, error) {
+	if len(models) > limit {
+		return nil, fmt.Errorf("模型目录最多 %d 个", limit)
 	}
 	out := make([]domain.CLIModel, 0, len(models))
 	seen := map[string]bool{}

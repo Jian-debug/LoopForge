@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -263,7 +265,7 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 		}
 		return models, nil
 	}
-	t.Cleanup(func() { assistantCursorModels = previous })
+	t.Cleanup(func() { assistantCursorModels = previous; clearCursorModelsCache() })
 	if got, pending := cachedCursorModels(key); got != nil || !pending {
 		t.Fatalf("cold cache answered with models: %+v, pending=%v", got, pending)
 	}
@@ -274,17 +276,29 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 			if got[149].ID != "cursor-model-149" {
 				t.Fatalf("last model = %q", got[149].ID)
 			}
-			h.saveCursorCatalog(user)
+			c, rec := workbenchContext(user, http.MethodGet, "/api/assistant/models?executor=cursor", &bytes.Buffer{})
+			h.models(c)
+			var catalog assistantModelCatalog
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalog) != nil || len(catalog.Models) != 150 || catalog.Models[149].ID != got[149].ID {
+				t.Fatalf("picker lost discovered models: %d %s", rec.Code, rec.Body.String())
+			}
 			stored, ok := h.repo.User(user.ID)
 			if !ok {
 				t.Fatal("missing user after catalog refresh")
 			}
 			models := assistantCursorCatalog(stored)
-			if len(models) != 100 {
-				t.Fatalf("saved %d models, want 100", len(models))
+			if len(models) != 150 {
+				t.Fatalf("saved %d models, want 150", len(models))
 			}
-			if last := models[99]; last.ID != "cursor-model-099" || last.Efforts["high"] != "cursor-model-099-high" {
-				t.Fatalf("last saved model = %+v", last)
+			id := got[149].ID
+			if err := validateAssistantEffort(t.Context(), stored, "cursor:"+id, "high"); err != nil {
+				t.Fatal(err)
+			}
+			command := runtime.AgentCLICommand(runtime.AgentCLICursor, runtime.AgentCLICommandOptions{Model: id, Effort: "high", Prompt: "p", Chat: true})
+			home := runtime.AgentCLIHome{Base: t.TempDir(), Rel: "home"}
+			argv, _, err := runtime.ApplyAgentCLICredential(runtime.AgentCLICursor, runtime.AgentCLIUserCredentials(stored)[runtime.AgentCLICursor], command.AgentCLI, home, home.Base, command.Argv)
+			if i := slices.Index(argv, "--model"); err != nil || i < 0 || i+1 >= len(argv) || argv[i+1] != id+"-high" {
+				t.Fatalf("command for model 150: %q, %v", argv, err)
 			}
 			if cached, _ := cachedCursorModels(key); len(cached) != 150 {
 				t.Fatalf("cached %d models after saving, want 150", len(cached))

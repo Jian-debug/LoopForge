@@ -225,7 +225,7 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	var user domain.User
 	if current, ok := h.requestUser(c.Request, true); ok {
 		if stored, found := h.repo.User(current.ID); found {
-			user = stored
+			user, _ = h.refreshCursorCatalog(stored)
 			refreshOfficialCodeBuddyModels(c.Request.Context(), user)
 		}
 	}

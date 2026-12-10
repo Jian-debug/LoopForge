@@ -572,7 +572,8 @@ func (h issuesHandlers) clarifyModels(c *gin.Context, issue domain.Issue) {
 	if user.AssistantDefaults != (domain.AssistantDefaults{}) {
 		catalog.Preferences = &user.AssistantDefaults
 	}
-	models, _ := assistantEngineModels(ctx, user, nil)
+	user, catalog.CursorModelsPending = h.refreshCursorCatalog(user)
+	models := assistantEngineModels(ctx, user, nil)
 	catalog.Models = append(selectableCodeBuddyModels(catalog.Models), models...)
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, catalog)
