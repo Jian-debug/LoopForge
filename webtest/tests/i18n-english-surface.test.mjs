@@ -10,6 +10,9 @@ const HAN = /[㐀-鿿]/;
 // Pages also count full-width punctuation: a stray 。 after a name is still Chinese copy.
 const CJK = /[㐀-鿿\u3000-\u303f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]/;
 const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip', 'alt'];
+// The product name is a proper noun: English mode keeps it as the project spells it.
+const BRAND = '招商路检·AI开发协作平台';
+const withoutBrand = (text) => String(text).replaceAll(BRAND, '').replaceAll('招商路检', '');
 
 test('built-in project names and new role presets render in English before editing', async (t) => {
   const app = await loadApp({ lang: 'en' });
@@ -95,18 +98,18 @@ function leftover(document) {
     if (node.nodeType === 3) {
       const parent = node.parentElement;
       if (!parent || parent.closest(skip)) return;
-      if (CJK.test(node.nodeValue || '')) left.push(node.nodeValue.trim());
+      if (CJK.test(withoutBrand(node.nodeValue))) left.push(node.nodeValue.trim());
       return;
     }
     if (node.nodeType !== 1 || node.closest?.(skip)) return;
     for (const name of ATTRS) {
       const value = node.getAttribute(name);
-      if (value && CJK.test(value)) left.push(`${name}=${value.trim()}`);
+      if (value && CJK.test(withoutBrand(value))) left.push(`${name}=${value.trim()}`);
     }
     for (const child of node.childNodes) walk(child);
   };
   walk(document.body);
-  if (CJK.test(document.title || '')) left.push(`title=${document.title}`);
+  if (CJK.test(withoutBrand(document.title || ''))) left.push(`title=${document.title}`);
   return left;
 }
 
@@ -750,16 +753,18 @@ test('rendered English views leave no Chinese product copy', async (t) => {
   const left = app.evaluate(`(() => {
     const HAN = /[㐀-鿿]/;
     const translate = window.lfTranslate;
+    const BRAND = ${JSON.stringify('招商路检·AI开发协作平台')};
+    const withoutBrand = (text) => String(text).replaceAll(BRAND, '').replaceAll('招商路检', '');
     const skip = '[data-i18n-skip],[data-i18n-data],script,style,noscript,.monaco-editor,.xterm,.log-line,.run-log,.markdown-body,[contenteditable="true"],${COMPONENT_CAPTIONS}';
     const left = [];
     for (const el of document.querySelectorAll('body *')) {
       if (!(el instanceof Element) || el.closest(skip)) continue;
       for (const node of el.childNodes) {
-        if (node.nodeType === 3 && HAN.test(node.nodeValue || '') && HAN.test(translate(node.nodeValue))) left.push(node.nodeValue.trim());
+        if (node.nodeType === 3 && HAN.test(withoutBrand(node.nodeValue || '')) && HAN.test(withoutBrand(translate(node.nodeValue)))) left.push(node.nodeValue.trim());
       }
       for (const name of ['placeholder','title','aria-label','data-tip','data-tooltip']) {
         const value = el.getAttribute(name);
-        if (value && HAN.test(value) && HAN.test(translate(value))) left.push(name + '=' + value.trim());
+        if (value && HAN.test(withoutBrand(value)) && HAN.test(withoutBrand(translate(value)))) left.push(name + '=' + value.trim());
       }
     }
     return [...new Set(left)];

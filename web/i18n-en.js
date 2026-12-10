@@ -6211,6 +6211,7 @@ window.LF_I18N_EN['运行版本与健康状态'] = 'Runtime version and health';
 Object.assign(window.LF_I18N_EN, {
   "招商路检·AI开发协作平台 · 登录": "招商路检·AI开发协作平台 · Sign in",
   "招商路检·AI开发协作平台 · 工作台": "招商路检·AI开发协作平台 · Workspace",
+  "招商路检·AI开发协作平台 工作台": "招商路检·AI开发协作平台 workspace",
   "关联聊天账号 · 招商路检·AI开发协作平台": "Link a chat account · 招商路检·AI开发协作平台",
   "确认 Bot 操作 · 招商路检·AI开发协作平台": "Confirm a bot action · 招商路检·AI开发协作平台",
   "工蜂授权已完成 · 招商路检·AI开发协作平台": "Gongfeng authorization finished · 招商路检·AI开发协作平台",
