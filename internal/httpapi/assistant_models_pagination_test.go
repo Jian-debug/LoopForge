@@ -19,6 +19,7 @@ import (
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func paginationModels(prefix string, start, count int) []map[string]string {
@@ -263,7 +264,7 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 				Efforts: map[string]string{"high": id + "-high"}, DefaultEffort: "high",
 			}
 		}
-		models[999].Name = strings.Repeat("界", repo.MaxCLIModelNameRunes+1)
+		models[999].Name = strings.Repeat("界", repo.MaxCLIModelNameRunes-1) + " 续"
 		return models, nil
 	}
 	t.Cleanup(func() { assistantCursorModels = previous; clearCursorModelsCache() })
@@ -291,7 +292,7 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 			if len(models) != 1000 {
 				t.Fatalf("saved %d models, want 1000", len(models))
 			}
-			if models[999].Name != strings.Repeat("界", repo.MaxCLIModelNameRunes) {
+			if models[999].Name != strings.Repeat("界", repo.MaxCLIModelNameRunes-1) {
 				t.Fatalf("saved display name = %q", models[999].Name)
 			}
 			raw, err := json.Marshal(stored.AgentCLICredentials)
@@ -311,6 +312,12 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 			if cached, _ := cachedCursorModels(key); len(cached) != 1000 {
 				t.Fatalf("cached %d models after saving, want 1000", len(cached))
 			}
+			if err := h.repo.DB.Callback().Query().Before("gorm:query").Register("test:unnecessary-catalog-query", func(*gorm.DB) {
+				t.Error("refreshing an unchanged Cursor catalog accessed the database")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h.refreshCursorCatalog(stored)
 			return
 		}
 		if time.Now().After(deadline) {
