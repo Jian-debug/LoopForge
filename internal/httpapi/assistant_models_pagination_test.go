@@ -255,7 +255,7 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 
 	previous := assistantCursorModels
 	assistantCursorModels = func(context.Context, string) ([]domain.CLIModel, error) {
-		models := make([]domain.CLIModel, 150)
+		models := make([]domain.CLIModel, 1000)
 		for i := range models {
 			id := fmt.Sprintf("cursor-model-%03d", i)
 			models[i] = domain.CLIModel{
@@ -263,6 +263,7 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 				Efforts: map[string]string{"high": id + "-high"}, DefaultEffort: "high",
 			}
 		}
+		models[999].Name = strings.Repeat("界", repo.MaxCLIModelNameRunes+1)
 		return models, nil
 	}
 	t.Cleanup(func() { assistantCursorModels = previous; clearCursorModelsCache() })
@@ -272,14 +273,14 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		got, pending := cachedCursorModels(key)
-		if !pending && len(got) == 150 {
-			if got[149].ID != "cursor-model-149" {
-				t.Fatalf("last model = %q", got[149].ID)
+		if !pending && len(got) == 1000 {
+			if got[999].ID != "cursor-model-999" {
+				t.Fatalf("last model = %q", got[999].ID)
 			}
 			c, rec := workbenchContext(user, http.MethodGet, "/api/assistant/models?executor=cursor", &bytes.Buffer{})
 			h.models(c)
 			var catalog assistantModelCatalog
-			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalog) != nil || len(catalog.Models) != 150 || catalog.Models[149].ID != got[149].ID {
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &catalog) != nil || len(catalog.Models) != 1000 || catalog.Models[999].ID != got[999].ID {
 				t.Fatalf("picker lost discovered models: %d %s", rec.Code, rec.Body.String())
 			}
 			stored, ok := h.repo.User(user.ID)
@@ -287,10 +288,17 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 				t.Fatal("missing user after catalog refresh")
 			}
 			models := assistantCursorCatalog(stored)
-			if len(models) != 150 {
-				t.Fatalf("saved %d models, want 150", len(models))
+			if len(models) != 1000 {
+				t.Fatalf("saved %d models, want 1000", len(models))
 			}
-			id := got[149].ID
+			if models[999].Name != strings.Repeat("界", repo.MaxCLIModelNameRunes) {
+				t.Fatalf("saved display name = %q", models[999].Name)
+			}
+			raw, err := json.Marshal(stored.AgentCLICredentials)
+			if err != nil || len(raw) <= 65535 {
+				t.Fatalf("expected a catalog larger than MySQL TEXT, got %d bytes: %v", len(raw), err)
+			}
+			id := got[999].ID
 			if err := validateAssistantEffort(t.Context(), stored, "cursor:"+id, "high"); err != nil {
 				t.Fatal(err)
 			}
@@ -298,10 +306,10 @@ func TestCachedCursorModelsKeepsMoreThan100(t *testing.T) {
 			home := runtime.AgentCLIHome{Base: t.TempDir(), Rel: "home"}
 			argv, _, err := runtime.ApplyAgentCLICredential(runtime.AgentCLICursor, runtime.AgentCLIUserCredentials(stored)[runtime.AgentCLICursor], command.AgentCLI, home, home.Base, command.Argv)
 			if i := slices.Index(argv, "--model"); err != nil || i < 0 || i+1 >= len(argv) || argv[i+1] != id+"-high" {
-				t.Fatalf("command for model 150: %q, %v", argv, err)
+				t.Fatalf("command for model 1000: %q, %v", argv, err)
 			}
-			if cached, _ := cachedCursorModels(key); len(cached) != 150 {
-				t.Fatalf("cached %d models after saving, want 150", len(cached))
+			if cached, _ := cachedCursorModels(key); len(cached) != 1000 {
+				t.Fatalf("cached %d models after saving, want 1000", len(cached))
 			}
 			return
 		}

@@ -557,7 +557,7 @@ const (
 	// Manual catalogs and automatic discovery have separate size limits.
 	MaxDiscoveredCLIModels = 10000
 	MaxCLIModels           = 100
-	maxCLIModelNameRune    = 64
+	MaxCLIModelNameRunes   = 64
 )
 
 func decodeCLIModels(raw *string) []domain.CLIModel {
@@ -601,8 +601,8 @@ func normalizeCLIModelsWithLimit(models []domain.CLIModel, limit int) ([]domain.
 			return nil, fmt.Errorf("模型 ID %s 重复", id)
 		}
 		seen[id] = true
-		if utf8.RuneCountInString(name) > maxCLIModelNameRune {
-			return nil, fmt.Errorf("显示名称长度不能超过 %d 个字符", maxCLIModelNameRune)
+		if utf8.RuneCountInString(name) > MaxCLIModelNameRunes {
+			return nil, fmt.Errorf("显示名称长度不能超过 %d 个字符", MaxCLIModelNameRunes)
 		}
 		for _, r := range name {
 			if r < ' ' || r == 0x7f {

@@ -561,7 +561,11 @@ func cachedCursorModels(apiKey string) ([]assistantDiscoveredModel, bool) {
 			var models []assistantDiscoveredModel
 			for _, model := range found {
 				if assistantValidEngineModel(model.ID) {
-					models = append(models, assistantDiscoveredModel{ID: model.ID, Name: model.Name, Efforts: model.Efforts, DefaultEffort: model.DefaultEffort})
+					name := []rune(strings.TrimSpace(model.Name))
+					if len(name) > repo.MaxCLIModelNameRunes {
+						name = name[:repo.MaxCLIModelNameRunes]
+					}
+					models = append(models, assistantDiscoveredModel{ID: model.ID, Name: string(name), Efforts: model.Efforts, DefaultEffort: model.DefaultEffort})
 				}
 			}
 			ttl := assistantDiscoveryTTL
