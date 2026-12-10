@@ -53,6 +53,7 @@ func syncTaskWorkBranches(ctx context.Context, workspace string, inv *domain.Run
 	if inv == nil {
 		return heads, nil
 	}
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, workspace)
 	ctx = gitwork.WithSSHKeys(ctx, inv.GitSSHKeys)
 	ctx = invocationGitHTTPContext(ctx, inv)
 	if strings.TrimSpace(message) == "" {

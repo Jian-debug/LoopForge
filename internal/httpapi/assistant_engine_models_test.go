@@ -18,7 +18,7 @@ func TestAssistantEngineModelsKeepPersonalCatalogOnOfficialKey(t *testing.T) {
 		return []assistantDiscoveredModel{{ID: "remote-model", Name: "Remote"}}, nil
 	}
 	ids := func(user domain.User) []string {
-		models, _ := assistantEngineModels(context.Background(), user, nil)
+		models := assistantEngineModels(context.Background(), user, nil)
 		var out []string
 		for _, model := range models {
 			out = append(out, model.ID)
@@ -47,6 +47,7 @@ func TestAssistantEngineModelsKeepPersonalCatalogOnOfficialKey(t *testing.T) {
 	}
 
 	remote := domain.User{CodexAPIKey: "codex-key", CodexBaseURL: "https://catalog-test.example/v1"}
+	t.Cleanup(func() { invalidateAssistantEngineDiscoveryCache(remote) })
 	if got := ids(remote); !slices.Equal(got, []string{"codex:remote-model"}) || len(discovered) != 1 {
 		t.Fatalf("base url catalog: %v discovered %v", got, discovered)
 	}

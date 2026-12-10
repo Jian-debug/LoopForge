@@ -225,7 +225,7 @@ func validateSOPHandoffRunnerPayload(run domain.Run, task domain.RunnerTask) err
 	if err != nil {
 		return err
 	}
-	if len(payload) > (8<<20)-(4<<10) {
+	if len(payload) > domain.LegacyRunnerTaskPayloadLimit {
 		return fmt.Errorf("完整交接输入超出执行机器的 8 MiB 任务响应上限；原始归档完整保留，未截断，请查看交接摘要与归档后调整继续任务")
 	}
 	return nil
@@ -245,7 +245,7 @@ func validateRunnerArtifactPayload(run domain.Run, task domain.RunnerTask) error
 	if err != nil {
 		return err
 	}
-	if len(payload) > (8<<20)-(4<<10) {
+	if len(payload) > domain.LegacyRunnerTaskPayloadLimit {
 		return fmt.Errorf("交接输入超出旧版执行机器的任务响应上限，归档已保留。请将执行机器升级到 %s", domain.RunnerVersionArtifactTransfer)
 	}
 	return nil

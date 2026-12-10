@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"agentflow/internal/apperr"
@@ -268,6 +269,31 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	}
 	if err := e.requireRunnerRepositoryCapabilities(ec.ExecutionRunnerID, repositories); err != nil {
 		return out, err
+	}
+	if ec.IssueID != "" {
+		legacy := slices.ContainsFunc(candidates, func(c autoAssignCandidate) bool {
+			return c.runner.ID != "" && !c.runner.SupportsArtifactTransfer()
+		})
+		if !autoAssign && ec.ExecutionRunnerID != "" {
+			machine, ok := e.repo.Runner(ec.ExecutionRunnerID)
+			legacy = ok && !machine.SupportsArtifactTransfer()
+		}
+		if legacy {
+			images, err := e.repo.HasLegacyIssueImages(ec)
+			if err != nil {
+				return out, err
+			}
+			if images {
+				out.Warnings = append(out.Warnings, lang.Text("旧版执行机器只能在需求页查看历史图片。如需节点读取原图，请选择或升级至 Runner 0.13.0 及以上版本。", "On older runners, historical images are visible only on the issue page. Select or upgrade to Runner 0.13.0 or later for image files in workflow nodes."))
+			}
+		}
+	}
+	if ec.IssueID != "" && ec.ExecutionRunnerID != "" && !autoAssign {
+		if machine, ok := e.repo.Runner(ec.ExecutionRunnerID); ok {
+			if err := e.repo.CheckRunnerIssueAssets(ec, machine); err != nil {
+				return out, err
+			}
+		}
 	}
 	if err := e.requireRunnerExecutors(wf, ec); err != nil {
 		return out, err

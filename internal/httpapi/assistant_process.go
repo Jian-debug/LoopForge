@@ -317,12 +317,12 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			}
 		}
 		if s.ExecutionRunnerID != "" {
-			files, err := conversationInputFiles(root)
+			files, err := conversationInputManifest(root)
 			if err != nil {
 				return "", err
 			}
 			if !prepared.RoleProfileFiles {
-				files = slices.DeleteFunc(files, func(file runtime.ConversationFile) bool {
+				files = slices.DeleteFunc(files, func(file conversationInputAsset) bool {
 					return runtime.ConversationAgentCLIRoleAsset(file.Path)
 				})
 			}
@@ -336,16 +336,12 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			if _, err = call(ctx, runtime.ConversationProcessRequest{Operation: "resetAssets"}); err != nil {
 				return "", err
 			}
-			for len(files) > 0 {
-				n, bytes := 0, 0
-				for n < len(files) && n < 32 && bytes+len(files[n].Data) <= 10<<20 {
-					bytes += len(files[n].Data)
-					n++
-				}
-				if _, err = call(ctx, runtime.ConversationProcessRequest{Operation: "sync", Files: files[:n]}); err != nil {
-					return "", err
-				}
-				files = files[n:]
+			err = sendConversationInputBatches(ctx, root, files, func(batch []runtime.ConversationFile) error {
+				_, err := call(ctx, runtime.ConversationProcessRequest{Operation: "sync", Files: batch})
+				return err
+			})
+			if err != nil {
+				return "", err
 			}
 		}
 		command = runtime.WithCommandEnvironment(command, map[string]string{"AGENTFLOW_NATIVE_APPROVAL_URL": agentToolMCPURL(s.Token)})
@@ -521,10 +517,18 @@ func reportRemovedConversationSkillLinks(ctx context.Context, user domain.User, 
 	}
 }
 
-// Synchronize generated configuration and selected assets, excluding native
-// transcripts and the credentials written by the execution host.
-func conversationInputFiles(root string) ([]runtime.ConversationFile, error) {
-	var out []runtime.ConversationFile
+const conversationSyncBatchBytes = 10 << 20
+
+type conversationInputAsset struct {
+	Path    string
+	rewrite bool
+	info    os.FileInfo
+}
+
+// Validate names and sizes before resetting the Runner. File contents are
+// loaded only when the corresponding sync request is ready to send.
+func conversationInputManifest(root string) ([]conversationInputAsset, error) {
+	var out []conversationInputAsset
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -548,17 +552,69 @@ func conversationInputFiles(root string) ([]runtime.ConversationFile, error) {
 		if err != nil {
 			return err
 		}
-		if info.Size() > 10<<20 {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("会话资产需要是普通文件：%s", rel)
+		}
+		if info.Size() > conversationSyncBatchBytes {
 			return fmt.Errorf("会话资产超过 10MB：%s", rel)
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		out = append(out, runtime.ConversationFile{Path: rel, Data: data, Mode: uint32(info.Mode().Perm()), Rewrite: rewrite})
+		out = append(out, conversationInputAsset{Path: rel, rewrite: rewrite, info: info})
 		return nil
 	})
 	return out, err
+}
+
+func sendConversationInputBatches(ctx context.Context, dir string, assets []conversationInputAsset, send func([]runtime.ConversationFile) error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for len(assets) > 0 {
+		var batch []runtime.ConversationFile
+		var size int64
+		for len(assets) > 0 && len(batch) < 32 && size+assets[0].info.Size() <= conversationSyncBatchBytes {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			asset := assets[0]
+			data, err := asset.read(root)
+			if err != nil {
+				return fmt.Errorf("读取会话资产 %s：%w", asset.Path, err)
+			}
+			batch = append(batch, runtime.ConversationFile{Path: asset.Path, Data: data, Mode: uint32(asset.info.Mode().Perm()), Rewrite: asset.rewrite})
+			size += int64(len(data))
+			assets = assets[1:]
+		}
+		if err := send(batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a conversationInputAsset) read(root *os.Root) ([]byte, error) {
+	file, err := root.Open(filepath.FromSlash(a.Path))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(info, a.info) || info.Size() != a.info.Size() {
+		return nil, errors.New("会话资产在同步前已变更")
+	}
+	data := make([]byte, info.Size())
+	if _, err := io.ReadFull(file, data); err != nil {
+		return nil, err
+	}
+	var extra [1]byte
+	if n, err := file.Read(extra[:]); n != 0 || err != io.EOF {
+		return nil, errors.New("会话资产在同步期间已变更")
+	}
+	return data, nil
 }
 
 func stageConversationToolFiles(root string, files agentToolFiles) (string, string, error) {
@@ -759,6 +815,9 @@ func (h *assistantHandlers) testRunnerCLI(ctx context.Context, runnerID, provide
 			model = personalCodeBuddyCatalog(ctx, user).Default
 		}
 	} else if !runnerLogin {
+		if provider == runtime.AgentCLICursor {
+			user, _ = h.refreshCursorCatalog(user)
+		}
 		models := assistantDiscoveredModelsFor(ctx, user, provider).models
 		if len(models) == 0 {
 			models = assistantEngineBuiltinModels(provider)

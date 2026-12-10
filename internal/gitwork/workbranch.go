@@ -133,10 +133,14 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			return "", err
 		}
 	}
-	if err := StageChanges(workspace); err != nil {
+	if err := stageChanges(ctx, workspace); err != nil {
 		return "", err
 	}
-	if exec.Command("git", "-C", workspace, "diff", "--cached", "--quiet").Run() != nil {
+	if _, err := RunOfflineWorkspaceGit(ctx, workspace, "diff", "--cached", "--quiet"); err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return "", err
+		}
 		args := withFallbackIdentity(ctx, workspace, []string{"commit", "--no-verify", "-q", "-m", message})
 		if _, err := C(ctx, workspace, args...); err != nil {
 			return "", fmt.Errorf("commit work branch: %w", err)
@@ -351,18 +355,7 @@ func fetchExistingWorkBranch(ctx context.Context, workspace, branch string, with
 // to finish; committing it would record conflict markers.
 func onWorkBranch(ctx context.Context, workspace, branch string) bool {
 	branch = strings.TrimSpace(branch)
-	if branch == "" {
-		return false
-	}
-	if _, err := os.Stat(filepath.Join(workspace, ".git")); err != nil {
-		return false
-	}
-	for _, marker := range []string{"MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD"} {
-		if _, err := os.Stat(filepath.Join(workspace, ".git", marker)); err == nil {
-			return false
-		}
-	}
-	if current, _ := C(ctx, workspace, "branch", "--show-current"); strings.TrimSpace(current) != branch {
+	if branch == "" || RequireOnWorkBranch(ctx, workspace, branch) != nil {
 		return false
 	}
 	_, err := C(ctx, workspace, "remote", "get-url", "origin")
@@ -375,15 +368,27 @@ func onWorkBranch(ctx context.Context, workspace, branch string) bool {
 // `git checkout` would otherwise report the recorded branch as pushed.
 func RequireOnWorkBranch(ctx context.Context, workspace, branch string) error {
 	branch = strings.TrimSpace(branch)
-	for marker, operation := range map[string]string{"MERGE_HEAD": "merge", "REBASE_HEAD": "rebase", "CHERRY_PICK_HEAD": "cherry-pick"} {
-		if _, err := os.Stat(filepath.Join(workspace, ".git", marker)); err == nil {
-			return fmt.Errorf("有未完成的 %s，先解决冲突并完成（或 abort）后再提交", operation)
+	inspection, err := openWorkspaceInspection(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	defer inspection.close()
+	for _, op := range []struct{ marker, name string }{
+		{"MERGE_HEAD", "merge"}, {"REBASE_HEAD", "rebase"}, {"rebase-merge", "rebase"}, {"rebase-apply", "rebase"},
+		{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}, {"sequencer", "sequencer"},
+	} {
+		if _, err := inspection.root.Lstat(filepath.Join(inspection.metadata.dir, op.marker)); err == nil {
+			return fmt.Errorf("有未完成的 %s，先解决冲突并完成（或 abort）后再提交", op.name)
+		} else if !os.IsNotExist(err) {
+			return err
 		}
 	}
-	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
-		if _, err := os.Stat(filepath.Join(workspace, ".git", dir)); err == nil {
-			return fmt.Errorf("有未完成的 rebase，先完成或 git rebase --abort 后再提交")
-		}
+	unmerged, err := inspection.git(nil, "ls-files", "--unmerged", "-z")
+	if err != nil {
+		return err
+	}
+	if len(unmerged) != 0 {
+		return fmt.Errorf("索引中有未解决的冲突，先解决后再提交")
 	}
 	current, err := C(ctx, workspace, "branch", "--show-current")
 	if err != nil {
@@ -402,23 +407,32 @@ func RequireOnWorkBranch(ctx context.Context, workspace, branch string) error {
 // paths: secrets, AgentFlow control files, LOOP deliverables and
 // dependency/cache trees.
 func StageChanges(workspace string) error {
-	if err := StageUntracked(workspace); err != nil {
+	return stageChanges(context.Background(), workspace)
+}
+
+func stageChanges(ctx context.Context, workspace string) error {
+	inspection, err := openWorkspaceInspection(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	defer inspection.close()
+	if err := inspection.stageUntrackedWith(inspection.stageForCommit); err != nil {
 		return err
 	}
 	// Git 2.55 rejects add -u with pathspecs that match no index entries.
 	// An empty checkout (or one containing only excluded files) has nothing
 	// eligible to update. Keep exclusions intact instead of ignoring add errors.
-	trackedArgs := append([]string{"-C", workspace, "ls-files", "--cached", "-z", "--", "."}, ExcludePathspecs...)
-	tracked, err := exec.Command("git", trackedArgs...).CombinedOutput()
+	trackedArgs := append([]string{"ls-files", "--cached", "-z", "--", "."}, ExcludePathspecs...)
+	tracked, err := inspection.git(nil, trackedArgs...)
 	if err != nil {
-		return fmt.Errorf("list work branch tracked files: %w: %s", err, strings.TrimSpace(string(tracked)))
+		return fmt.Errorf("list work branch tracked files: %w", err)
 	}
 	if len(tracked) == 0 {
 		return nil
 	}
-	args := append([]string{"-C", workspace, "add", "-u", "--", "."}, ExcludePathspecs...)
-	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("stage work branch changes: %w: %s", err, strings.TrimSpace(string(out)))
+	args := append([]string{"add", "-u", "--", "."}, ExcludePathspecs...)
+	if _, err := inspection.stageForCommit(nil, args...); err != nil {
+		return fmt.Errorf("stage work branch changes: %w", err)
 	}
 	return nil
 }

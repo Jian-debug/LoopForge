@@ -101,6 +101,13 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 	}
 	var sha string
 	runnerID := h.engine.RunExecutionRunner(run)
+	if runnerID == "" {
+		release := h.acquireWorkspaceFileSlot(c, run.ID)
+		if release == nil {
+			return
+		}
+		defer release()
+	}
 	err := h.withWorkspaceWriter(c, run.ID, user, func(locked domain.Run) error {
 		if runnerID != "" {
 			if h.runnerControls == nil {
@@ -111,6 +118,9 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 			response, err := h.runnerControls.requestWorkspace(ctx, runnerID, domain.RunnerWorkspaceRequest{RunID: runnerWorkspaceRunID(locked), RunStatus: locked.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, RunKind: mainBotWorkspaceMode(c, locked), ConcurrentEdit: humanWorkspaceEdit(c, locked), Operation: domain.RunnerWorkspaceOperationWrite, Path: req.Path, Content: req.Content, ExpectedSHA256: req.ExpectedSHA, TerminalOwner: user})
 			if err != nil {
 				return fmt.Errorf("执行端写入失败：%w", err)
+			}
+			if response.Status == http.StatusTooManyRequests {
+				return runtime.ErrWorkspaceRequestLimit
 			}
 			if response.Error != "" {
 				return fmt.Errorf("%s", response.Error)
@@ -132,8 +142,12 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 		sha, err = runtime.WriteWorkspaceFile(root, req.Path, req.Content, req.ExpectedSHA)
 		return err
 	})
+	if errors.Is(err, runtime.ErrWorkspaceRequestLimit) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
-		c.JSON(409, gin.H{"error": err.Error()})
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
 	if h.engine != nil {

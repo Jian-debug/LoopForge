@@ -122,7 +122,7 @@ func TestCursorFamiliesSurviveRestart(t *testing.T) {
 		t.Fatal("unknown model accepted an effort")
 	}
 	var listed []assistantModel
-	models, _ := assistantEngineModels(context.Background(), a, nil)
+	models := assistantEngineModels(context.Background(), a, nil)
 	for _, model := range models {
 		if model.Engine == runtime.AgentCLICursor {
 			listed = append(listed, model)

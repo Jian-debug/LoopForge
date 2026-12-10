@@ -41,6 +41,32 @@ func cvBWrite(t *testing.T, path string, body []byte) {
 	}
 }
 
+func TestRunWorkspaceBrowsesLinkedCheckout(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	run := domain.Run{
+		ID: "browse-linked", Status: "waiting",
+		ExecutionContext: domain.TelemetryContext{ProjectID: "platform", ResponsibleUserID: f.user.ID},
+		Repositories:     []domain.RepositoryContext{{WorkspaceDir: "linked"}},
+	}
+	if err := f.s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	root := f.e.RunWorkspace(run.ID)
+	main := filepath.Join(root, "main")
+	cvBWrite(t, filepath.Join(main, "notes.txt"), []byte("before\n"))
+	cvBGit(t, main, "init", "-q")
+	cvBGit(t, main, "add", "notes.txt")
+	cvBGit(t, main, "-c", "user.name=qa", "-c", "user.email=qa@example.test", "commit", "-qm", "initial")
+	cvBGit(t, main, "worktree", "add", "--detach", filepath.Join(root, "linked"))
+	cvBWrite(t, filepath.Join(root, "linked", "notes.txt"), []byte("after\n"))
+	for path, want := range map[string]string{"": "linked/notes.txt", "/diff?path=linked/notes.txt": "+after"} {
+		res := cvBRequest(t, f, http.MethodGet, "/api/runs/"+run.ID+"/workspace"+path, nil, true)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), want) {
+			t.Fatalf("GET %q = %d: %s", path, res.Code, res.Body.String())
+		}
+	}
+}
+
 func TestConversationCloneChangesAndDiffUseWorkspaceGit(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "ledger")

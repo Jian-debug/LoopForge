@@ -140,7 +140,7 @@ func TestGuardedDialRejectsUnresolvableAndMalformedAddresses(t *testing.T) {
 
 // The production transport keeps direct dialing and never picks up HTTP(S)_PROXY.
 func TestNewGuardedTransportHasNoProxy(t *testing.T) {
-	tr := newGuardedTransport()
+	tr := NewGuardedTransport(nil)
 	if tr.Proxy != nil || tr.DialContext == nil {
 		t.Fatalf("guarded transport must dial directly without a proxy")
 	}

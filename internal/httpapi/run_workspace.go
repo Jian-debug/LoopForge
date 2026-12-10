@@ -178,6 +178,19 @@ type workspaceCommitFile struct {
 
 const workspaceLogLimit = 80
 
+func (h *runsHandlers) acquireWorkspaceFileSlot(c *gin.Context, ownerID string) func() {
+	release, err := h.workspaceFiles.Acquire(c.Request.Context(), ownerID)
+	switch {
+	case errors.Is(err, runtime.ErrWorkspaceRequestLimit):
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
+	case errors.Is(err, context.DeadlineExceeded):
+		c.JSON(http.StatusRequestTimeout, gin.H{"error": err.Error()})
+	case err != nil:
+		respondWorkspaceError(c, err)
+	}
+	return release
+}
+
 func (h *runsHandlers) runWorkspace(c *gin.Context) {
 	run, ok := h.repo.RunState(c.Param("id"))
 	if !ok {
@@ -221,8 +234,15 @@ func (h *runsHandlers) runWorkspace(c *gin.Context) {
 		return
 	}
 
-	browseCtx := c.Request.Context()
+	browseCtx := gitwork.WithWorkspaceCheckoutRoot(c.Request.Context(), root)
 	read := domain.RunnerWorkspaceRequest{Operation: workspaceBrowseOperation(c.FullPath(), c.Query("base")), Ref: c.Query("ref")}
+	if read.IsFileOperation() {
+		release := h.acquireWorkspaceFileSlot(c, owner.ID)
+		if release == nil {
+			return
+		}
+		defer release()
+	}
 	var isolatedGit, gitUnavailable bool
 	if run.IsWorkspace() && len(run.RepositoryContexts()) == 0 && read.ReadsGit() {
 		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
@@ -854,7 +874,7 @@ func collectWorkspaceChanges(ctx context.Context, root string, run domain.Run) (
 		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
 			continue
 		}
-		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+		out, err := gitwork.ReadWorkspaceStatus(ctx, repository.path)
 		if err != nil {
 			return changes, "Git 状态读取失败"
 		}

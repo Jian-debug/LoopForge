@@ -256,7 +256,11 @@ func (h *assistantHandlers) models(c *gin.Context) {
 				user, _ = h.repo.User(current.ID)
 			}
 		}
-		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
+		var pending bool
+		if engine == runtime.AgentCLICursor {
+			user, pending = h.refreshCursorCatalog(user)
+		}
+		models := assistantModelsForEngine(c.Request.Context(), user, engine, false)
 		key, baseURL := assistantEngineCredential(user, engine)
 		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
 		if len(models) > 0 {
@@ -336,13 +340,14 @@ func (h *assistantHandlers) models(c *gin.Context) {
 				}
 			}
 		}
-		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
+		if !runnerLogin[runtime.AgentCLICursor] {
+			user, catalog.CursorModelsPending = h.refreshCursorCatalog(user)
+		}
+		models := assistantEngineModels(c.Request.Context(), user, runnerLogin)
 		catalog.Models = append(catalog.Models, models...)
-		catalog.CursorModelsPending = pending
 		if designer {
 			h.addSOPDesignerRunnerModels(c.Request.Context(), user, projectID, &catalog)
 		}
-		h.saveCursorCatalog(user)
 	}
 	c.JSON(200, catalog)
 }

@@ -225,6 +225,39 @@ func TestAutoAssignUnlimitedPlatformAndScope(t *testing.T) {
 	}
 }
 
+func TestAutoAssignQueuedRunUsesFrozenIssueAttachments(t *testing.T) {
+	f := newAutoAssignFixture(t)
+	machine := f.machine("legacy", 2, false)
+	machine.RunnerVersion = "0.12.0"
+	if err := f.s.PutRunner(machine); err != nil {
+		t.Fatal(err)
+	}
+	f.limit(machine.ID, 1)
+	f.fixed("holder", machine.ID)
+	issue := domain.Issue{ID: "queue-attachments", Title: "Queued", ProjectID: f.ec.ProjectID}
+	brief := repo.IssueAttachment{ID: "brief", Name: "brief.md", Kind: repo.IssueAttachmentKindMarkdown, Data: []byte("before queue")}
+	if err := f.s.CreateIssueWithAssets(issue, nil, []repo.IssueAttachment{brief}); err != nil {
+		t.Fatal(err)
+	}
+	f.ec.IssueID = issue.ID
+	queued := f.start(f.wf.ID, f.ec)
+	f.state(queued.ID, "queued")
+	image := repo.IssueAttachment{ID: "late", Name: "photo.png", Kind: repo.IssueAttachmentKindImage, Data: []byte("late")}
+	if _, err := f.s.AddIssueAttachments(issue.ID, []repo.IssueAttachment{image}, 10, 1024); err != nil {
+		t.Fatal(err)
+	}
+	if reason := f.e.checkAutoRunReachable(queued, time.Now()); reason != "" {
+		t.Fatalf("frozen input became unreachable: %s", reason)
+	}
+	f.release("holder")
+	f.e.promoteQueuedRuns()
+	bound := f.state(queued.ID, "running")
+	assets, err := f.s.RunIssueAssets(queued.ID)
+	if err != nil || len(assets) != 1 || assets[0].ID != brief.ID || bound.ExecutionContext.ExecutionRunnerID != machine.ID {
+		t.Fatalf("binding %s, assets %+v, err %v", bound.ExecutionContext.ExecutionRunnerID, assets, err)
+	}
+}
+
 func TestAutoAssignElasticPromotionMergesFixedFIFO(t *testing.T) {
 	for _, target := range []string{"platform", "shared"} {
 		t.Run(target, func(t *testing.T) {

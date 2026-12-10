@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStageChangesEmptyAndExcludedCheckouts(t *testing.T) {
@@ -111,6 +113,135 @@ func workBranchFixture(t *testing.T) (string, string) {
 	workBranchGit(t, checkout, "config", "user.name", "Test")
 	workBranchGit(t, checkout, "config", "user.email", "test@example.com")
 	return remote, checkout
+}
+
+func TestWorkBranchCommitUsesUserContentConversions(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	remote, checkout := workBranchFixture(t)
+	workBranchGit(t, checkout, "config", "--global", "core.autocrlf", "true")
+	workBranchGit(t, checkout, "config", "--global", "filter.tidy.clean", "git stripspace")
+	workBranchGit(t, checkout, "config", "--global", "filter.tidy.smudge", "git stripspace")
+	workBranchGit(t, checkout, "config", "--global", "filter.tidy.required", "true")
+	ignore := filepath.Join(t.TempDir(), "ignore")
+	if err := os.WriteFile(ignore, []byte("local.tmp\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workBranchGit(t, checkout, "config", "--global", "core.excludesFile", ignore)
+	if err := os.WriteFile(filepath.Join(checkout, "local.tmp"), []byte("ignored"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{".gitattributes": "*.trim -text filter=tidy\n", "notes.trim": "clean me   \n\n", "lines.txt": "first\r\nsecond\r\n"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sha, err := PushExistingWorkBranch(t.Context(), checkout, "feature/existing", "publish converted files")
+	if err != nil || sha == "" {
+		t.Fatalf("push: %q, %v", sha, err)
+	}
+	for name, want := range map[string]string{"notes.trim": "clean me\n", "lines.txt": "first\nsecond\n"} {
+		out, err := exec.Command("git", "--git-dir="+remote, "cat-file", "blob", sha+":"+name).Output()
+		if err != nil || string(out) != want {
+			t.Fatalf("published blob %s: %q, %v", name, out, err)
+		}
+	}
+	if out := workBranchGit(t, checkout, "ls-tree", "--name-only", sha, "local.tmp"); out != "" {
+		t.Fatalf("globally ignored file was committed: %q", out)
+	}
+	path := filepath.Join(checkout, "notes.trim")
+	if err := os.Chtimes(path, time.Unix(1234567890, 0), time.Unix(1234567890, 0)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantNormalEdit bool) {
+		t.Helper()
+		work, err := DetectUndeliveredWork(checkout)
+		if err != nil || !slices.Equal(work.UncertainPaths, []string{"notes.trim"}) || strings.Contains(string(work.Diff), "notes.trim") || strings.Contains(string(work.Diff), "local.tmp") {
+			t.Fatalf("unexpected recovery data: %+v, %v", work, err)
+		}
+		if strings.Contains(string(work.Diff), "+ordinary edit") != wantNormalEdit {
+			t.Fatalf("ordinary file patch = %q", work.Diff)
+		}
+	}
+	check(false)
+	if err := os.WriteFile(path, []byte("real filtered edit  \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, "lines.txt"), []byte("ordinary edit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	workBranchGit(t, checkout, "add", "notes.trim", "lines.txt")
+	workBranchGit(t, checkout, "commit", "-qm", "local delivery")
+	if err := os.WriteFile(path, []byte("additional unstaged bytes  \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, err := DetectUndeliveredWork(checkout)
+	if err != nil || work.UnpushedCommits != 1 || !slices.Equal(work.UncertainPaths, []string{"notes.trim"}) || !strings.Contains(string(work.Diff), "+real filtered edit\n") || !strings.Contains(string(work.Diff), "+ordinary edit") || strings.Contains(string(work.Diff), "additional unstaged bytes") {
+		t.Fatalf("lost committed recovery data: %+v, %v", work, err)
+	}
+	fresh := t.TempDir()
+	workBranchGit(t, fresh, "clone", "-q", "--branch", "feature/existing", remote, ".")
+	cmd := exec.Command("git", "-C", fresh, "apply", "--index", "-")
+	cmd.Stdin = strings.NewReader(string(work.Diff))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("apply recovery patch: %s %v", out, err)
+	}
+	if got := workBranchGit(t, fresh, "show", ":notes.trim"); got != "real filtered edit" {
+		t.Fatalf("recovered filtered file = %q", got)
+	}
+	// Remove the filtered file in a clean clone: the deletion itself
+	// is fully recoverable even with an external clean driver.
+	workBranchGit(t, fresh, "reset", "--hard", "HEAD")
+	if err := os.Remove(filepath.Join(fresh, "notes.trim")); err != nil {
+		t.Fatal(err)
+	}
+	deletion, err := DetectUndeliveredWork(fresh)
+	if err != nil || len(deletion.UncertainPaths) != 0 || len(deletion.Files) != 1 || deletion.Files[0].Status != "D" {
+		t.Fatalf("filtered deletion: %+v, %v", deletion, err)
+	}
+	workBranchGit(t, fresh, "checkout", "HEAD", "--", "notes.trim")
+	cmd = exec.Command("git", "-C", fresh, "apply", "--index", "-")
+	cmd.Stdin = strings.NewReader(string(deletion.Diff))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("apply deletion patch: %s %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(fresh, "notes.trim")); !os.IsNotExist(err) {
+		t.Fatalf("filtered file remained: %v", err)
+	}
+}
+
+func TestRecoveryWithoutConfiguredDriverKeepsWorkingCopy(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "empty"))
+	remote, checkout := workBranchFixture(t)
+	for name, value := range map[string]string{".gitattributes": "*.optional filter=unused-driver\n", "note.optional": "before\n"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workBranchGit(t, checkout, "add", ".gitattributes", "note.optional")
+	workBranchGit(t, checkout, "commit", "-qm", "optional conversion")
+	workBranchGit(t, checkout, "push", "origin", "feature/existing")
+	workBranchGit(t, checkout, "update-index", "--split-index")
+	if err := os.WriteFile(filepath.Join(checkout, "note.optional"), []byte("after\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, err := DetectUndeliveredWork(checkout)
+	if err != nil || len(work.UncertainPaths) != 0 || len(work.Files) != 1 {
+		t.Fatalf("recovery: %+v, %v", work, err)
+	}
+	fresh := t.TempDir()
+	workBranchGit(t, fresh, "clone", "-q", "--branch", "feature/existing", remote, ".")
+	cmd := exec.Command("git", "-C", fresh, "apply", "--index", "-")
+	cmd.Stdin = strings.NewReader(string(work.Diff))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("apply: %s, %v", out, err)
+	}
+	if got := workBranchGit(t, fresh, "show", ":note.optional"); got != "after" {
+		t.Fatalf("recovered %q", got)
+	}
 }
 
 func TestExistingWorkBranchPushAndPull(t *testing.T) {

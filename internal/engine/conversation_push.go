@@ -65,6 +65,7 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 	if reason != "" {
 		return nil, errors.New(reason)
 	}
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, root)
 	heads := []domain.RunnerWorkBranchHead{}
 	for _, rc := range repositories {
 		ctx := withRepositoryGit(ctx, rc)

@@ -209,6 +209,7 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 		return d.workspacePreviewService(ctx, root, request)
 	}
 
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, root)
 	if request.RunKind == domain.RunKindWorkspace && request.ReadsGit() && request.Sandbox != nil && len(request.Repositories) == 0 {
 		if discovered := gitwork.UnboundWorkspaceRepositories(root); len(discovered) > 0 {
 			task, err := d.workspaceSandboxTask(root, request)
@@ -767,7 +768,7 @@ func runnerCollectWorkspaceChanges(ctx context.Context, root string, repositorie
 		if _, err := os.Stat(filepath.Join(repository.path, ".git")); err != nil {
 			continue
 		}
-		out, err := gitwork.ReadWorkspaceGit(ctx, repository.path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+		out, err := gitwork.ReadWorkspaceStatus(ctx, repository.path)
 		if err != nil {
 			return changes, "Git 状态读取失败"
 		}

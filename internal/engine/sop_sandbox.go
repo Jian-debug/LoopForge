@@ -50,6 +50,7 @@ func (e *Engine) selectSOPSandbox(ctx context.Context, wf domain.WorkflowDefinit
 		// A new pool run can start on any compatible online machine.
 		// Existing workspaces are tied to their owning machine.
 		runners := e.eligiblePoolRunners(poolLabel)
+		runners = slices.DeleteFunc(runners, func(r domain.Runner) bool { return e.repo.CheckRunnerIssueAssets(*ec, r) != nil })
 		nativeAvailable = func(driver string) bool {
 			return slices.ContainsFunc(runners, func(runner domain.Runner) bool {
 				return sopNativeRunnerSupports(runner, driver, wf, repositories)
@@ -71,7 +72,7 @@ func (e *Engine) selectSOPSandbox(ctx context.Context, wf domain.WorkflowDefinit
 		}
 		// The set of online machines may have changed during the model call.
 		compatible := func(runner domain.Runner) bool {
-			return sopNativeRunnerSupports(runner, profile.Driver, wf, repositories)
+			return sopNativeRunnerSupports(runner, profile.Driver, wf, repositories) && e.repo.CheckRunnerIssueAssets(*ec, runner) == nil
 		}
 		target, ok := e.repo.Runner(ec.ExecutionRunnerID)
 		if !ok || !poolRunnerEligible(target, poolLabel) || !compatible(target) {

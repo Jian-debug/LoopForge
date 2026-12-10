@@ -29,6 +29,7 @@ RUNNER_ID = "runner-windows-lifecycle"
 SESSION = "fixture-runner-session"
 BIND_CODE = "fixture-one-time-bind-code"
 CREDENTIAL_CANARY = "fixture-local-cli-login-must-stay-local"
+INSTALLER_TIMEOUT = 180
 
 # This is a native CLI process, not a mocked subprocess call. It checks its
 # real local login file and session continuation, without contacting a model.
@@ -454,8 +455,8 @@ class WindowsRunnerLifecycleTest(unittest.TestCase):
         paths = list(self.root.glob("runner-*.log")) + list(self.root.rglob("stderr.log"))
         return "\n".join(path.read_text(errors="replace") for path in paths)
 
-    def await_condition(self, predicate, process, message):
-        deadline = time.monotonic() + 20
+    def await_condition(self, predicate, process, message, timeout=20):
+        deadline = time.monotonic() + timeout
         with self.server.condition:
             while not predicate():
                 if (process is not None and process.poll() is not None) or time.monotonic() >= deadline:
@@ -638,7 +639,7 @@ console.error("EXPECTED_NATIVE_FAILURE"); process.exit(7);
                     "-File", str(Path(__file__).resolve().parents[1] / "deploy/bind-cli.ps1"),
                     "-InstallDirectory", str(install), *arguments,
                 ], env=process_environment, cwd=self.root, stdin=subprocess.DEVNULL,
-                    stdout=log, stderr=subprocess.STDOUT, timeout=180)
+                    stdout=log, stderr=subprocess.STDOUT, timeout=INSTALLER_TIMEOUT)
         except subprocess.TimeoutExpired:
             timed_out = True
         if timed_out:
@@ -650,7 +651,7 @@ console.error("EXPECTED_NATIVE_FAILURE"); process.exit(7);
                 diagnostics = self.diagnostics()
             except OSError as error:
                 diagnostics = "Cannot read Runner diagnostics: " + str(error)
-            message = ("Installer command exceeded the 180-second harness budget.\n"
+            message = (f"Installer command exceeded the {INSTALLER_TIMEOUT}-second harness budget.\n"
                        "Partial installer-command.log:\n" + partial_output
                        + "\nRunner diagnostics:\n" + diagnostics)
             for secret in (BIND_CODE, SESSION, CREDENTIAL_CANARY):
@@ -715,11 +716,13 @@ const timer = setInterval(() => { if (fs.existsSync("busy.release")) clearInterv
         (self.workspace / "busy.release").touch()
         self.await_condition(lambda: "busy" in self.server.completed, None, "busy task was interrupted")
         self.assertEqual(self.server.completed["busy"]["status"], "success")
-        self.await_condition(lambda: self.kernel.WaitForSingleObject(handle, 0) == 0, None, "old Runner still active")
+        # The installer downloads and verifies the complete bundle before stopping the old Runner.
+        self.await_condition(lambda: self.kernel.WaitForSingleObject(handle, 0) == 0, None,
+                             "old Runner still active", timeout=INSTALLER_TIMEOUT)
         def candidate_committed():
             cfg = json.loads((install / "config.json").read_text(encoding="utf-8-sig"))
             return cfg["RunnerBinary"] != original["binary"]
-        self.await_condition(candidate_committed, None, "installer did not commit the replacement")
+        self.await_condition(candidate_committed, None, "installer did not commit the replacement", timeout=INSTALLER_TIMEOUT)
         _, updated = self.retain_installed_process(install)
         self.assertEqual(Path(updated["binary"]).read_bytes(), candidate)
         self.assertEqual(self.server.count("/api/runners/register"), 1)

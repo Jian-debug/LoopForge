@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func undeliveredFixture(t *testing.T) (remote, work string) {
@@ -44,6 +45,38 @@ func undeliveredStatuses(work UndeliveredWork) map[string]string {
 		out[f.Path] = f.Status
 	}
 	return out
+}
+
+func TestDetectUndeliveredWorkKeepsPushedCRLFClean(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	if err := os.WriteFile(global, []byte("[core]\n\tautocrlf = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, work := undeliveredFixture(t)
+	target := filepath.Join(work, "src", "app.js")
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	workBranchGit(t, work, "checkout", "--", "src/app.js")
+	raw, err := os.ReadFile(target)
+	if err != nil || !strings.Contains(string(raw), "\r\n") {
+		t.Fatalf("checkout did not produce CRLF: %q, %v", raw, err)
+	}
+	// Change stat metadata so Git has to compare the working bytes again.
+	if err := os.Chtimes(target, time.Unix(1234567890, 0), time.Unix(1234567890, 0)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := DetectUndeliveredWork(work)
+	if err != nil || !got.Empty() || len(got.Diff) != 0 {
+		t.Fatalf("pushed CRLF reported as undelivered: %+v, %v", got, err)
+	}
+	writeUndeliveredFile(t, work, "src/app.js", "export const a = 2\r\n")
+	got, err = DetectUndeliveredWork(work)
+	if err != nil || got.Empty() || !strings.Contains(string(got.Diff), "+export const a = 2") {
+		t.Fatalf("missing real edit: %+v, %v", got, err)
+	}
 }
 
 func TestDetectUndeliveredWorkCleanCheckout(t *testing.T) {

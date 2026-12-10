@@ -43,16 +43,23 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 	owner, attempt := lastFinishedNode(r)
 	var artifacts []domain.Artifact
 	var notes []string
+	var omitted []string
+	ctx := gitwork.WithWorkspaceCheckoutRoot(context.Background(), workspace)
 	for _, rc := range r.RepositoryContexts() {
 		if rc.ReadOnly || strings.TrimSpace(rc.CloneURL) == "" {
 			continue
 		}
-		work, err := gitwork.DetectUndeliveredWork(repositoryWorkspacePath(workspace, rc))
+		work, err := gitwork.DetectUndeliveredWorkContext(ctx, repositoryWorkspacePath(workspace, rc))
 		if err != nil {
 			log.Printf("detect undelivered work %s/%s: %v", r.ID, rc.Name, err)
 			continue
 		}
-		if work.Empty() {
+		if len(work.UncertainPaths) > 0 {
+			message := fmt.Sprintf(lang.Text("仓库 %q 中这些路径的本地内容需要在原工作区核对：%s。", "Local content at these paths in repository %q needs checking in the original workspace: %s."), rc.WorkspaceDir, strings.Join(work.UncertainPaths, ", "))
+			omitted = append(omitted, message)
+			e.updateRun(r.ID, func(c *domain.Run) { e.event(c, owner, "workspace.delivery_uncertain", message) })
+		}
+		if work.Empty() || (len(work.UncertainPaths) > 0 && len(work.Files) == 0 && len(work.Diff) == 0) {
 			continue
 		}
 		name := "undelivered.patch"
@@ -82,7 +89,9 @@ func (e *Engine) archiveUndeliveredWork(r domain.Run, workspace string) {
 	}
 	message := lang.Text("代码改动没有推送到远端仓库，运行结束后工作区会被回收：", "Code changes were not pushed to a remote repository, and the workspace is reclaimed after the run: ") +
 		strings.Join(notes, lang.Text("；", "; ")) + lang.Text("。", ".")
-	if len(artifacts) > 0 {
+	if len(artifacts) > 0 && len(omitted) > 0 {
+		message += fmt.Sprintf(lang.Text(" 可下载 %s 恢复补丁中已确认的改动。请在原工作区核对下列路径中的未暂存修改或子模块内部的改动。", " Download %s to recover the confirmed changes. Inspect the listed paths in the original workspace for unstaged edits or changes inside submodules."), undeliveredChangesArtifact) + " " + strings.Join(omitted, " ")
+	} else if len(artifacts) > 0 {
 		message += fmt.Sprintf(lang.Text(
 			"找回方式任选其一：下载运行产物 %s 里的完整 diff，在仓库里检出上面注明的提交后 git apply；或在运行详情点「恢复工作区」找回文件。之后再提交并推送。",
 			" To recover them, either download the full diff in the %s artifact, check out the commit named above in the repository and git apply it, or click Restore workspace on the run details page. Then commit and push."),

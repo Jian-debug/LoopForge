@@ -3,6 +3,7 @@ package gitwork
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -126,37 +127,68 @@ func resolveCommitSHA(ctx context.Context, workspace, ref string, gitArgs ...str
 // and LOOP deliverable markdown are excluded. Untracked source files are
 // intent-added so they appear in the list. No recorded baseline yields nil.
 func PatchInventory(workspace string) ([]byte, error) {
+	return PatchInventoryContext(context.Background(), workspace)
+}
+
+func PatchInventoryContext(ctx context.Context, workspace string) ([]byte, error) {
 	// Parallel branches finishing together inventory the same checkout;
 	// StageUntracked's git add -N would race on .git/index.lock.
 	unlock := lockPatchWorkspace(workspace)
 	defer unlock()
-	baseline, err := os.ReadFile(BaselinePath(workspace))
+	inspection, err := openWorkspaceInspection(ctx, workspace)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	sha := strings.TrimSpace(string(baseline))
+	defer inspection.close()
+	sha, err := inspection.baseline()
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	if sha == "" {
 		return nil, nil
 	}
-	sha = nearestPatchBaseline(workspace, sha)
-	if err := StageUntracked(workspace); err != nil {
+	if !isObjectID(sha) {
+		return nil, fmt.Errorf("invalid repository baseline")
+	}
+	sha = inspection.nearestPatchBaseline(sha)
+	if err := inspection.stageUntracked(); err != nil {
 		return nil, err
 	}
-	nameStatus, err := diffAgainstBaseline(workspace, sha, "--name-status")
+	nameStatus, err := inspection.diffAgainstBaseline(sha, "--name-status")
 	if err != nil {
 		return nil, err
 	}
-	numstat, err := diffAgainstBaseline(workspace, sha, "--numstat")
+	numstat, err := inspection.diffAgainstBaseline(sha, "--numstat")
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(nameStatus)) == 0 && len(bytes.TrimSpace(numstat)) == 0 {
+	files := ParseNameStatusNumstat(nameStatus, numstat)
+	dirty, err := inspection.dirtySubmodules(ExcludePathspecs...)
+	if err != nil {
+		return nil, err
+	}
+	if len(dirty) > 0 {
+		listed := make(map[string]bool, len(files))
+		for _, file := range files {
+			listed[file.Path] = true
+		}
+		for _, path := range dirty {
+			if !listed[path] {
+				files = append(files, PatchFileSummary{Path: path, Status: "M"})
+			}
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	}
+	if len(files) == 0 {
 		return nil, nil
 	}
-	summary := []byte(RenderPatchInventory(ParseNameStatusNumstat(nameStatus, numstat)))
+	summary := []byte(RenderPatchInventory(files))
 	if len(bytes.TrimSpace(summary)) == 0 {
 		return nil, nil
 	}
@@ -166,14 +198,15 @@ func PatchInventory(workspace string) ([]byte, error) {
 	return summary, nil
 }
 
-func diffAgainstBaseline(workspace, sha string, extra ...string) ([]byte, error) {
-	args := append([]string{"-C", workspace, "diff"}, extra...)
+func (w *workspaceInspection) diffAgainstBaseline(sha string, extra ...string) ([]byte, error) {
+	args := append([]string{"diff"}, extra...)
 	args = append(args, sha, "--", ".")
 	args = append(args, ExcludePathspecs...)
-	out, err := exec.Command("git", args...).CombinedOutput()
+	out, err := w.git(nil, args...)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() > 1 {
-			return nil, fmt.Errorf("git diff baseline: %w: %s", err, strings.TrimSpace(string(out)))
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return nil, fmt.Errorf("git diff baseline: %w", err)
 		}
 	}
 	return out, nil
@@ -184,33 +217,33 @@ func diffAgainstBaseline(workspace, sha string, extra ...string) ([]byte, error)
 // into "everything since LOOP checkout". The recorded checkout SHA is the
 // fallback when no nearer upstream exists. The current branch tip is skipped
 // so a pushed work branch does not collapse the patch to empty.
-func nearestPatchBaseline(workspace, recorded string) string {
-	headOut, err := exec.Command("git", "-C", workspace, "rev-parse", "HEAD").Output()
+func (w *workspaceInspection) nearestPatchBaseline(recorded string) string {
+	headOut, err := w.git(nil, "rev-parse", "HEAD")
 	if err != nil {
 		return recorded
 	}
 	head := strings.TrimSpace(string(headOut))
 	best := strings.TrimSpace(recorded)
-	bestCount, bestOK := revListCount(workspace, best, head)
+	bestCount, bestOK := w.revListCount(best, head)
 	if !bestOK {
 		bestCount = int(^uint(0) >> 1)
 	}
-	refs, err := exec.Command("git", "-C", workspace, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/remotes/origin").Output()
+	refs, err := w.git(nil, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/remotes/origin")
 	if err != nil {
 		return best
 	}
 	for _, line := range strings.Split(string(refs), "\n") {
 		sha, name, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || sha == "" || sha == head {
+		if !ok || !isObjectID(sha) || sha == head {
 			continue
 		}
 		if strings.EqualFold(name, "origin/HEAD") {
 			continue
 		}
-		if exec.Command("git", "-C", workspace, "merge-base", "--is-ancestor", sha, head).Run() != nil {
+		if _, err := w.git(nil, "merge-base", "--is-ancestor", sha, head); err != nil {
 			continue
 		}
-		n, ok := revListCount(workspace, sha, head)
+		n, ok := w.revListCount(sha, head)
 		if !ok {
 			continue
 		}
@@ -224,12 +257,12 @@ func nearestPatchBaseline(workspace, recorded string) string {
 	return best
 }
 
-func revListCount(workspace, from, to string) (int, bool) {
+func (w *workspaceInspection) revListCount(from, to string) (int, bool) {
 	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
-	if from == "" || to == "" {
+	if !isObjectID(from) || !isObjectID(to) {
 		return 0, false
 	}
-	out, err := exec.Command("git", "-C", workspace, "rev-list", "--count", from+".."+to).Output()
+	out, err := w.git(nil, "rev-list", "--count", from+".."+to)
 	if err != nil {
 		return 0, false
 	}

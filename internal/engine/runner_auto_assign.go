@@ -145,6 +145,12 @@ func (e *Engine) prepareAutoAssign(ctx context.Context, wf domain.WorkflowDefini
 	var candidates []autoAssignCandidate
 	var incompatible error
 	for _, candidate := range e.autoAssignCandidates(ec, false) {
+		if err := e.repo.CheckRunnerIssueAssets(ec, candidate.runner); err != nil {
+			if incompatible == nil {
+				incompatible = err
+			}
+			continue
+		}
 		if err := e.planAutoAssignCandidate(&candidate, wf, ec, repositories); err != nil {
 			if incompatible == nil {
 				incompatible = err
@@ -267,7 +273,8 @@ func (e *Engine) autoAssignPlan(run domain.Run, target string, runner *domain.Ru
 		message = "已自动分配至执行机器 " + cmp.Or(runner.Name, runner.ID)
 	}
 	for _, candidate := range candidates {
-		if candidate.bucket() == target && e.planAutoAssignCandidate(&candidate, wf, ec, run.RepositoryContexts()) == nil &&
+		if candidate.bucket() == target && e.repo.CheckQueuedRunnerIssueAssets(run, candidate.runner) == nil &&
+			e.planAutoAssignCandidate(&candidate, wf, ec, run.RepositoryContexts()) == nil &&
 			e.candidateSupportsSandbox(candidate, wf.SandboxSnapshot.Profile.Driver) {
 			return repo.AutoAssignPlan{ExecutionContext: candidate.bind(ec), ExecutorDefaults: candidate.executorDefaults, EventMessage: message}, true
 		}
@@ -283,7 +290,8 @@ func (e *Engine) checkAutoRunReachable(run domain.Run, now time.Time) string {
 	offline := false
 	graceStart := run.QueueEnteredAt
 	for _, candidate := range e.autoAssignCandidates(ec, true) {
-		if e.planAutoAssignCandidate(&candidate, wf, ec, run.RepositoryContexts()) != nil ||
+		if e.repo.CheckQueuedRunnerIssueAssets(run, candidate.runner) != nil ||
+			e.planAutoAssignCandidate(&candidate, wf, ec, run.RepositoryContexts()) != nil ||
 			!e.candidateSupportsSandbox(candidate, wf.SandboxSnapshot.Profile.Driver) {
 			continue
 		}

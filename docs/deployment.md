@@ -360,8 +360,10 @@ script runs the same migration against its Compose database. It widens an existi
 `run_artifacts.content` column from `TEXT` to `MEDIUMTEXT` for inline artifacts
 and preserves existing data, character set, collation and nullability. Larger
 files use separate chunk tables added at platform startup.
-For a deployment using an external MySQL server and no Compose startup, run this
-SQL file in the deployment's database upgrade step before starting the new binary.
+The same startup step runs `migrations/058_user_cli_credentials_longtext.sql` to widen
+`user_configs.agent_cli_credentials` to `LONGTEXT` for discovered CLI model catalogs.
+For a deployment using an external MySQL server and no Compose startup, run both
+SQL files in the deployment's database upgrade step before starting the new binary.
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
 
