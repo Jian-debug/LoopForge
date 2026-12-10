@@ -286,7 +286,7 @@ function renderIssueDetailTab(){
 }
 function drawerFact(label,value,title){return `<div class="detail-fact"><span>${label}</span><b title="${escapeHTML(title||value||'')}">${value===''||value==null?'—':value}</b></div>`}
 function clarificationOverviewCard(issue){
-  const c=issue.clarification||{},source=issue.source==='gongfeng'?'工蜂':issue.source==='tapd'?'TAPD':'LoopForge';
+  const c=issue.clarification||{},source=issue.source==='gongfeng'?'工蜂':issue.source==='tapd'?'TAPD':'招商路检';
   if(issueClarifying(issue.id)||c.status==='analyzing'){
     return `<div class="clarify-overview"><span>…</span><div><b>${lfT('澄清正在后台分析','Clarification is running in the background')}</b><small>${lfT('关闭网页也不会中断，点查看可回到分析过程','Closing this page will not interrupt it. Click View to follow the progress.')}</small></div><button class="button ghost small" data-start-clarify>${lfT('查看','View')}</button></div>`;
   }
@@ -828,7 +828,7 @@ function clarifyPane(issue,project){
   const chatOnly=issueWithoutSOP(issue);
   const c=recoverClarifyView(issue.clarification||{}),source=issue.source==='gongfeng'?'工蜂 Issue':issue.source==='tapd'?'TAPD 需求':'工作项';
   if(c.status==='ready'&&submittedClarifyDraft?.issueId===issue.id)submittedClarifyDraft=null;
-  const writeBack=c.writeBackStatus==='succeeded'?`已写回 ${source}`:c.writeBackStatus==='failed'?'写回失败':c.writeBackStatus==='skipped'?'仅保存到 LoopForge':'';
+  const writeBack=c.writeBackStatus==='succeeded'?`已写回 ${source}`:c.writeBackStatus==='failed'?'写回失败':c.writeBackStatus==='skipped'?'仅保存到招商路检·AI开发协作平台':'';
   if(c.status==='ready'&&c.summary){
     const pending=c.writeBackStatus==='pending'&&(issue.source==='tapd'||issue.source==='gongfeng')&&issue.externalRef;
     const retry=c.writeBackStatus==='failed'?`<button class="button primary small" data-retry-clarify>重试写回原单</button>`:'';
@@ -1011,7 +1011,7 @@ function conversationRepoCards(issue,data){
 // 对话需求的阶段卡片：合入为绿、进行中为蓝；没合入就关闭的保持中性，不当成交付成功。
 function conversationHeadState(issue){
   const st=issueCurrentStage(issue);
-  if(issueManuallyClosed(issue))return{tone:'',label:'需求已关闭',hint:'需求已在 LoopForge 中手动关闭，需要继续时先重新打开'};
+  if(issueManuallyClosed(issue))return{tone:'',label:'需求已关闭',hint:'需求已在招商路检·AI开发协作平台中手动关闭，需要继续时先重新打开'};
   if(issueTrackerClosed(issue)&&!issueMergedDelivery(issue))return{tone:'',label:st.label,hint:'外部工作项已关闭'};
   if(deliveryLocked(issue)){
     const merged=issueMergedDelivery(issue);
@@ -1321,7 +1321,7 @@ function activityPane(issue,data){
   const commentHtml=comments.slice().reverse().map(c=>`<div class="comment-row"><div class="muted" data-i18n-skip>${escapeHTML(c.authorType==='agent'?'Agent':c.authorId||lfT('成员','Member'))} · ${new Date(c.createdAt).toLocaleString()}</div><p data-i18n-skip>${escapeHTML(c.body)}</p></div>`).join('')||'<div class="detail-empty compact">暂无讨论</div>';
   const pending=issueCommentSubmissions.has(issue.id)?' disabled':'';
   const commentForm=issueDiscussionWritable(issue)
-    ?`<form class="issue-comment-form" data-issue-comment><label for="issueCommentBody">${lfT('添加评论','Add a comment')}</label><textarea id="issueCommentBody" class="input" name="body" rows="3" aria-describedby="issueCommentHint" required${pending?' readonly':''}>${escapeHTML(issueCommentDrafts.get(issue.id)||'')}</textarea><div class="issue-comment-footer"><small id="issueCommentHint">${lfT('评论保存在 LoopForge。','Comments are saved in LoopForge.')}</small><button type="submit" class="button primary small"${pending}>${lfT('发表评论','Post comment')}</button></div><p role="status"></p></form>`
+    ?`<form class="issue-comment-form" data-issue-comment><label for="issueCommentBody">${lfT('添加评论','Add a comment')}</label><textarea id="issueCommentBody" class="input" name="body" rows="3" aria-describedby="issueCommentHint" required${pending?' readonly':''}>${escapeHTML(issueCommentDrafts.get(issue.id)||'')}</textarea><div class="issue-comment-footer"><small id="issueCommentHint">${lfT('评论保存在招商路检·AI开发协作平台。','Comments are saved in 招商路检·AI开发协作平台.')}</small><button type="submit" class="button primary small"${pending}>${lfT('发表评论','Post comment')}</button></div><p role="status"></p></form>`
     :`<p class="muted" data-i18n-skip>${lfT('有写入权限的成员可在这里发表评论。','Project members with write access can comment here.')}</p>`;
   const items=[];
   for(const item of [task,data.deletionTask].filter((t,i,all)=>t&&all.findIndex(x=>x?.id===t.id)===i)){

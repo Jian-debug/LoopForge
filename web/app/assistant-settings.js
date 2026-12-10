@@ -242,7 +242,7 @@ function assistantMemoryPanelHTML(p){
  return `<section class="asst-panel"><header class="asst-panel-head"><h2>记忆</h2><p>打开后 AI 助手每轮都会带上这些记忆，并在你让它记住、或发现长期有用的偏好时自己更新，保存不需要确认。只对你本人生效，不会记录密钥和密码。</p></header>
   <div class="asst-rows">${assistantPrefsSwitchRow('memoryEnabled','跨会话记忆','关闭后 AI 助手不再读取或更新记忆，已有内容会保留。',p.memoryEnabled)}</div>
   <label class="asst-rules-label" for="assistantPrefsMemory">记忆内容</label>
-  <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="6" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="例如：我主要维护 LoopForge 后端；提交信息用英文；PR 描述附上测试命令。">${escapeHTML(memory)}</textarea>
+  <textarea id="assistantPrefsMemory" class="input asst-rules asst-memory" name="memory" rows="6" maxlength="${ASSISTANT_MEMORY_MAX}" placeholder="例如：我主要维护招商路检·AI开发协作平台后端；提交信息用英文；PR 描述附上测试命令。">${escapeHTML(memory)}</textarea>
   <div class="asst-rules-foot"><span id="assistantPrefsMemoryCount" class="asst-count">${memory.length} / ${ASSISTANT_MEMORY_MAX}</span></div></section>`;
 }
 function assistantPrefsSwitchRow(name,title,help,on){
