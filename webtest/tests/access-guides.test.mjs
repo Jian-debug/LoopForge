@@ -70,7 +70,7 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
   assert.match(body.textContent, /访问密钥已创建/);
   assert.match(body.textContent, /我的访问密钥/);
   assert.doesNotMatch(body.textContent, /Token/);
-  assert.match(body.textContent, /连接 LoopForge 平台 MCP/);
+  assert.match(body.textContent, /连接招商路检·AI开发协作平台 MCP/);
   assert.match(body.querySelector('[data-copy-mcp-prompt]').textContent, /复制 MCP 接入提示词/);
   assert.equal(body.querySelector('[data-revealed-client]'), null, 'CLI picker must not be rendered');
   assert.equal(body.querySelector('.token-client-picker'), null, 'client selector must not be rendered');
@@ -194,6 +194,8 @@ test('token management renders CLI-agnostic MCP prompt, standing setup card, and
 });
 
 const HAN = /[㐀-鿿]/;
+const BRAND = '招商路检·AI开发协作平台';
+const withoutBrand = text => String(text).replaceAll(BRAND, '').replaceAll('招商路检', '');
 const ATTRS = ['placeholder', 'title', 'aria-label', 'data-tip', 'data-tooltip'];
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE', 'NOSCRIPT']);
 
@@ -202,11 +204,11 @@ function leftoverChinese(window, root) {
   for (const el of [root, ...root.querySelectorAll('*')]) {
     if (SKIP_TAGS.has(el.tagName) || el.closest('[data-i18n-skip]')) continue;
     for (const node of el.childNodes) {
-      if (node.nodeType === 3 && HAN.test(window.lfTranslate(node.nodeValue))) left.push(node.nodeValue.trim());
+      if (node.nodeType === 3 && HAN.test(withoutBrand(window.lfTranslate(node.nodeValue)))) left.push(node.nodeValue.trim());
     }
     for (const name of ATTRS) {
       const value = el.getAttribute(name);
-      if (value && HAN.test(window.lfTranslate(value))) left.push(`${name}="${value}"`);
+      if (value && HAN.test(withoutBrand(window.lfTranslate(value)))) left.push(`${name}="${value}"`);
     }
   }
   return left;
@@ -280,7 +282,7 @@ test('personal token UI shows standing MCP prompt, key selector, and translates 
   assert.match(copied, /ENDPOINT: https:\/\/studio\.example\/mcp/);
   assert.match(copied, /API_TOKEN: <API_TOKEN>/);
   assert.match(copied, /placeholder/);
-  assert.doesNotMatch(copied, /[㐀-鿿]/, 'English mode prompt has no Chinese text');
+  assert.doesNotMatch(withoutBrand(copied), HAN, 'English mode prompt has no Chinese text');
 
   // Selecting an existing retrievable key reveals and copies the ready-to-paste prompt.
   app.evaluate(`state.accessTokens=${JSON.stringify([token2, token, legacyToken])};renderAccessTokens();`);
@@ -297,7 +299,7 @@ test('personal token UI shows standing MCP prompt, key selector, and translates 
   await settle(6);
   assert.match(copied, /API_TOKEN: af_revealed_1/);
   assert.match(copied, /Authorization: Bearer af_revealed_1/);
-  assert.doesNotMatch(copied, /[㐀-鿿]/, 'English mode selected-key prompt has no Chinese text');
+  assert.doesNotMatch(withoutBrand(copied), HAN, 'English mode selected-key prompt has no Chinese text');
 
   // Row-level prompt copy reveals and copies that specific key.
   body.querySelector('[data-copy-token-prompt="token-2"]').click();

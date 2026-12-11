@@ -200,7 +200,7 @@
   // A slot in the chat sentences below holds either a placeholder the chat
   // writes itself or a name someone typed. Only the placeholders are product
   // copy; a name stays as typed even when it equals a dictionary key.
-  const PLACEHOLDERS = new Set(['LoopForge 云端', '加载执行机器…', '执行机器加载失败', '由 Agent 选择', '任务运行环境']);
+  const PLACEHOLDERS = new Set(['招商路检云端', '加载执行机器…', '执行机器加载失败', '由 Agent 选择', '任务运行环境']);
   const placeholder = name => PLACEHOLDERS.has(name) && Object.prototype.hasOwnProperty.call(dict, name) ? dict[name] : name;
   const nword = (n, one, many) => `${n} ${n === '1' ? one : many}`;
   const spoke = (n, partial) => `${nword(n, 'person', 'people')} spoke${partial ? ', some earlier speakers were not recorded' : ''}`;

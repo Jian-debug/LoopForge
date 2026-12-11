@@ -123,7 +123,7 @@ const enReport=ctx.buildObsReportHTML();
 assert.match(enReport,/<html lang="en">/);
 assert.match(enReport,/Usage report/);
 assert.doesNotMatch(enReport,/成功率|返工率|各模型用量|交付明细|已交付|暂无数据|未识别/);
-assert.doesNotMatch(enReport,/[一-龥]/);
+assert.doesNotMatch(enReport.replaceAll('招商路检·AI开发协作平台',''),/[一-龥]/);
 ctx.lfT=zh=>zh;
 assert.equal(ctx.obsDeliveryStatusText({runStatus:'succeeded'}),'已完成');
 assert.match(ctx.costLabel(0,false),/未识别/);

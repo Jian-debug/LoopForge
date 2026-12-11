@@ -6,13 +6,13 @@ function accessMcpAgentPrompt(base,token){
   const tokenValue = hasToken ? rawToken : '<API_TOKEN>';
   if(hasToken){
     return window.lfT(
-      `请为当前客户端接入 LoopForge 平台 MCP（Streamable HTTP，服务名建议 loopforge），并验证连通性。\n\n连接参数：\n- ENDPOINT: ${endpoint}\n- API_TOKEN: ${tokenValue}\n- 请求头: Authorization: Bearer ${tokenValue}\n\n要求：\n1. 按你当前 CLI / 客户端自身的用户级 MCP 配置方式新增或更新该服务，保留现有其他 MCP 配置，不要写入项目仓库。\n2. 上方参数已包含完整接入地址与访问密钥，直接使用即可，不要遗留占位符。\n3. 配置完成后通过 tools/list 或客户端 MCP 检查确认可正常获取工具列表；回复时请对密钥脱敏。`,
-      `Connect your current CLI/client to the LoopForge platform MCP server (Streamable HTTP, suggested server name: loopforge) and verify the connection.\n\nConnection details:\n- ENDPOINT: ${endpoint}\n- API_TOKEN: ${tokenValue}\n- Header: Authorization: Bearer ${tokenValue}\n\nRequirements:\n1. Add or update this server in your user-level MCP configuration using your client's native method, preserving existing MCP servers and never writing credentials into project repositories.\n2. The endpoint and access key above are ready to use; do not ask for them again or leave placeholders.\n3. Verify the connection (for example via tools/list or your client's MCP check) and mask the key in your final reply.`
+      `请为当前客户端接入招商路检·AI开发协作平台 MCP（Streamable HTTP，服务名建议 loopforge），并验证连通性。\n\n连接参数：\n- ENDPOINT: ${endpoint}\n- API_TOKEN: ${tokenValue}\n- 请求头: Authorization: Bearer ${tokenValue}\n\n要求：\n1. 按你当前 CLI / 客户端自身的用户级 MCP 配置方式新增或更新该服务，保留现有其他 MCP 配置，不要写入项目仓库。\n2. 上方参数已包含完整接入地址与访问密钥，直接使用即可，不要遗留占位符。\n3. 配置完成后通过 tools/list 或客户端 MCP 检查确认可正常获取工具列表；回复时请对密钥脱敏。`,
+      `Connect your current CLI/client to the 招商路检·AI开发协作平台 platform MCP server (Streamable HTTP, suggested server name: loopforge) and verify the connection.\n\nConnection details:\n- ENDPOINT: ${endpoint}\n- API_TOKEN: ${tokenValue}\n- Header: Authorization: Bearer ${tokenValue}\n\nRequirements:\n1. Add or update this server in your user-level MCP configuration using your client's native method, preserving existing MCP servers and never writing credentials into project repositories.\n2. The endpoint and access key above are ready to use; do not ask for them again or leave placeholders.\n3. Verify the connection (for example via tools/list or your client's MCP check) and mask the key in your final reply.`
     );
   }
   return window.lfT(
-    `请为当前客户端接入 LoopForge 平台 MCP（Streamable HTTP，服务名建议 loopforge），并验证连通性。\n\n连接参数：\n- ENDPOINT: ${endpoint}\n- API_TOKEN: <API_TOKEN>\n- 请求头: Authorization: Bearer <API_TOKEN>\n\n要求：\n1. 按你当前 CLI / 客户端自身的用户级 MCP 配置方式新增或更新该服务，保留现有其他 MCP 配置，不要写入项目仓库。\n2. 当前 API_TOKEN 为占位符；写入配置前请先向我索取真实的访问密钥（可在 LoopForge「设置 → 访问密钥」获取或新建），切勿将占位符直接写入配置。\n3. 配置完成后通过 tools/list 或客户端 MCP 检查确认可正常获取工具列表；回复时请对密钥脱敏。`,
-    `Connect your current CLI/client to the LoopForge platform MCP server (Streamable HTTP, suggested server name: loopforge) and verify the connection.\n\nConnection details:\n- ENDPOINT: ${endpoint}\n- API_TOKEN: <API_TOKEN>\n- Header: Authorization: Bearer <API_TOKEN>\n\nRequirements:\n1. Add or update this server in your user-level MCP configuration using your client's native method, preserving existing MCP servers and never writing credentials into project repositories.\n2. API_TOKEN is currently a placeholder; ask me for a real access key (from LoopForge Settings -> Access keys) before writing the config, and never save the placeholder literally.\n3. Verify the connection (for example via tools/list or your client's MCP check) and mask the key in your final reply.`
+    `请为当前客户端接入招商路检·AI开发协作平台 MCP（Streamable HTTP，服务名建议 loopforge），并验证连通性。\n\n连接参数：\n- ENDPOINT: ${endpoint}\n- API_TOKEN: <API_TOKEN>\n- 请求头: Authorization: Bearer <API_TOKEN>\n\n要求：\n1. 按你当前 CLI / 客户端自身的用户级 MCP 配置方式新增或更新该服务，保留现有其他 MCP 配置，不要写入项目仓库。\n2. 当前 API_TOKEN 为占位符；写入配置前请先向我索取真实的访问密钥（可在招商路检·AI开发协作平台「设置 → 访问密钥」获取或新建），切勿将占位符直接写入配置。\n3. 配置完成后通过 tools/list 或客户端 MCP 检查确认可正常获取工具列表；回复时请对密钥脱敏。`,
+    `Connect your current CLI/client to the 招商路检·AI开发协作平台 platform MCP server (Streamable HTTP, suggested server name: loopforge) and verify the connection.\n\nConnection details:\n- ENDPOINT: ${endpoint}\n- API_TOKEN: <API_TOKEN>\n- Header: Authorization: Bearer <API_TOKEN>\n\nRequirements:\n1. Add or update this server in your user-level MCP configuration using your client's native method, preserving existing MCP servers and never writing credentials into project repositories.\n2. API_TOKEN is currently a placeholder; ask me for a real access key (from 招商路检·AI开发协作平台 Settings -> Access keys) before writing the config, and never save the placeholder literally.\n3. Verify the connection (for example via tools/list or your client's MCP check) and mask the key in your final reply.`
   );
 }
 // 对外展示的固定接入地址：优先使用部署下发的 APP_DOMAIN，避免硬编码固定域名。
@@ -231,7 +231,7 @@ function accessTokenSetupHTML({base,token,activeTokens,selectableTokens,selected
     <div class="token-setup-layout">
       <div class="token-setup-intro">
         ${badge}
-        <h2 id="token-setup-title" tabindex="-1">连接 LoopForge 平台 MCP</h2>
+        <h2 id="token-setup-title" tabindex="-1">连接招商路检·AI开发协作平台 MCP</h2>
         <p>接入后，可在任意 AI CLI 或客户端对话中查询项目、需求和运行进度，无需区分客户端类型。</p>
         <div class="token-endpoint-box">
           <div class="token-endpoint-head">

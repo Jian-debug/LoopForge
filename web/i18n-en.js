@@ -6206,3 +6206,34 @@ window.LF_I18N_PRODUCT_ONLY = {
 };
 
 window.LF_I18N_EN['运行版本与健康状态'] = 'Runtime version and health';
+
+// Product renaming: the brand stays untranslated; only the surrounding copy is English.
+Object.assign(window.LF_I18N_EN, {
+  "招商路检·AI开发协作平台 · 登录": "招商路检·AI开发协作平台 · Sign in",
+  "招商路检·AI开发协作平台 · 工作台": "招商路检·AI开发协作平台 · Workspace",
+  "招商路检·AI开发协作平台 工作台": "招商路检·AI开发协作平台 workspace",
+  "关联聊天账号 · 招商路检·AI开发协作平台": "Link a chat account · 招商路检·AI开发协作平台",
+  "确认 Bot 操作 · 招商路检·AI开发协作平台": "Confirm a bot action · 招商路检·AI开发协作平台",
+  "工蜂授权已完成 · 招商路检·AI开发协作平台": "Gongfeng authorization finished · 招商路检·AI开发协作平台",
+  "知识库授权已完成 · 招商路检·AI开发协作平台": "Knowledge authorization finished · 招商路检·AI开发协作平台",
+  "招商路检·AI开发协作平台 · 聊天身份关联": "招商路检·AI开发协作平台 · Link your chat identity",
+  "招商路检·AI开发协作平台 · 聊天操作确认": "招商路检·AI开发协作平台 · Confirm a chat action",
+  "招商路检·AI开发协作平台 · 知识库授权": "招商路检·AI开发协作平台 · Knowledge authorization",
+  "招商路检·AI开发协作平台 · 工蜂授权": "招商路检·AI开发协作平台 · Gongfeng authorization",
+  "选择预览站点 · 招商路检·AI开发协作平台": "Choose a preview site · 招商路检·AI开发协作平台",
+  "招商路检·AI开发协作平台 VS Code": "招商路检·AI开发协作平台 VS Code",
+  "招商路检云端": "招商路检 Cloud",
+  "招商路检本地账号": "招商路检 local account",
+  "接入平台 MCP（招商路检·AI开发协作平台）": "Platform MCP (招商路检·AI开发协作平台)",
+  "无法连接招商路检·AI开发协作平台后端": "Could not connect to the 招商路检·AI开发协作平台 backend",
+  "给招商路检·AI开发协作平台发消息，或贴一张图": "Message 招商路检·AI开发协作平台, or paste an image",
+  "仅保存到招商路检·AI开发协作平台": "Saved only in 招商路检·AI开发协作平台",
+  "评论保存在招商路检·AI开发协作平台。": "Comments are saved in 招商路检·AI开发协作平台.",
+  "需求已在招商路检·AI开发协作平台中手动关闭，需要继续时先重新打开": "The requirement was closed manually in 招商路检·AI开发协作平台; reopen it to continue",
+  "该需求已在招商路检·AI开发协作平台中手动关闭。如需继续修改或执行，请先重新打开。": "This requirement was closed manually in 招商路检·AI开发协作平台. Reopen it before continuing.",
+  "由招商路检·AI开发协作平台用量分析导出。日志与 Trace 请在运行记录中查看。": "Exported by 招商路检·AI开发协作平台 analytics. Logs and traces live in the run list.",
+  "使用访问密钥将 AI 客户端接入招商路检·AI开发协作平台 MCP，或在脚本中调用 REST API。": "Use an access key to connect your AI client to 招商路检·AI开发协作平台 MCP, or call the REST API from a script.",
+  "连接招商路检·AI开发协作平台 MCP": "Connect to 招商路检·AI开发协作平台 MCP",
+  "接入招商路检·AI开发协作平台 MCP。": " set up 招商路检·AI开发协作平台 MCP. ",
+  "我主要维护招商路检·AI开发协作平台后端；提交信息用英文；PR 描述附上测试命令。": "e.g. I mainly maintain the 招商路检·AI开发协作平台 backend; write commit messages in English; include test commands in PR descriptions."
+});
