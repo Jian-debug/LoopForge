@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -200,12 +201,14 @@ func codexGitShellNames(env map[string]string) []string {
 	return names
 }
 
-// Codex applies include_only after inheritance and set. Match the Unix core
-// environment and retain settings already forwarded explicitly. Values stay
-// in the process environment.
+// Codex applies include_only after inheritance and set. Retain the core
+// environment and settings already forwarded explicitly.
 func withCodexShellEnv(argv, names []string) []string {
-	// Match UNIX_CORE_ENV_VARS in the Codex protocol crate.
 	keys := []string{"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TEMP", "TMP", "TMPDIR", "USER"}
+	if goruntime.GOOS == "windows" {
+		// MXC requires SYSTEMROOT before it can start the tool process.
+		keys = append(keys, "SYSTEMROOT")
+	}
 	const setOverride = "shell_environment_policy.set"
 	var setKeys []string
 	core := -1
