@@ -106,7 +106,10 @@ var legacySiteLink = regexp.MustCompile(`(<a href="[^"]*">)([^<]+)<small>([^<]+)
 func StyleIndex(doc string) string {
 	if start := strings.Index(doc, presentationStart); start >= 0 {
 		if end := strings.Index(doc[start:], presentationEnd); end >= 0 {
-			return doc[:start] + presentation + doc[start+end+len(presentationEnd):]
+			head := strings.Replace(doc[:start], "<title>选择预览站点 · LoopForge</title>", "<title>选择预览站点 · 招商路检·AI开发协作平台</title>", 1)
+			const subtitle = "\n          <em>多仓库前端预览</em>"
+			body := strings.Replace(doc[start+end+len(presentationEnd):], "<span>LoopForge</span>"+subtitle, "<span>招商路检</span>"+subtitle, 1)
+			return head + presentation + body
 		}
 	}
 	doc = legacySiteLink.ReplaceAllStringFunc(doc, func(link string) string {

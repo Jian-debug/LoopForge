@@ -48,6 +48,23 @@ func TestStyleIndexRefreshesAnArchivedPicker(t *testing.T) {
 	}
 }
 
+func TestStyleIndexRebrandsTheArchivedPickerOnly(t *testing.T) {
+	const title = "<title>选择预览站点 · LoopForge</title>"
+	const brand = "<span>LoopForge</span>\n          <em>多仓库前端预览</em>"
+	const repoLink = `<a href="_loopforge-sites/1/index.html" data-site-name="LoopForge"><span>LoopForge</span></a>`
+	archived := "<head>" + title + presentationStart + "old style" + presentationEnd + "</head>" +
+		`<body><div class="site-picker-brand">` + brand + "</div>" + repoLink + "</body>"
+	got := StyleIndex(archived)
+	for _, want := range []string{"<title>选择预览站点 · 招商路检·AI开发协作平台</title>", "<span>招商路检</span>", repoLink} {
+		if !strings.Contains(got, want) {
+			t.Errorf("updated picker is missing %q", want)
+		}
+	}
+	if StyleIndex(got) != got {
+		t.Fatal("refreshing the picker twice changed the result")
+	}
+}
+
 func TestSiteSearchStartsAtMinimum(t *testing.T) {
 	sites := make([]struct{ Name, WorkspaceDir, Href string }, SiteSearchMinimum)
 	for _, n := range []int{SiteSearchMinimum - 1, SiteSearchMinimum} {

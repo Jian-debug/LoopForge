@@ -29,10 +29,13 @@
     const saved = localStorage.getItem('loopforge.lang');
     if (saved === 'en' || saved === 'zh') lang = saved;
   } catch {}
+  const originalTitle = document.title;
+  const englishTitle = originalTitle.replace(/^选择预览站点(?= · |$)/, 'Choose a preview site');
   const applyLang = nextLang => {
     if (nextLang !== 'en' && nextLang !== 'zh') return;
     lang = nextLang;
     root.lang = lang === 'en' ? 'en' : 'zh-CN';
+    document.title = lang === 'en' ? englishTitle : originalTitle;
     if (lang !== 'en') return;
     const titleEl = document.querySelector('[data-i18n-key="title"]');
     if (titleEl) titleEl.textContent = 'Select Preview Site';
