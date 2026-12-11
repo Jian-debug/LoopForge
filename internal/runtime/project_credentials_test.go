@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -45,6 +46,13 @@ func TestProjectCredentialEnvironmentRejectsOccupiedNames(t *testing.T) {
 	}
 }
 
+func expectedCodexCoreAfterPath() string {
+	if goruntime.GOOS == "windows" {
+		return `"SHELL","SYSTEMROOT","TEMP","TMP","TMPDIR","USER"`
+	}
+	return `"SHELL","TEMP","TMP","TMPDIR","USER"`
+}
+
 func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 	const secret = "fixture-project-credential"
 	argv := []string{"codex", "exec", "-c", codexCoreShellEnvironment,
@@ -58,7 +66,7 @@ func TestCodexProjectCredentialShellEnvironment(t *testing.T) {
 	if !containsArgPair(bound.Argv, "-c", `shell_environment_policy.inherit="all"`) || slices.Contains(bound.Argv, codexCoreShellEnvironment) {
 		t.Fatalf("Codex shell inheritance = %q", bound.Argv)
 	}
-	expected := `shell_environment_policy.include_only=["HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PROJECT_TEST_SETTING","PROJECT_TEST_TOKEN","SHELL","TEMP","TMP","TMPDIR","USER","ZDOTDIR"]`
+	expected := `shell_environment_policy.include_only=["HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PROJECT_TEST_SETTING","PROJECT_TEST_TOKEN",` + expectedCodexCoreAfterPath() + `,"ZDOTDIR"]`
 	if !containsArgPair(bound.Argv, "-c", expected) || !slices.Equal(bound.Argv[len(bound.Argv)-3:], argv[len(argv)-3:]) {
 		t.Fatalf("Codex allowlist or resume arguments changed: %q", bound.Argv)
 	}
@@ -115,7 +123,7 @@ func TestCodexGitShellEnvironment(t *testing.T) {
 	}
 	const gitNames = `"AGENTFLOW_GIT_HOSTS","AGENTFLOW_GIT_HTTP_SYSTEM_GIT","AGENTFLOW_SESSION_GATEWAY","AGENTFLOW_WORKSPACE_GIT_BINS","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0","GIT_CONFIG_KEY_1","GIT_CONFIG_VALUE_0","GIT_CONFIG_VALUE_1","GIT_EXEC_PATH","GIT_TERMINAL_PROMPT"`
 	const coreBeforePath = `"HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH"`
-	const coreAfterPath = `"SHELL","TEMP","TMP","TMPDIR","USER"`
+	coreAfterPath := expectedCodexCoreAfterPath()
 	for _, tc := range []struct {
 		name        string
 		projectEnv  map[string]string
@@ -150,7 +158,7 @@ func TestCodexGitShellEnvironmentPreservesCommandScope(t *testing.T) {
 	}
 	command := CommandSpec{Provider: "codex", Argv: argv, environment: env, CredentialBindings: []CredentialBinding{BindGit}}
 	ssh := WithCodexShellCredentials(command)
-	want := `shell_environment_policy.include_only=["GIT_ALLOW_PROTOCOL","GIT_SSH_COMMAND","GIT_SSH_VARIANT","HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","SHELL","TEMP","TMP","TMPDIR","USER"]`
+	want := `shell_environment_policy.include_only=["GIT_ALLOW_PROTOCOL","GIT_SSH_COMMAND","GIT_SSH_VARIANT","HOME","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH",` + expectedCodexCoreAfterPath() + `]`
 	if !containsArgPair(ssh.Argv, "-c", want) {
 		t.Fatalf("Codex SSH-only Git policy = %q", ssh.Argv)
 	}
@@ -207,7 +215,7 @@ func TestCodexProjectCredentialShellWithCustomEndpoint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := `shell_environment_policy.include_only=["DOTTED_FIXTURE","HOME","INLINE_FIXTURE","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PROJECT_TEST_TOKEN","SHELL","TEMP","TMP","TMPDIR","USER"]`
+			want := `shell_environment_policy.include_only=["DOTTED_FIXTURE","HOME","INLINE_FIXTURE","LANG","LC_ALL","LC_CTYPE","LOGNAME","PATH","PROJECT_TEST_TOKEN",` + expectedCodexCoreAfterPath() + `]`
 			if !containsArgPair(bound.Argv, "-c", want) {
 				t.Fatalf("Codex shell policy lost effective set variables: %q", bound.Argv)
 			}
