@@ -67,6 +67,8 @@ jobs:
         env:
           LOOPFORGE_GITLEAKS_TOKEN: ${{ github.token }}
   webtest:
+    # The delivery SOP runs this suite with coverage for PRs targeting develop.
+    if: github.repository != 'Jian-debug/LoopForge' || github.base_ref != 'develop'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -266,9 +268,11 @@ jobs:
     steps:
       - name: Require every platform job to pass
         working-directory: ${{ runner.temp }}
+        env:
+          EXPECTED_WEBTEST: ${{ github.repository == 'Jian-debug/LoopForge' && github.base_ref == 'develop' && 'skipped' || 'success' }}
         run: |
           if [[ "${{ needs.core.result }}" != "success" ||
-                "${{ needs.webtest.result }}" != "success" ||
+                "${{ needs.webtest.result }}" != "$EXPECTED_WEBTEST" ||
                 "${{ needs.browser.result }}" != "success" ||
                 "${{ needs.first-run.result }}" != "success" ]]; then
             echo "core=${{ needs.core.result }} webtest=${{ needs.webtest.result }}" \
