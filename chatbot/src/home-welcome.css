@@ -74,10 +74,10 @@
   position: relative;
   margin: 0;
   color: var(--text);
-  font-size: 36px;
+  font-size: clamp(20px, 4.6vw, 36px);
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -1px;
+  letter-spacing: -0.5px;
   white-space: nowrap;
 }
 
@@ -262,7 +262,7 @@
   }
 
   .chat-shell.home-shell .home-welcome .home-welcome-title {
-    font-size: 30px;
+    font-size: clamp(17px, 5.2vw, 30px);
   }
 
   .chat-shell.home-shell .home-welcome-subtitle {

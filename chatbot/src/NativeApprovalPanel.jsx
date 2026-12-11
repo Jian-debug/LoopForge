@@ -56,7 +56,7 @@ export function approvalKind(summary) {
   if (text.includes(" · "))
     return { kind: uiText("外部 MCP 写入", "External MCP write"), risk: uiText("会通过平台网关写入第三方系统，影响该 MCP 服务中的数据。", "Writes to a third-party system through the platform gateway.") };
   if (text.startsWith("git push"))
-    return { kind: "git push", risk: uiText("会把本地提交推送到远端仓库，推送后无法在平台侧撤销。", "Pushes the local commits to the remote repository. LoopForge cannot undo the push.") };
+    return { kind: "git push", risk: uiText("会把本地提交推送到远端仓库，推送后无法在平台侧撤销。", "Pushes the local commits to the remote repository. The platform cannot undo the push.") };
   if (Object.keys(repoWrites).some((prefix) => text.startsWith(prefix)))
     return {
       kind: display,
