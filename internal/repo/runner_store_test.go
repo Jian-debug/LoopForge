@@ -79,6 +79,50 @@ func putQueuedTask(t *testing.T, s *Store, id, provider, runnerID string, create
 	return task
 }
 
+func TestRunnerTaskClaimEnforcesOwnerLimit(t *testing.T) {
+	s := newTestRunner(t)
+	const id = "personal"
+	if err := s.PutRunner(domain.Runner{ID: id, OwnerUserID: 1, MaxConcurrency: 4}); err != nil {
+		t.Fatal(err)
+	}
+	putQueuedTask(t, s, "first", "codex", "", 0)
+	putQueuedTask(t, s, "second", "terminal", id, 0)
+	now := time.Now().UTC()
+	first, ok, err := s.ClaimRunnerTask(id, []string{"codex"}, now, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("first lease: %v %v", ok, err)
+	}
+	providers := []string{"terminal"}
+	if available, err := s.RunnerTaskAvailable(id, providers); err != nil || !available {
+		t.Fatalf("preflight: %v %v", available, err)
+	}
+	// The owner reduces the limit after preflight but before the next lease.
+	if err := s.SetRunnerRunLimit(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	checkFull := func() {
+		t.Helper()
+		if _, claimed, err := s.ClaimRunnerTask(id, providers, now, time.Minute); err != nil || claimed {
+			t.Fatalf("over-limit lease: %v %v", claimed, err)
+		}
+		if available, err := s.RunnerTaskAvailable(id, providers); err != nil || available {
+			t.Fatalf("over-limit preflight: %v %v", available, err)
+		}
+	}
+	checkFull()
+	if err := s.StartRunnerTask(first.ID, id, now); err != nil {
+		t.Fatal(err)
+	}
+	checkFull()
+	if err := s.CompleteRunnerTask(first.ID, id, domain.RunnerTaskSuccess, nil, "", "", nil, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	task, ok, err := s.ClaimRunnerTask(id, providers, now, time.Minute)
+	if err != nil || !ok || task.ID != "second" || task.Attempt != 1 {
+		t.Fatalf("after release: %s %d %v %v", task.ID, task.Attempt, ok, err)
+	}
+}
+
 func TestRunnerTaskClaimIsExclusive(t *testing.T) {
 	s := newTestRunner(t)
 	putQueuedTask(t, s, "rt-1", "codex", "", 0)

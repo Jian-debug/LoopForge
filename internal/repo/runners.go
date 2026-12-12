@@ -640,6 +640,27 @@ func (r *RunnersRepo) RunnerTasks() []domain.RunnerTask {
 	return out
 }
 
+// Serialize claims for the same personal runner on its settings row. A
+// preflight is only advisory and must not hold the row while waiting.
+func (r *RunnersRepo) runnerTaskLimitReached(db *gorm.DB, runnerID string, now time.Time, lock bool) (bool, error) {
+	q := db
+	if lock {
+		q = r.locking(db)
+	}
+	var runner runnerRow
+	res := q.Select("run_limit").Where("id = ? AND owner_user_id > 0", runnerID).Limit(1).Find(&runner)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return false, res.Error
+	}
+	// Unpinned tasks also consume a slot on the machine holding the lease.
+	var active int64
+	err := db.Model(&runnerTaskRow{}).
+		Where("lease_owner = ? AND status IN ? AND lease_until >= ?", runnerID,
+			[]string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}, now).
+		Count(&active).Error
+	return active >= int64(domain.RunnerTaskLimit(runner.RunLimit)), err
+}
+
 // RunnerTaskAvailable checks for eligible queued work without taking a lease.
 func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string) (bool, error) {
 	if strings.TrimSpace(runnerID) == "" || len(providers) == 0 {
@@ -656,7 +677,11 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string) (
 	}
 	var rows []runnerTaskRow
 	err := r.DB.Select("id").Where("status = ? AND (runner_id = '' OR runner_id = ?) AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).Limit(1).Find(&rows).Error
-	return len(rows) > 0, err
+	if err != nil || len(rows) == 0 {
+		return false, err
+	}
+	full, err := r.runnerTaskLimitReached(r.DB, runnerID, time.Now().UTC(), false)
+	return !full && err == nil, err
 }
 
 // ClaimRunnerTask atomically leases the oldest queued task whose provider is
@@ -682,6 +707,9 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	var claimed domain.RunnerTask
 	var found bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if full, err := r.runnerTaskLimitReached(tx, runnerID, now, true); err != nil || full {
+			return err
+		}
 		var rows []runnerTaskRow
 		// Select only what the lease update needs; see RunnerTasks.
 		if err := r.locking(tx).Select("id", "attempt").

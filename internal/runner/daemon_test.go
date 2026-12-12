@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -743,6 +744,69 @@ func TestPersonalRunnerRestoresAndUpdatesConcurrency(t *testing.T) {
 	}
 	d.heartbeatWake <- struct{}{}
 	waitLimit(10)
+}
+
+func TestSavedSessionWaitsForLimitAfterFailedHeartbeat(t *testing.T) {
+	var heartbeats atomic.Int32
+	claims := make(chan ClaimRequest, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runners/heartbeat":
+			if heartbeats.Add(1) == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]int{"runLimit": 1})
+		case "/runners/tasks/claim":
+			var req ClaimRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			if req.Preflight {
+				json.NewEncoder(w).Encode(map[string]bool{"taskAvailable": true})
+				return
+			}
+			select {
+			case claims <- req:
+			default:
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	state := filepath.Join(root, "state.json")
+	raw, err := json.Marshal(daemonState{RunnerID: "personal", SessionToken: "saved", ServerURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(Config{ServerURL: server.URL, StatePath: state, DefaultWorkspaceRoot: filepath.Join(root, "workspace"),
+		MaxConcurrency: 4, HeartbeatInterval: 200 * time.Millisecond, DisableAutoUpdate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case req := <-claims:
+		if req.Capacity != 1 || !req.NoWait {
+			t.Fatalf("first claim before syncing owner limit: %+v", req)
+		}
+	case <-ctx.Done():
+		t.Fatal("did not resume claiming after heartbeat recovery")
+	}
 }
 
 func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {

@@ -197,8 +197,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if goruntime.GOOS == "darwin" && !d.cfg.DisableAutoUpdate {
 		d.dockerHelperSyncDone = make(chan struct{})
 	}
-	// A saved session skips registration. Sync its current limit before claiming.
-	d.sendHeartbeat(ctx)
+	// A saved session skips registration. A failed heartbeat cannot tell us
+	// whether this platform supplied a limit or legitimately omitted it.
+	for !d.sendHeartbeat(ctx) {
+		if !waitContext(ctx, min(d.cfg.HeartbeatInterval, 3*time.Second)) {
+			return nil
+		}
+	}
 	go d.rescanLoop(ctx, 5*time.Minute)
 	heartbeatDone := make(chan struct{})
 	go func() { defer close(heartbeatDone); d.heartbeatLoop(ctx) }()
@@ -477,11 +482,8 @@ func (d *Daemon) applyRunLimit(limit *int) {
 	// Pool workers and older servers don't send runLimit. An explicit zero
 	// removes the LOOP limit but must not remove the task safety ceiling.
 	var n int
-	if limit != nil && *limit >= 0 {
-		n = *limit
-		if n == 0 || n > domain.MaxRunnerConcurrency {
-			n = domain.MaxRunnerConcurrency
-		}
+	if limit != nil {
+		n = domain.RunnerTaskLimit(limit)
 	}
 	previous := d.taskLimit()
 	d.platformConcurrency.Store(int32(n))
@@ -501,7 +503,7 @@ func (d *Daemon) availableCapacity() int {
 	return d.taskLimit() - int(atomic.LoadInt32(&d.running))
 }
 
-func (d *Daemon) sendHeartbeat(ctx context.Context) {
+func (d *Daemon) sendHeartbeat(ctx context.Context) bool {
 	req := HeartbeatRequest{
 		Status:                 "idle",
 		MaxConcurrency:         d.taskLimit(),
@@ -519,20 +521,24 @@ func (d *Daemon) sendHeartbeat(ctx context.Context) {
 	if err == ErrUnauthorized {
 		if regErr := d.reregister(ctx); regErr != nil {
 			log.Printf("re-register failed: %v", regErr)
+			return false
 		}
-	} else if err != nil {
+		return true // Registration also returns the current limit.
+	}
+	if err != nil {
 		log.Printf("heartbeat: %v", err)
-	} else if response != nil {
-		d.refreshSessionExpiry(response.ExpiresAt)
-		d.applyRunLimit(response.RunLimit)
-		if req.MaxConcurrency != d.taskLimit() {
-			// Report the new effective value without waiting for the next interval.
-			select {
-			case d.heartbeatWake <- struct{}{}:
-			default:
-			}
+		return false
+	}
+	d.refreshSessionExpiry(response.ExpiresAt)
+	d.applyRunLimit(response.RunLimit)
+	if req.MaxConcurrency != d.taskLimit() {
+		// Report the new effective value without waiting for the next interval.
+		select {
+		case d.heartbeatWake <- struct{}{}:
+		default:
 		}
 	}
+	return true
 }
 
 func (d *Daemon) heartbeatLoop(ctx context.Context) {
