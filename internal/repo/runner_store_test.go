@@ -123,6 +123,47 @@ func TestRunnerTaskClaimEnforcesOwnerLimit(t *testing.T) {
 	}
 }
 
+func TestRunnerTaskClaimCountsRenewableExpiredLease(t *testing.T) {
+	s := newTestRunner(t)
+	const id = "personal"
+	if err := s.PutRunner(domain.Runner{ID: id, OwnerUserID: 1, Status: domain.RunnerStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunnerRunLimit(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	putQueuedTask(t, s, "a", "codex", id, 0)
+	putQueuedTask(t, s, "b", "terminal", id, 0)
+	now := time.Now().UTC()
+	if _, ok, err := s.ClaimRunnerTask(id, []string{"codex"}, now.Add(-2*time.Second), time.Second); err != nil || !ok {
+		t.Fatalf("initial claim: %v %v", ok, err)
+	}
+	providers := []string{"terminal"}
+	// A still has a renewable lease until the reaper actually takes it back.
+	if _, ok, err := s.ClaimRunnerTask(id, providers, now, time.Minute); err != nil || ok {
+		t.Fatalf("second claim before recovery: %v %v", ok, err)
+	}
+	if ready, err := s.RunnerTaskAvailable(id, providers); err != nil || ready {
+		t.Fatalf("preflight before recovery: %v %v", ready, err)
+	}
+	if _, err := s.RenewRunnerTaskLease("a", id, time.Second, now); err != nil {
+		t.Fatalf("delayed renewal: %v", err)
+	}
+	if _, ok, err := s.ClaimRunnerTask(id, providers, now, time.Minute); err != nil || ok {
+		t.Fatalf("second claim after renewal: %v %v", ok, err)
+	}
+	now = now.Add(2 * time.Second)
+	if _, err := s.ExpireRunnerTasks(now); err != nil {
+		t.Fatal(err)
+	}
+	if task, ok, err := s.ClaimRunnerTask(id, providers, now, time.Minute); err != nil || !ok || task.ID != "b" || task.Attempt != 1 {
+		t.Fatalf("claim after recovery: %s %d %v %v", task.ID, task.Attempt, ok, err)
+	}
+	if _, err := s.RenewRunnerTaskLease("a", id, time.Minute, now); err != ErrRunnerTaskLeaseLost {
+		t.Fatalf("reclaimed lease renewed: %v", err)
+	}
+}
+
 func TestRunnerTaskClaimIsExclusive(t *testing.T) {
 	s := newTestRunner(t)
 	putQueuedTask(t, s, "rt-1", "codex", "", 0)

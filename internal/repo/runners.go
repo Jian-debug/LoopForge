@@ -642,7 +642,7 @@ func (r *RunnersRepo) RunnerTasks() []domain.RunnerTask {
 
 // Serialize claims for the same personal runner on its settings row. A
 // preflight is only advisory and must not hold the row while waiting.
-func (r *RunnersRepo) runnerTaskLimitReached(db *gorm.DB, runnerID string, now time.Time, lock bool) (bool, error) {
+func (r *RunnersRepo) runnerTaskLimitReached(db *gorm.DB, runnerID string, lock bool) (bool, error) {
 	q := db
 	if lock {
 		q = r.locking(db)
@@ -652,11 +652,12 @@ func (r *RunnersRepo) runnerTaskLimitReached(db *gorm.DB, runnerID string, now t
 	if res.Error != nil || res.RowsAffected == 0 {
 		return false, res.Error
 	}
-	// Unpinned tasks also consume a slot on the machine holding the lease.
+	// Match takeRunnerTaskForLease: even an expired lease can still be
+	// renewed until the reaper clears its owner and changes its status.
 	var active int64
 	err := db.Model(&runnerTaskRow{}).
-		Where("lease_owner = ? AND status IN ? AND lease_until >= ?", runnerID,
-			[]string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}, now).
+		Where("lease_owner = ? AND status IN ?", runnerID,
+			[]string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
 		Count(&active).Error
 	return active >= int64(domain.RunnerTaskLimit(runner.RunLimit)), err
 }
@@ -680,7 +681,7 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string) (
 	if err != nil || len(rows) == 0 {
 		return false, err
 	}
-	full, err := r.runnerTaskLimitReached(r.DB, runnerID, time.Now().UTC(), false)
+	full, err := r.runnerTaskLimitReached(r.DB, runnerID, false)
 	return !full && err == nil, err
 }
 
@@ -707,7 +708,7 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	var claimed domain.RunnerTask
 	var found bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		if full, err := r.runnerTaskLimitReached(tx, runnerID, now, true); err != nil || full {
+		if full, err := r.runnerTaskLimitReached(tx, runnerID, true); err != nil || full {
 			return err
 		}
 		var rows []runnerTaskRow
