@@ -65,3 +65,40 @@ func main() {
 	}
 	t.Fatal("native executable behind the batch shims was not reported")
 }
+
+func TestWindowsCodexRescanAfterDesktopUpdate(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("USERPROFILE", root)
+	stale := filepath.Join(root, "OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0", "app", "resources")
+	t.Setenv("PATH", stale)
+	install := ""
+	resolve := func() string { return install }
+	if _, ok := lookupWindowsCLI("codex", resolve); ok {
+		t.Fatal("missing package should not be reported")
+	}
+	for _, version := range []string{"2.0.0.0", "3.0.0.0"} {
+		install = filepath.Join(root, "OpenAI.Codex_"+version+"_x64__2p2nqsd0c76g0")
+		binary := filepath.Join(install, "app", "resources", "codex.exe")
+		if err := os.MkdirAll(filepath.Dir(binary), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(binary, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := lookupWindowsCLI("codex", resolve); !ok || got != binary {
+			t.Fatalf("got %q, want current desktop binary %q", got, binary)
+		}
+	}
+	for _, name := range []string{"other", filepath.Join(stale, "codex.exe"), "codex.cmd"} {
+		if _, ok := lookupWindowsCLI(name, resolve); ok {
+			t.Fatalf("unexpected desktop fallback for %q", name)
+		}
+	}
+	t.Setenv("PATH", stale+";"+filepath.Join(install, "app", "resources"))
+	if _, ok := lookupWindowsCLI("codex.exe", func() string {
+		t.Fatal("native PATH match must take precedence")
+		return ""
+	}); !ok {
+		t.Fatal("native PATH match missing")
+	}
+}

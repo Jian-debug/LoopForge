@@ -89,7 +89,7 @@ func extraSearchPaths() []string {
 // user-local installation directories.
 func lookupCLI(binary string) (string, bool) {
 	if goruntime.GOOS == "windows" {
-		if path, ok := lookupWindowsCLI(binary); ok {
+		if path, ok := lookupWindowsCLI(binary, desktopCodexInstallDir); ok {
 			return path, true
 		}
 		_, entry, ok := managedcli.WindowsNPMDSH(binary)
@@ -109,7 +109,7 @@ func lookupCLI(binary string) (string, bool) {
 
 // lookupWindowsCLI searches for the exact native executable. PATHEXT may
 // prefer npm batch shims, which cannot be spawned directly by the runner.
-func lookupWindowsCLI(binary string) (string, bool) {
+func lookupWindowsCLI(binary string, desktopInstallDir func() string) (string, bool) {
 	if binary == "" {
 		return "", false
 	}
@@ -131,6 +131,7 @@ func lookupWindowsCLI(binary string) (string, bool) {
 		return "", false
 	}
 	dirs := append(filepath.SplitList(os.Getenv("PATH")), extraSearchPaths()...)
+	desktopPath := false
 	for _, dir := range dirs {
 		// Implicit relative paths could resolve inside the daemon directory.
 		if !filepath.IsAbs(dir) {
@@ -140,8 +141,47 @@ func lookupWindowsCLI(binary string) (string, bool) {
 		if isWindowsCLIFile(candidate) {
 			return candidate, true
 		}
+		if strings.EqualFold(binary, "codex.exe") && isDesktopCodexDir(dir) {
+			desktopPath = true
+		}
+	}
+	// The installer adds a versioned AppX directory to PATH. After a Store
+	// update the daemon still has the old PATH, even on its next rescan.
+	if desktopPath {
+		dir := desktopInstallDir()
+		if filepath.IsAbs(dir) {
+			candidate := filepath.Join(dir, "app", "resources", "codex.exe")
+			if isWindowsCLIFile(candidate) {
+				return candidate, true
+			}
+		}
 	}
 	return "", false
+}
+
+func isDesktopCodexDir(dir string) bool {
+	dir = strings.ToLower(filepath.ToSlash(filepath.Clean(dir)))
+	return strings.HasSuffix(dir, "__2p2nqsd0c76g0/app/resources") &&
+		strings.HasPrefix(filepath.Base(filepath.Dir(filepath.Dir(dir))), "openai.codex_")
+}
+
+func desktopCodexInstallDir() string {
+	root := os.Getenv("SystemRoot")
+	if !filepath.IsAbs(root) {
+		return ""
+	}
+	shell := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	const query = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop |
+    Where-Object PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' |
+    Select-Object -First 1 -ExpandProperty InstallLocation`
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", query).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func isWindowsCLIFile(path string) bool {
