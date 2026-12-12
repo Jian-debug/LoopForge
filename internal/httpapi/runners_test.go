@@ -1167,13 +1167,35 @@ func TestRunnerRunLimitOnlyOwnerCanSet(t *testing.T) {
 		"name": "my-mac", "os": "darwin", "arch": "arm64", "maxConcurrency": 1,
 	}, map[string]string{"X-Bootstrap-Token": issued.Code})
 	var registered struct {
+		RunLimit     *int   `json:"runLimit"`
 		RunnerID     string `json:"runnerId"`
 		SessionToken string `json:"sessionToken"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &registered); err != nil || registered.RunnerID == "" {
 		t.Fatalf("register: %d %s", rec.Code, rec.Body.String())
 	}
-	poolRunnerID, _ := registerTestRunner(t, h)
+	if registered.RunLimit == nil || *registered.RunLimit != domain.DefaultRunnerRunLimit {
+		t.Fatalf("missing default run limit on registration: %v", registered.RunLimit)
+	}
+	poolRunnerID, poolToken := registerTestRunner(t, h)
+	heartbeat := func(token string, reported int) *int {
+		t.Helper()
+		body := map[string]any{}
+		if reported > 0 {
+			body["maxConcurrency"] = reported
+		}
+		resp := requestWithHeaders(t, h, http.MethodPost, "/api/runners/heartbeat", body, map[string]string{"Authorization": "Bearer " + token})
+		var result struct {
+			RunLimit *int `json:"runLimit"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &result); resp.Code != http.StatusOK || err != nil {
+			t.Fatalf("heartbeat: %d %s", resp.Code, resp.Body.String())
+		}
+		return result.RunLimit
+	}
+	if heartbeat(poolToken, 2) != nil {
+		t.Fatal("pool must not apply a shared admission limit to each worker")
+	}
 	path := "/api/runners/" + registered.RunnerID + "/run-limit"
 	rec = requestWithHeaders(t, h, http.MethodGet, "/api/runners?mine=1", nil, userAuth)
 	var mine []domain.Runner
@@ -1197,14 +1219,19 @@ func TestRunnerRunLimitOnlyOwnerCanSet(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 250 || updated.SessionTokenHash != "" {
 		t.Fatalf("set own machine: %d %s", rec.Code, rec.Body.String())
 	}
-	// A heartbeat from the machine must not reset the owner's limit.
-	requestWithHeaders(t, h, http.MethodPost, "/api/runners/heartbeat", map[string]any{}, map[string]string{"Authorization": "Bearer " + registered.SessionToken})
+	if limit := heartbeat(registered.SessionToken, 10); limit == nil || *limit != 250 {
+		t.Fatalf("heartbeat did not return the updated limit: %v", limit)
+	}
+	heartbeat(registered.SessionToken, 0) // Old clients omit the effective concurrency.
 	rec = requestWithHeaders(t, h, http.MethodGet, "/api/runners?mine=1", nil, userAuth)
-	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil || len(mine) != 1 || mine[0].RunLimit != 250 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil || len(mine) != 1 || mine[0].RunLimit != 250 || mine[0].MaxConcurrency != 10 {
 		t.Fatalf("limit after heartbeat: %s", rec.Body.String())
 	}
 	rec = requestWithHeaders(t, h, http.MethodPut, path, map[string]any{"runLimit": 0}, userAuth)
 	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 0 {
 		t.Fatalf("clear limit: %d %s", rec.Code, rec.Body.String())
+	}
+	if limit := heartbeat(registered.SessionToken, 32); limit == nil || *limit != 0 {
+		t.Fatal("unlimited must be distinguishable from an older server")
 	}
 }

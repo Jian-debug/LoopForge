@@ -33,6 +33,9 @@ const (
 // DefaultRunnerRunLimit is the initial LOOP run limit for each execution machine.
 const DefaultRunnerRunLimit = 10
 
+// MaxRunnerConcurrency bounds simultaneous tasks even when LOOP admission is unlimited.
+const MaxRunnerConcurrency = 32
+
 type RunnerLoad struct {
 	OccupiedRuns int `json:"occupiedRuns"`
 	RunningRuns  int `json:"runningRuns"`

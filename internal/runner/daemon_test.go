@@ -2,7 +2,10 @@ package runner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -604,6 +607,144 @@ func TestDaemonExecutesMockTaskEndToEnd(t *testing.T) {
 	cancel()
 }
 
+type limitTransport func(http.ResponseWriter, *http.Request)
+
+func (f limitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	w := httptest.NewRecorder()
+	f(w, r)
+	return w.Result(), nil
+}
+
+func TestRunnerConcurrencyFollowsOwnerLimit(t *testing.T) {
+	d, err := New(Config{ServerURL: "http://runner.test", BootstrapToken: "boot", StatePath: filepath.Join(t.TempDir(), "state.json"),
+		DefaultWorkspaceRoot: t.TempDir(), DisableAutoUpdate: true, MaxConcurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reported []int
+	limit, claims := 10, 0
+	d.client.http.Transport = limitTransport(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runners/register":
+			json.NewEncoder(w).Encode(map[string]any{"runnerId": "id", "sessionToken": "session", "runLimit": limit})
+		case "/runners/heartbeat":
+			var req HeartbeatRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			reported = append(reported, req.MaxConcurrency)
+			if limit < 0 {
+				w.Write([]byte("{}")) // Pre-sync server.
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]int{"runLimit": limit})
+		case "/runners/tasks/claim":
+			var req ClaimRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			if req.Preflight {
+				if limit == 10 {
+					// The owner lowers the limit while the long poll waits.
+					limit = 1
+					d.sendHeartbeat(r.Context())
+				}
+				json.NewEncoder(w).Encode(map[string]bool{"taskAvailable": true})
+				return
+			}
+			claims++
+			if !req.NoWait || req.Capacity != 2 {
+				t.Errorf("stale claim: %+v", req)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ctx := context.Background()
+	if err := d.ensureRegistered(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.running = 2
+	if got := d.availableCapacity(); got != 8 {
+		t.Fatalf("registration capacity = %d", got)
+	}
+	claim := func() {
+		t.Helper()
+		if _, found, err := d.claimTask(ctx, []string{"mock"}, d.availableCapacity()); err != nil || found {
+			t.Fatalf("unexpected task or error: %t %v", found, err)
+		}
+	}
+	claim()
+	if claims != 0 || d.running != 2 || d.taskLimit() != 1 {
+		t.Fatalf("shrink: claims=%d running=%d limit=%d", claims, d.running, d.taskLimit())
+	}
+	limit = 4
+	d.sendHeartbeat(ctx)
+	claim()
+	if claims != 1 || len(reported) != 2 || reported[0] != 10 || reported[1] != 1 {
+		t.Fatalf("increase: claims=%d reported=%v", claims, reported)
+	}
+	for _, tc := range []struct{ setting, want int }{{0, 32}, {250, 32}, {-1, 2}} {
+		limit = tc.setting
+		d.sendHeartbeat(ctx)
+		if got := d.taskLimit(); got != tc.want {
+			t.Errorf("setting %d: got %d want %d", limit, got, tc.want)
+		}
+	}
+}
+
+func TestPersonalRunnerRestoresAndUpdatesConcurrency(t *testing.T) {
+	server, s, _ := newDaemonTestServer(t)
+	const id = "personal"
+	const session = "afr_test_session"
+	hash := sha256.Sum256([]byte(session))
+	if err := s.PutRunner(domain.Runner{ID: id, OwnerUserID: 1, SessionTokenHash: hex.EncodeToString(hash[:])}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunnerRunLimit(id, 3); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	state := filepath.Join(root, "state.json")
+	raw, err := json.Marshal(daemonState{RunnerID: id, SessionToken: session, ServerURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(Config{ServerURL: server.URL, StatePath: state, DefaultWorkspaceRoot: filepath.Join(root, "workspace"),
+		MaxConcurrency: 1, HeartbeatInterval: time.Hour, DisableAutoUpdate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	waitLimit := func(want int) {
+		t.Helper()
+		waitFor(t, 10*time.Second, "runner limit "+strconv.Itoa(want), func() bool {
+			current, ok := s.Runner(id)
+			return ok && current.MaxConcurrency == want && d.taskLimit() == want
+		})
+	}
+	waitLimit(3)
+	if err := s.SetRunnerRunLimit(id, 10); err != nil {
+		t.Fatal(err)
+	}
+	d.heartbeatWake <- struct{}{}
+	waitLimit(10)
+}
+
 func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	server, s, _ := newDaemonTestServer(t)
 	cfg := Config{
@@ -631,10 +772,7 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	if err := restarted.ensureRegistered(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); restarted.heartbeatLoop(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	restarted.sendHeartbeat(context.Background())
 	waitFor(t, 2*time.Second, "immediate restart heartbeat", func() bool {
 		current, _ := s.Runner(first.runnerID())
 		return current.Status == domain.RunnerStatusOnline

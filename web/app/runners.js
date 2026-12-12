@@ -115,10 +115,12 @@ function runnerConcurrencyLabel(runner){
 function runnerRunLimitHTML(runner,platform=false){
   if(platform?!runner.canEditLimit:!(Number(runner?.ownerUserId)>0))return '';
   const limit=Number(runner?.runLimit)||0;
+  const reported=Number(runner.maxConcurrency);
+  const actual=!platform&&reported>0?lfT('上次上报的任务并发上限为 '+reported+'。','Last reported task limit is '+reported+'. '):'';
   const scope=platform
     ?lfT('默认 10 条，平台所有项目共用此名额。按顶层 LOOP 计数。','Defaults to 10, shared by every project on the platform. Counts top-level LOOPs. ')
-    :lfT('新绑定机器默认 10 条。按顶层 LOOP 计数，共享项目共用机器名额。','Newly bound machines default to 10. Counts top-level LOOPs; shared projects share the machine\'s slots. ');
-  const tip=scope+lfT('超出名额后排队。失败、暂停、待确认的 LOOP 默认空闲 1 小时后自动归档并回收工作区，释放名额。继续或重试时自动恢复工作区。输入 0 或留空表示不限。','Runs over the limit queue. Failed, paused and awaiting-confirmation LOOPs default to a 1-hour idle limit before archiving and freeing their slots. Continuing or retrying restores the workspace. Enter 0 or leave blank for no limit.');
+    :lfT('新绑定机器默认 10 条。共享项目共用顶层 LOOP 名额。新版 Runner 在下次心跳时同步任务并发上限，最多 32 个。调低上限不会中断已有任务。','New machines default to 10 top-level LOOPs across shared projects. Updated runners apply this limit to tasks on the next heartbeat, capped at 32. Lowering it leaves active tasks running. ')+actual;
+  const tip=scope+lfT('超出名额后排队。失败、暂停、待确认的 LOOP 默认空闲 1 小时后自动归档并回收工作区，释放名额。继续或重试时自动恢复工作区。','Runs over the limit queue. Failed, paused and awaiting-confirmation LOOPs default to a 1-hour idle limit before archiving and freeing their slots. Continuing or retrying restores the workspace. ')+(platform?lfT('输入 0 或留空表示不限。','Enter 0 or leave blank for no limit.'):lfT('输入 0 或留空时，LOOP 数量不限，任务并发上限为 32。','Enter 0 or leave blank for unlimited LOOPs and up to 32 simultaneous tasks.'));
   const id=platform?'runLimit-platform-runner':`runLimit-${escapeHTML(runner.id)}`;
   const control=platform?'data-platform-run-limit':`data-runner-run-limit="${escapeHTML(runner.id)}"`;
   return `<div class="runner-run-limit"><label for="${id}">${lfT('最多同时运行','Max concurrent')}<input id="${id}" type="number" inputmode="numeric" min="0" step="1" placeholder="${lfT('不限','Unlimited')}" value="${limit>0?limit:''}" ${control} data-i18n-data aria-label="${escapeHTML(platform?platformRunnerLabel():runner.name||runner.id)} ${lfT('最多同时运行条数','max concurrent runs')}">${lfT('条','runs')}</label><span class="runner-tip" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span></div>`;
