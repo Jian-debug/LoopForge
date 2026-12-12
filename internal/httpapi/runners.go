@@ -856,8 +856,8 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	if input.MaxConcurrency < 1 {
 		input.MaxConcurrency = 1
 	}
-	if input.MaxConcurrency > 32 {
-		input.MaxConcurrency = 32
+	if input.MaxConcurrency > domain.MaxRunnerConcurrency {
+		input.MaxConcurrency = domain.MaxRunnerConcurrency
 	}
 	// Only the original binding may reuse an ID. Platform bootstrap
 	// credentials can renew platform runners, whose owner is zero.
@@ -903,13 +903,21 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{
+	response := gin.H{
 		"runnerId":          runner.ID,
 		"sessionToken":      plain,
 		"expiresAt":         expires,
 		"heartbeatInterval": 30 * time.Second,
 		"leaseTTL":          runnerTaskLeaseTTL,
-	})
+	}
+	// The platform pool has one shared admission limit, not a per-worker limit.
+	if owner > 0 {
+		response["runLimit"] = domain.DefaultRunnerRunLimit
+		if found {
+			response["runLimit"] = existing.RunLimit
+		}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func normalizeRunnerRuntimes(reported, existing []domain.RunnerRuntime) []domain.RunnerRuntime {
@@ -948,6 +956,7 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	}
 	var input struct {
 		Status                 string                 `json:"status"`
+		MaxConcurrency         int                    `json:"maxConcurrency"`
 		RunningTasks           int                    `json:"runningTasks"`
 		Version                string                 `json:"version"`
 		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
@@ -958,11 +967,15 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
-	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
+	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, input.MaxConcurrency, now, expires); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{"ok": true, "serverTime": now, "expiresAt": expires})
+	response := gin.H{"ok": true, "serverTime": now, "expiresAt": expires}
+	if runner.OwnerUserID > 0 {
+		response["runLimit"] = runner.RunLimit
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // ---------- task collection (management) ----------

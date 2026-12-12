@@ -33,6 +33,18 @@ const (
 // DefaultRunnerRunLimit is the initial LOOP run limit for each execution machine.
 const DefaultRunnerRunLimit = 10
 
+// MaxRunnerConcurrency bounds simultaneous tasks even when LOOP admission is unlimited.
+const MaxRunnerConcurrency = 32
+
+// RunnerTaskLimit converts a personal LOOP limit into simultaneous task slots.
+// A nil database limit and an explicit zero both mean unlimited LOOPs.
+func RunnerTaskLimit(limit *int) int {
+	if limit == nil || *limit <= 0 || *limit > MaxRunnerConcurrency {
+		return MaxRunnerConcurrency
+	}
+	return *limit
+}
+
 type RunnerLoad struct {
 	OccupiedRuns int `json:"occupiedRuns"`
 	RunningRuns  int `json:"runningRuns"`

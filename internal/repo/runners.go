@@ -420,7 +420,7 @@ func (r *RunnersRepo) RunnerSessionByHash(hash string) (domain.Runner, bool) {
 // RunnerHeartbeat records liveness and the latest runtime inventory. The
 // server-side disabled flag survives: a CLI disabled from the 执行器 page
 // stays disabled even though the daemon keeps reporting it online.
-func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime, version string, nativeSandboxAvailable bool, now, sessionExpiresAt time.Time) error {
+func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime, version string, nativeSandboxAvailable bool, maxConcurrency int, now, sessionExpiresAt time.Time) error {
 	current, ok := r.runnerRow(id)
 	disabled := map[string]bool{}
 	authModes := map[string]string{}
@@ -456,6 +456,10 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 		"native_sandbox_available": nativeSandboxAvailable,
 		"status":                   domain.RunnerStatusOnline, "last_seen_at": now, "runtimes": string(raw),
 		"session_expires_at": sessionExpiresAt, "updated_at": now,
+	}
+	// Older runners omit this field. Keep their last registration value.
+	if maxConcurrency > 0 {
+		updates["max_concurrency"] = min(maxConcurrency, domain.MaxRunnerConcurrency)
 	}
 	if version = strings.TrimSpace(version); version != "" {
 		updates["runner_version"] = version
@@ -636,6 +640,28 @@ func (r *RunnersRepo) RunnerTasks() []domain.RunnerTask {
 	return out
 }
 
+// Serialize claims for the same personal runner on its settings row. A
+// preflight is only advisory and must not hold the row while waiting.
+func (r *RunnersRepo) runnerTaskLimitReached(db *gorm.DB, runnerID string, lock bool) (bool, error) {
+	q := db
+	if lock {
+		q = r.locking(db)
+	}
+	var runner runnerRow
+	res := q.Select("run_limit").Where("id = ? AND owner_user_id > 0", runnerID).Limit(1).Find(&runner)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return false, res.Error
+	}
+	// Match takeRunnerTaskForLease: even an expired lease can still be
+	// renewed until the reaper clears its owner and changes its status.
+	var active int64
+	err := db.Model(&runnerTaskRow{}).
+		Where("lease_owner = ? AND status IN ?", runnerID,
+			[]string{domain.RunnerTaskLeased, domain.RunnerTaskRunning}).
+		Count(&active).Error
+	return active >= int64(domain.RunnerTaskLimit(runner.RunLimit)), err
+}
+
 // RunnerTaskAvailable checks for eligible queued work without taking a lease.
 func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string) (bool, error) {
 	if strings.TrimSpace(runnerID) == "" || len(providers) == 0 {
@@ -652,7 +678,11 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string) (
 	}
 	var rows []runnerTaskRow
 	err := r.DB.Select("id").Where("status = ? AND (runner_id = '' OR runner_id = ?) AND provider IN ?", domain.RunnerTaskQueued, runnerID, allowed).Limit(1).Find(&rows).Error
-	return len(rows) > 0, err
+	if err != nil || len(rows) == 0 {
+		return false, err
+	}
+	full, err := r.runnerTaskLimitReached(r.DB, runnerID, false)
+	return !full && err == nil, err
 }
 
 // ClaimRunnerTask atomically leases the oldest queued task whose provider is
@@ -678,6 +708,9 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	var claimed domain.RunnerTask
 	var found bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if full, err := r.runnerTaskLimitReached(tx, runnerID, true); err != nil || full {
+			return err
+		}
 		var rows []runnerTaskRow
 		// Select only what the lease update needs; see RunnerTasks.
 		if err := r.locking(tx).Select("id", "attempt").

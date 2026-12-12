@@ -139,6 +139,7 @@ type RegisterRequest struct {
 }
 
 type RegisterResponse struct {
+	RunLimit          *int      `json:"runLimit,omitempty"`
 	RunnerID          string    `json:"runnerId"`
 	SessionToken      string    `json:"sessionToken"`
 	ExpiresAt         time.Time `json:"expiresAt"`
@@ -176,6 +177,7 @@ func (c *Client) Register(ctx context.Context, bootstrapToken string, req Regist
 }
 
 type HeartbeatRequest struct {
+	MaxConcurrency         int                    `json:"maxConcurrency,omitempty"`
 	Status                 string                 `json:"status"`
 	RunningTasks           int                    `json:"runningTasks"`
 	Version                string                 `json:"version,omitempty"`
@@ -184,6 +186,7 @@ type HeartbeatRequest struct {
 }
 
 type HeartbeatResponse struct {
+	RunLimit  *int      `json:"runLimit,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
