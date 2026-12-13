@@ -32,11 +32,15 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 	runner := e.defaultExecutionRunner(run) != ""
 	if runner || e.foreignWorkspaceBind(run) {
 		if err = e.downloadConversationCheckpoint(ctx, run, destination); err != nil {
-			if previous != nil && !runner && errors.Is(err, os.ErrNotExist) && e.workerWorkspaceMissing(ctx, run, token) {
-				return e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous)
+			if previous != nil && !runner && errors.Is(err, os.ErrNotExist) && e.matchesPendingReclaim(run, previous) {
+				if missing, _ := e.workerWorkspaceMissing(ctx, run, token); missing {
+					return e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous)
+				}
 			}
 			return err
 		}
+		// A live checkout supersedes any earlier uncertain removal.
+		e.pendingReclaims.Delete(run.ID)
 		if _, err = file.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
@@ -55,10 +59,7 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 			if _, statErr := os.Lstat(root); !os.IsNotExist(statErr) {
 				return err
 			}
-			if previous != nil {
-				return e.reuseWorkspaceCheckpoint(ctx, run.ID, token, previous)
-			}
-			if run.WorkspaceHost != "" {
+			if previous != nil || run.WorkspaceHost != "" {
 				return err
 			}
 			if meta, _ := e.repo.WorkspaceCheckpoint(run.ID); idleSOPStatus(run) && meta.SavedAt != nil {
@@ -98,13 +99,34 @@ func (e *Engine) reuseWorkspaceCheckpoint(ctx context.Context, runID, token stri
 	return nil
 }
 
-func (e *Engine) workerWorkspaceMissing(ctx context.Context, run domain.Run, token string) bool {
+// Only a controller that attempted removal after a final capture can infer
+// success from a missing checkout. Losing this evidence must fail closed.
+type pendingWorkerReclaim struct {
+	host, root, archive, digest string
+	revision                    int
+	lastUsed                    time.Time
+}
+
+func reclaimIdentity(run domain.Run, meta *repo.WorkspaceCheckpoint) pendingWorkerReclaim {
+	lastUsed := meta.LastUsedAt
+	if run.UpdatedAt.After(lastUsed) {
+		lastUsed = run.UpdatedAt
+	}
+	return pendingWorkerReclaim{run.WorkspaceHost, run.WorkspaceRoot, meta.ArchiveID, meta.SHA256, run.Revision, lastUsed.UTC()}
+}
+
+func (e *Engine) matchesPendingReclaim(run domain.Run, meta *repo.WorkspaceCheckpoint) bool {
+	value, ok := e.pendingReclaims.Load(run.ID)
+	return ok && *value.(*pendingWorkerReclaim) == reclaimIdentity(run, meta)
+}
+
+func (e *Engine) workerWorkspaceMissing(ctx context.Context, run domain.Run, token string) (bool, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	status, err := e.requestWorkspaceCheckpoint(probeCtx, run, domain.RunnerWorkspaceRequest{
 		RunID: run.ID, Operation: domain.RunnerWorkspaceOperationCheckpointStatus, CheckpointLease: token,
 	})
-	return err == nil && status.Status == http.StatusNotFound && status.Code == domain.WorkspaceErrorMissing
+	return err == nil && status.Status == http.StatusNotFound && status.Code == domain.WorkspaceErrorMissing, err
 }
 
 func (e *Engine) closeCheckpointTransfer(ctx context.Context, run domain.Run, id string) {

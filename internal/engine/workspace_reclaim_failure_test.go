@@ -18,6 +18,40 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func TestMissingWorkspaceBeforeFirstReclaimKeepsSaveFailure(t *testing.T) {
+	e, id := checkpointFixture(t)
+	if err := e.ReleaseConversationWorkspace(id); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := e.repo.SetRunWorkspaceCleanupHold(id, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	run, _ := e.repo.RunState(id)
+	e.cleanupWorkspace(run, now)
+	first, ok := e.repo.WorkspaceCheckpoint(id)
+	if !ok || first.SavedAt == nil || first.ArchiveID == "" {
+		t.Fatal("missing preview checkpoint")
+	}
+	root := e.RunWorkspace(id)
+	if err := os.WriteFile(filepath.Join(root, "late.txt"), []byte("last edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(root, root+".lost"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.repo.ClearRunWorkspaceCleanupHold(id); err != nil {
+		t.Fatal(err)
+	}
+	run, _ = e.repo.RunState(id)
+	e.cleanupWorkspace(run, now.Add(time.Hour))
+	run, _ = e.repo.RunState(id)
+	after, _ := e.repo.WorkspaceCheckpoint(id)
+	if !run.WorkspaceCleanedAt.IsZero() || after.Error == "" || after.SaveRetryAt == nil || after.ArchiveID != first.ArchiveID {
+		t.Fatalf("missing checkout accepted as a final save: cleaned=%v err=%q retry=%v", run.WorkspaceCleanedAt, after.Error, after.SaveRetryAt)
+	}
+}
+
 func TestWorkerWorkspaceReclaimAfterFailure(t *testing.T) {
 	for _, failure := range []string{"unavailable", "lost reply", "Worker restarts"} {
 		t.Run(failure, func(t *testing.T) {
@@ -80,8 +114,8 @@ func TestWorkerWorkspaceReclaimAfterFailure(t *testing.T) {
 			run, _ := worker.repo.RunState(id)
 			checkout := worker.RunWorkspace(id)
 			if failure == "unavailable" {
-				if !run.WorkspaceCleanedAt.IsZero() {
-					t.Fatal("unavailable Worker was marked reclaimed")
+				if !run.WorkspaceCleanedAt.IsZero() || controller.matchesPendingReclaim(run, &first) {
+					t.Fatal("a confirmed live checkout must not authorize recovery from an old checkpoint")
 				}
 				for range 3 {
 					controller.reconcileTerminalWorkspaceCleanup()

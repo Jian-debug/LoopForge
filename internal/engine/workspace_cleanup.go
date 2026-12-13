@@ -267,9 +267,21 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 			err = workspaceCheckpointResponseError(response)
 		}
 		// The Worker may have removed the checkout before the reply failed.
-		if err != nil && !e.workerWorkspaceMissing(context.Background(), run, meta.LeaseToken) {
-			reset(err)
-			return
+		e.pendingReclaims.Delete(run.ID)
+		if err != nil {
+			missing, probeErr := e.workerWorkspaceMissing(context.Background(), run, meta.LeaseToken)
+			if probeErr != nil {
+				// Both the reclaim reply and the follow-up probe were lost.
+				// Bound the retry window even if this run is never swept again.
+				pending := reclaimIdentity(run, &meta)
+				id := run.ID
+				e.pendingReclaims.Store(id, &pending)
+				time.AfterFunc(24*time.Hour, func() { e.pendingReclaims.CompareAndDelete(id, &pending) })
+			}
+			if !missing {
+				reset(err)
+				return
+			}
 		}
 	} else {
 		retainCache := checkpointClaimed && run.Status != "succeeded" && run.Status != "cancelled"
