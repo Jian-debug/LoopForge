@@ -65,7 +65,14 @@ func PriceScheduleExecutionUsage(model string, usage TokenUsage) TokenUsage {
 	if prefix, rest, ok := strings.Cut(model, ":"); ok && (prefix == "codex" || prefix == "claude-code" || prefix == "codebuddy" || IsAgentCLIKind(prefix)) {
 		engine, model = prefix, strings.TrimSpace(rest)
 	}
-	return AnalyticsPricedUsage(model, usage, UsageInputIncludesCache(engine, model))
+	inclusive := UsageInputIncludesCache(engine, model)
+	// Some v1 turn snapshots report uncached input separately. Only use
+	// this compatibility path when cache cannot be part of that input.
+	// Never reinterpret contradictory cumulative result or Codex counts.
+	if engine == "codebuddy" && usage.CodeBuddyTurnSnapshot && usage.InputTokens > 0 && usage.InputTokens < usage.CacheReadTokens+usage.CacheWriteTokens {
+		inclusive = false
+	}
+	return AnalyticsPricedUsage(model, usage, inclusive)
 }
 
 // usageTotalTokens is the billed total, falling back to input + output.

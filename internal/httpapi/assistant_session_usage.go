@@ -80,6 +80,7 @@ func (c *assistantSessionUsage) result(session string, usage map[string]any, cos
 	}
 	if json.Unmarshal(meta, &snapshot) == nil && snapshot.Version == 1 && snapshot.Scope == "turn" && snapshot.Kind == "snapshot" && snapshot.Total.Usage != nil {
 		u := runtime.ParseTokenUsage(snapshot.Total.Usage)
+		u.CodeBuddyTurnSnapshot = true
 		c.turn = &u // An explicit zero snapshot also overrides cumulative usage.
 	}
 }

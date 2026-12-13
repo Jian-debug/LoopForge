@@ -256,6 +256,10 @@ type GateFinding struct {
 }
 
 type TokenUsage struct {
+	// The assistant prices a turn before persistence. Keep the CLI wire
+	// source local to that invocation and out of the public usage format.
+	CodeBuddyTurnSnapshot bool `json:"-"`
+
 	InputTokens      int64   `json:"inputTokens"`
 	OutputTokens     int64   `json:"outputTokens"`
 	CacheReadTokens  int64   `json:"cacheReadTokens"`

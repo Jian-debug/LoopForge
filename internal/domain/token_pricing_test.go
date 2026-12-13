@@ -32,6 +32,8 @@ func TestAnalyticsTokenPricing(t *testing.T) {
 		{"total alone cannot determine input output", "glm-5.3", TokenUsage{TotalTokens: 1e6}, false, 0, false},
 		{"invalid inclusive cache", "gpt-5.4", TokenUsage{InputTokens: 10, CacheReadTokens: 11}, true, 0, false},
 		{"inclusive usage without a prompt count prices its cache", "gpt-5.4", TokenUsage{CacheReadTokens: 1e6}, true, .25 * 7, true},
+		{"unclassified tokens retain partial cache price", "gpt-5.4", TokenUsage{CacheReadTokens: 100, TotalTokens: 1000}, true, .25 * 7 * 100 / 1e6, false},
+		{"fully classified cache is known", "gpt-5.4", TokenUsage{CacheReadTokens: 100, TotalTokens: 100}, true, .25 * 7 * 100 / 1e6, true},
 		{"Kimi K3.1 Pro TokenHub RMB price", "kimi-k3.1-pro", TokenUsage{InputTokens: 1e6, OutputTokens: 1e6, CacheReadTokens: 1e6, CacheWriteTokens: 1e6}, false, 13 + 68 + 1.3 + 13, true},
 		{"MiMo V2.6 Pro RMB price", "mimo-v2.6-pro", TokenUsage{InputTokens: 1e6, OutputTokens: 1e6, CacheReadTokens: 1e6}, false, 3 + 6 + .025, true},
 		{"custom-local uses vendor public price", "custom-local:deepseek-v4-flash", TokenUsage{InputTokens: 1e6, OutputTokens: 1e6}, false, 2 + 8, true},

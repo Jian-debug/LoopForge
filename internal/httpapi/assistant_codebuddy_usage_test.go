@@ -55,9 +55,30 @@ func TestCodeBuddyTurnSnapshotOverridesCumulativeAndStages(t *testing.T) {
 	if len(got) != 1 || got[0].InputTokens != 20 || got[0].OutputTokens != 3 || got[0].CacheReadTokens != 400 || got[0].CacheWriteTokens != 5 {
 		t.Fatalf("only the current root turn snapshot should be charged: %+v", got)
 	}
+	priced := domain.PriceScheduleExecutionUsage("claude-sonnet-4-6", got[0])
+	if priced.CostStatus != "estimated" || math.Abs(priced.CostUSD-(20*3+3*15+400*.3+5*3.75)/1e6) > 1e-12 {
+		t.Fatalf("turn snapshot must retain separately reported input: %+v", priced)
+	}
 	zero := `{"type":"result","result":"done","usage":{"input_tokens":1020},"_meta":{"codebuddy.ai/turnUsage":{"version":1,"scope":"turn","kind":"snapshot","total":{"usage":{"input_tokens":0,"output_tokens":0}}}}}`
 	if got := codeBuddyUsageInvocation(t, t.TempDir(), "session", true, zero, nil); len(got) != 0 {
 		t.Fatalf("a zero turn must not rebill history: %+v", got)
+	}
+}
+
+func TestCodeBuddyResultPricesCacheOnce(t *testing.T) {
+	frame := `{"type":"result","result":"done","usage":{"input_tokens":425,"output_tokens":3,"cache_read_input_tokens":400,"cache_creation_input_tokens":5}}`
+	got := codeBuddyUsageInvocation(t, t.TempDir(), "session", false, frame, nil)
+	if len(got) != 1 {
+		t.Fatalf("missing result usage: %+v", got)
+	}
+	priced := domain.PriceScheduleExecutionUsage("claude-sonnet-4-6", got[0])
+	if priced.CostStatus != "estimated" || math.Abs(priced.CostUSD-(20*3+3*15+400*.3+5*3.75)/1e6) > 1e-12 {
+		t.Fatalf("result input already contains cache: %+v", priced)
+	}
+	invalid := strings.Replace(frame, "425", "20", 1)
+	got = codeBuddyUsageInvocation(t, t.TempDir(), "session", false, invalid, nil)
+	if len(got) != 1 || domain.PriceScheduleExecutionUsage("claude-sonnet-4-6", got[0]).CostStatus != "unknown" {
+		t.Fatalf("contradictory cumulative usage should remain unknown: %+v", got)
 	}
 }
 
