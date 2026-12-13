@@ -179,7 +179,7 @@ func AnalyticsPricedUsage(model string, usage TokenUsage, inclusiveInput bool) T
 		cost /= AnalyticsUSDToCNY
 	}
 	out.CostUSD, out.CostStatus = cost, "estimated"
-	if inclusiveInput && usage.InputTokens == 0 && usage.TotalTokens > usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens {
+	if (inclusiveInput || usage.CodeBuddyTurnSnapshot) && usage.InputTokens == 0 && usage.TotalTokens > usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens {
 		// Retain the priced components without claiming complete coverage.
 		out.CostStatus = "unknown"
 	}

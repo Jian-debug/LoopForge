@@ -66,10 +66,9 @@ func PriceScheduleExecutionUsage(model string, usage TokenUsage) TokenUsage {
 		engine, model = prefix, strings.TrimSpace(rest)
 	}
 	inclusive := UsageInputIncludesCache(engine, model)
-	// Some v1 turn snapshots report uncached input separately. Only use
-	// this compatibility path when cache cannot be part of that input.
-	// Never reinterpret contradictory cumulative result or Codex counts.
-	if engine == "codebuddy" && usage.CodeBuddyTurnSnapshot && usage.InputTokens > 0 && usage.InputTokens < usage.CacheReadTokens+usage.CacheWriteTokens {
+	// Preserve the assistant's v1 turn snapshot contract: the input and
+	// cache counters are separate. Only cumulative results include cache.
+	if engine == "codebuddy" && usage.CodeBuddyTurnSnapshot {
 		inclusive = false
 	}
 	return AnalyticsPricedUsage(model, usage, inclusive)
