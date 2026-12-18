@@ -480,6 +480,11 @@ func (h *runnersHandlers) runnerRunLimitSet(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	// Wake the daemon to fetch the committed value. A missed notification is
+	// harmless because every periodic heartbeat also refreshes the limit.
+	if h.runnerControls != nil && runner.RunLimit != *input.RunLimit {
+		h.runnerControls.sendMessage(runner.ID, runnerControlMessage{Type: "heartbeat.request"})
+	}
 	if h.engine != nil && (*input.RunLimit == 0 || (runner.RunLimit > 0 && *input.RunLimit > runner.RunLimit)) {
 		h.engine.PromoteQueuedRunsAsync()
 	}
@@ -954,20 +959,13 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var input struct {
-		Status                 string                 `json:"status"`
-		MaxConcurrency         int                    `json:"maxConcurrency"`
-		RunningTasks           int                    `json:"runningTasks"`
-		Version                string                 `json:"version"`
-		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
-		NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
-	}
+	var input domain.RunnerHeartbeat
 	if !decode(c, &input) {
 		return
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
-	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, input.MaxConcurrency, now, expires); err != nil {
+	if err := h.repo.RunnerHeartbeat(runner.ID, input, now, expires); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}

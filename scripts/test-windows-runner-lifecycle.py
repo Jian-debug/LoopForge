@@ -167,6 +167,8 @@ class PlatformHandler(http.server.BaseHTTPRequestHandler):
                     if body.get("preflight"):
                         if self.server.on_preflight:
                             self.server.on_preflight()
+                        # Mirror the blocking preflight so idle runners do not spin on new connections.
+                        self.server.condition.wait_for(lambda: self.server.tasks, timeout=0.1)
                         available = bool(self.server.tasks)
                         self.respond(200, {"taskAvailable": available})
                         return

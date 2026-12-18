@@ -58,8 +58,9 @@ func TestWindowsRunnerClaimsWorkWithoutAutomaticUpdates(t *testing.T) {
 				}
 				atomic.StoreInt32(&d.running, 0)
 			}
-			if updates.Load() != 0 || preflights.Load() != 0 || nonblockingClaims.Load() != 0 {
-				t.Fatalf("Windows automatic update path used: updates=%d preflights=%d nonblocking claims=%d", updates.Load(), preflights.Load(), nonblockingClaims.Load())
+			// Preflight rechecks capacity even when binary updates are disabled.
+			if updates.Load() != 0 || preflights.Load() != 2 || nonblockingClaims.Load() != 2 {
+				t.Fatalf("unexpected Windows claim sequence: updates=%d preflights=%d nonblocking claims=%d", updates.Load(), preflights.Load(), nonblockingClaims.Load())
 			}
 			if !d.cfg.DisableAutoUpdate || d.updateReady.Load() {
 				t.Fatalf("Windows update state: disabled=%v ready=%v", d.cfg.DisableAutoUpdate, d.updateReady.Load())
