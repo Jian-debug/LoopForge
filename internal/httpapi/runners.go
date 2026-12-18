@@ -480,9 +480,9 @@ func (h *runnersHandlers) runnerRunLimitSet(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	// Wake the daemon to fetch the committed value. A missed notification is
-	// harmless because every periodic heartbeat also refreshes the limit.
-	if h.runnerControls != nil && runner.RunLimit != *input.RunLimit {
+	// Another save may have committed since the ownership check. Request a
+	// refresh after every successful save, even if the old snapshot matched.
+	if h.runnerControls != nil {
 		h.runnerControls.sendMessage(runner.ID, runnerControlMessage{Type: "heartbeat.request"})
 	}
 	if h.engine != nil && (*input.RunLimit == 0 || (runner.RunLimit > 0 && *input.RunLimit > runner.RunLimit)) {
