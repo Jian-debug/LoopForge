@@ -51,14 +51,26 @@ func prepareRunGitBinding(ctx context.Context, sandbox Sandbox, command CommandS
 	token := hex.EncodeToString(random[:])
 	base, closeRelay, err := startConversationRelay(ctx, token, func(ctx context.Context, _ string, raw json.RawMessage) (json.RawMessage, error) {
 		var request struct {
-			Method string                          `json:"method"`
-			Params struct{ Protocol, Host string } `json:"params"`
+			Method string `json:"method"`
+			Params struct {
+				Protocol, Host, Caller string
+				CodeupMR               *domain.CodeupMRRequest
+			} `json:"params"`
 		}
 		result := gitCredentialReply{}
-		if len(raw) <= 4096 && json.Unmarshal(raw, &request) == nil && request.Method == gitCredentialMethod {
+		if len(raw) <= 64<<10 && json.Unmarshal(raw, &request) == nil && request.Method == gitCredentialMethod {
 			if host, ok := gitwork.GitCredentialScope(request.Params.Protocol, request.Params.Host); ok && ctx.Err() == nil {
 				if credential, ok := secrets[host]; ok {
-					result = gitCredentialReply{RunCodeup: host == domain.CodeupHost && credential.Platform == domain.GitPlatformCodeup, Username: credential.GitUsername(), Password: credential.Token, Platform: credential.Platform}
+					result.RunCodeup = host == domain.CodeupHost && credential.Platform == domain.GitPlatformCodeup
+					if input := request.Params.CodeupMR; result.RunCodeup && request.Params.Caller == "codeup-mr" && input != nil && credentials.CodeupMR != nil {
+						url, err := credentials.CodeupMR(ctx, *input)
+						if err != nil {
+							return json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{"code": -32000, "message": err.Error()}})
+						}
+						result.CodeupMRURL = url
+					} else {
+						result.Username, result.Password, result.Platform = credential.GitUsername(), credential.Token, credential.Platform
+					}
 					if !credential.ExpiresAt.IsZero() {
 						result.PasswordExpiryUTC = credential.ExpiresAt.Unix()
 					}

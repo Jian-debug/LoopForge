@@ -1150,6 +1150,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		if task.Invocation != nil && task.Invocation.GitHTTPUserID > 0 && runner.SupportsGitHTTP() {
 			credentials := h.repo.GitHTTPCredentialSecrets(c.Request.Context(), task.Invocation.GitHTTPUserID)
 			task.Invocation.GitHTTPCredentials = runner.FilterGitHTTPCredentials(credentials)
+			task.Invocation.PlatformCodeupMR = task.RunID != "" && task.Invocation.GitHTTPCredentials[domain.CodeupHost].Platform == domain.GitPlatformCodeup
 			task.Invocation.GitHTTPUserID = 0
 			c.Header("Cache-Control", "no-store")
 		}

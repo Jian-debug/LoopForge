@@ -59,6 +59,7 @@ func CodeBuddyUserCredential(user domain.User) CodeBuddyCredential {
 // RunCredentials lives only on the in-memory run sandbox handle. It is never
 // serialized into domain objects, run-context.json, or workspace files.
 type RunCredentials struct {
+	CodeupMR   func(context.Context, domain.CodeupMRRequest) (string, error) `json:"-"`
 	CodeBuddy  CodeBuddyCredential
 	Codex      ProviderCredential
 	ClaudeCode ProviderCredential

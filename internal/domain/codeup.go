@@ -53,6 +53,15 @@ func CodeupRepositoryPath(raw string) (string, bool) {
 	return CodeupPath(u.Path)
 }
 
+// CodeupMRRequest describes a single operation on a frozen LOOP checkout.
+type CodeupMRRequest struct {
+	Path        string `json:"path"`
+	Source      string `json:"source"`
+	Target      string `json:"target"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
 // CodeupGateProof freezes only the identity, never an old review state.
 // IID zero means the gate observed no outstanding commits at this tip.
 type CodeupGateProof struct {
