@@ -590,17 +590,7 @@ func (e *Engine) setRunnerArtifactInputs(run domain.Run, nodeID string, inv *dom
 // defaultExecutionRunner resolves the responsible user's default execution
 // machine (执行机器). Empty means the cloud mode.
 func (e *Engine) defaultExecutionRunner(run domain.Run) string {
-	switch run.ExecutionContext.ExecutionMode {
-	case domain.ExecutionModeCloud:
-		return ""
-	case domain.ExecutionModeRunner:
-		return strings.TrimSpace(run.ExecutionContext.ExecutionRunnerID)
-	}
-	if run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
-		return ""
-	}
-	// Legacy runs predate target snapshots; retain their historical behavior.
-	return e.repo.DefaultRunner(run.ExecutionContext.ResponsibleUserID)
+	return run.ExecutionContext.ResolveExecutionRunner(e.repo.DefaultRunner)
 }
 
 // validateExecutionReconnect fails a retry before mutating run state when the

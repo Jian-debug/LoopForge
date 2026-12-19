@@ -183,6 +183,21 @@ func (r Runner) SupportsGitSSH() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionGitSSH)
 }
 
+// ResolveExecutionRunner keeps dispatch and task authorization on the same
+// target. Only legacy runs without a target snapshot use the user's default.
+func (c TelemetryContext) ResolveExecutionRunner(defaultRunner func(int64) string) string {
+	switch c.ExecutionMode {
+	case ExecutionModeCloud:
+		return ""
+	case ExecutionModeRunner:
+		return strings.TrimSpace(c.ExecutionRunnerID)
+	}
+	if c.ExecutionPool == ExecutionPoolProjectAuto {
+		return ""
+	}
+	return defaultRunner(c.ResponsibleUserID)
+}
+
 // RunnerVersionGitHTTP is the first runner whose workspace helper answers
 // Git credential and gh/glab requests through the session gateway.
 const RunnerVersionGitHTTP = "0.11.0"

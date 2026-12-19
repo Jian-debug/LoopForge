@@ -10,13 +10,30 @@ import (
 )
 
 func TestCodeupRunnerMR(t *testing.T) {
+	t.Run("frozen", func(t *testing.T) { testCodeupRunnerMR(t, false) })
+	t.Run("legacy", func(t *testing.T) { testCodeupRunnerMR(t, true) })
+}
+
+func testCodeupRunnerMR(t *testing.T, legacy bool) {
 	f, posts := codeupIssueFixture(t)
 	id, session := registerTestRunner(t, f.h)
+	runner, _ := f.s.Runner(id)
+	runner.RunnerVersion = domain.RunnerVersionGitHTTP
+	runner.OwnerUserID = f.user.ID
+	if err := f.s.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
 	run := domain.Run{
 		ID: "run-codeup", Status: "running", WorkflowID: "workflow",
-		ExecutionContext: domain.TelemetryContext{ProjectID: "platform", ExecutionRunnerID: id, ResponsibleUserID: f.user.ID, IssueID: "codeup-issue"},
+		ExecutionContext: domain.TelemetryContext{ProjectID: "platform", ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: id, ResponsibleUserID: f.user.ID, IssueID: "codeup-issue"},
 		Repository:       domain.RepositoryContext{RepositoryID: "web-codeup", CloneURL: codeupTestURL, WorkBranch: "work", BaseBranch: "release"},
 		Nodes:            map[string]*domain.NodeRun{"mr": {Status: "running"}},
+	}
+	if legacy {
+		run.ExecutionContext.ExecutionMode, run.ExecutionContext.ExecutionRunnerID = "", ""
+		if err := f.s.SetDefaultRunner(f.user.ID, id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
@@ -29,10 +46,9 @@ func TestCodeupRunnerMR(t *testing.T) {
 	if err := f.s.PutTask(domain.Task{ID: issue.LatestTaskID, IssueID: issue.ID, RunID: run.ID}); err != nil {
 		t.Fatal(err)
 	}
-	until := time.Now().Add(time.Minute)
 	task := domain.RunnerTask{
-		ID: "rt-codeup", RunnerID: id, Provider: "terminal", RunID: run.ID, NodeID: "mr",
-		Status: domain.RunnerTaskRunning, LeaseOwner: id, LeaseUntil: &until,
+		ID: "rt-codeup", RunnerID: id, Provider: "mock", RunID: run.ID, NodeID: "mr",
+		Status: domain.RunnerTaskQueued,
 		Invocation: &domain.RunnerInvocation{
 			RunID: run.ID, NodeID: "mr", GitHTTPUserID: f.user.ID,
 			Repositories: []domain.RunnerRepository{{RepositoryID: "web-codeup", CloneURL: codeupTestURL, WorkBranch: "work", Ref: "release"}},
@@ -45,6 +61,15 @@ func TestCodeupRunnerMR(t *testing.T) {
 		}
 	}
 	save()
+	auth := map[string]string{"Authorization": "Bearer " + session}
+	claim := requestWithHeaders(t, f.h, http.MethodPost, "/runners/tasks/claim", map[string]any{"availableRuntimes": []string{"mock"}, "capacity": 1, "noWait": true}, auth)
+	if claim.Code != 200 || !strings.Contains(claim.Body.String(), `"platformCodeupMR":true`) {
+		t.Fatalf("claim did not enable relay: %d", claim.Code)
+	}
+	if start := requestWithHeaders(t, f.h, http.MethodPost, "/runners/tasks/"+task.ID+"/start", nil, auth); start.Code != 200 {
+		t.Fatal(start.Code)
+	}
+	task, _ = f.s.RunnerTask(task.ID)
 	path := "/runners/tasks/" + task.ID + "/codeup-mr"
 	input := domain.CodeupMRRequest{Path: "org/group/web", Source: "work", Target: "release", Title: "Fix"}
 	post := func(want int) {
@@ -88,6 +113,12 @@ func TestCodeupRunnerMR(t *testing.T) {
 	if *posts != 1 {
 		t.Fatal("expected one remote write", *posts)
 	}
+	if legacy {
+		if err := f.s.SetDefaultRunner(f.user.ID, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		post(403)
+	}
 	issue, _ = f.s.Issue(issue.ID)
 	if len(issue.DeliveryMRList()) != 0 {
 		t.Fatal("registered before delivery verification")
@@ -97,7 +128,8 @@ func TestCodeupRunnerMR(t *testing.T) {
 		t.Fatal(err)
 	}
 	post(403)
-	until = time.Now().Add(-time.Minute)
+	until := time.Now().Add(-time.Minute)
+	task.LeaseUntil = &until
 	save()
 	post(409)
 }
