@@ -35,6 +35,7 @@ const (
 type eventBatcher struct {
 	mu           sync.Mutex
 	taskID       string
+	attempt      int
 	client       *Client
 	seq          int64
 	size         int
@@ -172,7 +173,7 @@ func tailString(value string, limit int) string {
 }
 
 func newEventBatcher(task domain.RunnerTask, client *Client) *eventBatcher {
-	b := &eventBatcher{taskID: task.ID, client: client, lastActivity: time.Now()}
+	b := &eventBatcher{taskID: task.ID, attempt: task.Attempt, client: client, lastActivity: time.Now()}
 	if task.Invocation != nil {
 		b.observer = flowruntime.NewProtocolObserver(task.Invocation.Executor, b.addObservation)
 	}
@@ -262,7 +263,7 @@ func (b *eventBatcher) flush(ctx context.Context) {
 	if len(pending) == 0 {
 		return
 	}
-	if err := b.client.SendEvents(ctx, b.taskID, pending); err != nil {
+	if err := b.client.SendEvents(ctx, b.taskID, b.attempt, pending); err != nil {
 		// Re-queue for the next batch; seq keys make the retry idempotent.
 		b.mu.Lock()
 		b.buf = append(pending, b.buf...)
