@@ -31,7 +31,7 @@ func (d *Daemon) executeIntegrate(ctx context.Context, task domain.RunnerTask) e
 		lines = append(lines, domain.RunnerTaskEvent{Seq: int64(i + 1), Type: "system", Data: msg, Ts: time.Now().UTC()})
 	}
 	if len(lines) > 0 {
-		_ = d.client.SendEvents(ctx, task.ID, lines)
+		_ = d.client.SendEvents(ctx, task.ID, task.Attempt, lines)
 	}
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, exitCode: 1, errMsg: err.Error()}

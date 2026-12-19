@@ -1376,8 +1376,6 @@ func (h *runnersHandlers) runnerTaskEventsIngest(c *gin.Context) {
 	if !decode(c, &input) {
 		return
 	}
-	// Older runners omit attempt. The authenticated lease snapshot still
-	// protects their writes against a concurrent change of owner.
 	if input.Attempt != 0 && input.Attempt != task.Attempt {
 		c.JSON(http.StatusConflict, gin.H{"error": "task lease lost"})
 		return
@@ -1388,6 +1386,13 @@ func (h *runnersHandlers) runnerTaskEventsIngest(c *gin.Context) {
 	}
 	if len(input.Events) > 500 {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "单批事件数量不能超过 500"})
+		return
+	}
+	// A delayed legacy batch is indistinguishable from a new batch when
+	// the same runner reacquires the lease. Acknowledge without storing it:
+	// old clients requeue the whole batch indefinitely on a non-2xx status.
+	if input.Attempt == 0 && task.Attempt > 1 {
+		c.JSON(http.StatusOK, gin.H{"accepted": 0, "discarded": len(input.Events), "reason": "attempt required after reclaim"})
 		return
 	}
 	for i := range input.Events {

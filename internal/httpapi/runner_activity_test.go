@@ -92,6 +92,11 @@ func TestRunnerActivity(t *testing.T) {
 }
 
 func TestRunnerActivityUntargetedTasks(t *testing.T) {
+	t.Run("different runner", func(t *testing.T) { checkRunnerReclaim(t, false) })
+	t.Run("same runner", func(t *testing.T) { checkRunnerReclaim(t, true) })
+}
+
+func checkRunnerReclaim(t *testing.T, same bool) {
 	f := cvBNewHTTPFixture(t)
 	check := func(err error) {
 		t.Helper()
@@ -102,7 +107,10 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 	_, err := f.s.GrantPlatformAdmin(f.user.LoginName)
 	check(err)
 	firstID, firstToken := registerTestRunner(t, f.h)
-	lastID, lastToken := registerTestRunner(t, f.h)
+	lastID, lastToken := firstID, firstToken
+	if !same {
+		lastID, lastToken = registerTestRunner(t, f.h)
+	}
 	check(f.s.PutRunnerTask(domain.RunnerTask{ID: "auto", Provider: "codex", TriggerUserID: f.user.ID, MaxAttempts: 2}))
 	now := time.Now().UTC()
 	claim := func(id string) {
@@ -126,7 +134,10 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 	report := func(token string, attempt int, model string, tokens, status, want int) {
 		t.Helper()
 		data := fmt.Sprintf(`{"id":"same","name":"usage.final","model":"%s","usage":{"inputTokens":%d}}`, model, tokens)
-		body := map[string]any{"attempt": attempt, "events": []domain.RunnerTaskEvent{{Seq: 1, Type: "observation", Data: data}}}
+		body := map[string]any{"events": []domain.RunnerTaskEvent{{Seq: 1, Type: "observation", Data: data}}}
+		if attempt > 0 {
+			body["attempt"] = attempt
+		}
 		rec := requestWithHeaders(t, f.h, "POST", "/runners/tasks/auto/events", body, map[string]string{"Authorization": "Bearer " + token})
 		var result struct{ Accepted int }
 		check(json.Unmarshal(rec.Body.Bytes(), &result))
@@ -136,7 +147,7 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 	}
 	claim(firstID)
 	oldLease, _ := f.s.RunnerTaskControl("auto")
-	report(firstToken, 1, "old", 71, 200, 1)
+	report(firstToken, 0, "old", 71, 200, 1) // legacy first attempt
 	first := assertPage(firstID, "current", 1)[0]
 	if first.Model != "old" || first.Tokens == nil || *first.Tokens != 71 {
 		t.Fatalf("first attempt: %+v", first)
@@ -153,6 +164,11 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 	if current.Tokens != nil || current.Model != "" {
 		t.Fatalf("reclaimed task inherited old observations: %+v", current)
 	}
+	if same {
+		// The old client sent this before expiry but it arrived after the
+		// same machine reclaimed the task. Do not consume the new seq 1.
+		report(firstToken, 0, "late", 71, 200, 0)
+	}
 	report(firstToken, 1, "expired", 99, 409, 0)
 	report(lastToken, 1, "expired", 99, 409, 0)
 	report(lastToken, 2, "new", 12, 200, 1)
@@ -162,7 +178,9 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 		t.Fatalf("reclaimed sequence missing: %+v", events)
 	}
 	check(f.s.CompleteRunnerTask("auto", lastID, "success", nil, "", "", nil, nil, now))
-	assertPage(firstID, "history", 0)
+	if !same {
+		assertPage(firstID, "history", 0)
+	}
 	last := assertPage(lastID, "history", 1)[0]
 	if last.Model != "new" || last.Tokens == nil || *last.Tokens != 12 {
 		t.Fatalf("last attempt: %+v", last)

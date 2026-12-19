@@ -94,7 +94,7 @@ func TestClientEndpointsAndErrors(t *testing.T) {
 	for _, call := range []func() error{
 		func() error { _, err := c.RenewLease(ctx, "x"); return err },
 		func() error { _, err := c.TaskControl(ctx, "x"); return err },
-		func() error { return c.SendEvents(ctx, "x", nil) },
+		func() error { return c.SendEvents(ctx, "x", 1, nil) },
 		func() error { return c.Complete(ctx, "x", CompleteRequest{}) },
 		func() error { return c.CompletePreview(ctx, "p") },
 	} {
