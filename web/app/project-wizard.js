@@ -271,6 +271,7 @@ function projectWizardBasicHTML(w){
 function projectWizardRepoHint(url){
   const raw=String(url||'').trim(),info=raw?parseGongfengRepoURL(raw):null;
   if(!raw)return pwText('例如 https://github.com/owner/repo 或 git clone http://git.example.org/team/repo.git','For example, https://github.com/owner/repo or git clone http://git.example.org/team/repo.git');
+  if(info?.project?.startsWith('codeup.aliyun.com/'))return pwText('已识别 Codeup 仓库。请确认交付分支，并在个人设置中配置云效访问令牌。','Codeup repository detected. Confirm the delivery branch and configure a Yunxiao token in Personal Settings.');
   if(info?.provider==='ssh')return pwText(`识别为 Git SSH · <b>${escapeHTML(info.name)}</b>。请平台管理员在「平台管理 → Git 主机信任」登记主机公钥，并在个人配置中添加 Git SSH 密钥。`,`Detected Git SSH · <b>${escapeHTML(info.name)}</b>. Register the host key under Platform Admin → Git Host Trust and add a Git SSH key in Personal Settings.`);
   return info?pwText(`识别为 <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`,`Detected <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`):'请输入 Git HTTP(S) 链接或 Git SSH 地址';
 }

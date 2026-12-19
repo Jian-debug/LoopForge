@@ -97,6 +97,18 @@ vm.runInContext(fs.readFileSync(projectsPath,"utf8"),ctx);
 vm.runInContext(fs.readFileSync(drawerPath,"utf8"),ctx);
 vm.runInContext(fs.readFileSync(wizardPath,"utf8"),ctx);
 
+const codeupRoot="https://codeup.aliyun.com/org/group/service";
+for(const input of [codeupRoot,codeupRoot+".git","git clone "+codeupRoot+".git"]){
+  const info=ctx.parseGongfengRepoURL(input);
+  assert.equal(info.provider,"https");
+  assert.equal(info.cloneUrl,codeupRoot+".git");
+  assert.equal(ctx.LoopForgeGitRepositoryReference(info),info.cloneUrl);
+}
+assert.equal(ctx.parseGongfengRepoURL("git@codeup.aliyun.com:org/group/service.git").provider,"ssh");
+for(const bad of [codeupRoot+"/change/12",codeupRoot+"/blob/main/file","git@codeup.aliyun.com:org/service/change/12"]){
+  assert.equal(ctx.parseGongfengRepoURL(bad),null);
+}
+
 const W=()=>vm.runInContext("projectWizard",ctx);
 const html=()=>dom["#projectWizard"]?.innerHTML||"";
 const footer=()=>(html().match(/<footer class="pw-footer">[^]*<\/footer>/)||[""])[0];

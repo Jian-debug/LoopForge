@@ -1,4 +1,4 @@
-const GIT_HTTP_PLATFORMS = [['github', 'GitHub / GitHub Enterprise'], ['gitlab', 'GitLab'], ['other', '其他平台']];
+const GIT_HTTP_PLATFORMS = [['github', 'GitHub / GitHub Enterprise'], ['gitlab', 'GitLab'], ['codeup', 'Codeup（云效）'], ['other', '其他平台']];
 
 function gitHTTPDefaultUsername(platform) {
   return platform === 'gitlab' ? 'oauth2' : 'x-access-token';
@@ -48,7 +48,7 @@ function openGitHTTPCredentials(options = {}) {
             ${GIT_HTTP_PLATFORMS.map(([value, label]) => `<option value="${value}">${escapeHTML(label)}</option>`).join('')}
           </select>
         </div>
-        <small id="gitHTTPCredentialPlatformHint">GitHub 和 GitLab 支持 gh / glab 认证和 PR/MR 合并状态同步。其他平台也可由 Agent 创建 PR/MR，合并状态请到托管平台查看。</small>
+        <small id="gitHTTPCredentialPlatformHint">GitHub、GitLab 和 Codeup 支持合并状态同步。Codeup 请使用 codeup.aliyun.com 和具备仓库读取、合并请求读写权限的云效个人访问令牌。</small>
       </label>
       ${credentialFieldHTML({label:'名称', name:'name', type:'text', placeholder:'例如 公司 GitLab', hint:null})}
       ${credentialFieldHTML({label:'个人访问令牌', name:'token', placeholder:'粘贴个人访问令牌', hint:'保存后不再显示；编辑时留空保留现有令牌。'})}
@@ -60,7 +60,7 @@ function openGitHTTPCredentials(options = {}) {
     </form>
     <form class="git-ssh-key-form" data-http-repo-check hidden>
       <h3>${lfT('检查仓库访问', 'Check repository access')}</h3>
-      ${credentialFieldHTML({label:lfT('HTTP 仓库克隆地址', 'HTTP clone URL'), name:'repoUrl', type:'url'})}
+      ${credentialFieldHTML({label:lfT('仓库克隆地址', 'Repository clone URL'), name:'repoUrl', type:'url'})}
       <footer class="git-ssh-form-actions">
         <button type="button" class="credential-btn secondary" data-http-repo-check-cancel>${lfT('取消', 'Cancel')}</button>
         <button type="submit" class="credential-btn primary">${lfT('检查', 'Check')}</button>
@@ -100,7 +100,7 @@ function openGitHTTPCredentials(options = {}) {
   function renderList() {
     list.innerHTML = creds.map(cred => {
       const id = escapeHTML(cred.id);
-      const verify = cred.host.startsWith('http://')
+      const verify = cred.host.startsWith('http://') || cred.platform === 'codeup'
         ? `<button type="button" class="credential-btn ghost" data-http-cred-verify="${id}">${lfT('检查仓库访问', 'Check repository access')}</button>`
         : cred.platform !== 'other' || cred.managed ? `<button type="button" class="credential-btn ghost" data-http-cred-verify="${id}">校验令牌</button>` : '';
       const actions = cred.managed
@@ -129,7 +129,7 @@ function openGitHTTPCredentials(options = {}) {
       ${choices.map(item => `<option value="${escapeHTML(item.host)}">${escapeHTML(item.host)}</option>`).join('')}
       <option value="@manual">${lfT('手动输入 HTTPS 主机', 'Enter an HTTPS host')}</option>` : '';
     updateInstanceFields();
-    host.value = cred?.host || '';
+    host.value = cred?.host || (options.platform === 'codeup' ? 'codeup.aliyun.com' : '');
     host.readOnly = !!cred;
     platform.value = cred?.platform || options.platform || 'github';
     name.value = cred?.name || '';
@@ -199,7 +199,8 @@ function openGitHTTPCredentials(options = {}) {
   function openRepoCheck(cred, button) {
     repoCheckOpener = button;
     repoCheck.reset();
-    repoURL.placeholder = `${cred.host}/team/repo.git`;
+    repoURL.type = cred.platform === 'codeup' ? 'text' : 'url';
+    repoURL.placeholder = cred.platform === 'codeup' ? 'https://codeup.aliyun.com/org/team/repo.git' : `${cred.host}/team/repo.git`;
     repoCheck.hidden = false;
     repoURL.focus();
     repoCheck.onsubmit = event => {
@@ -218,7 +219,8 @@ function openGitHTTPCredentials(options = {}) {
     setStatus('正在校验…');
     try {
       const result = await api(`${endpoint}/${encodeURIComponent(cred.id)}/verify`, {method:'POST', silent:true, ...(body ? {body} : {})});
-      if (result?.repositoryReadable) setStatus(lfT('仓库可读', 'Repository is readable'));
+      if (result?.repositoryReadable && cred.platform === 'codeup') setStatus(lfT('仓库和合并请求 API 可读，未测试写权限', 'Repository and MR APIs readable. Write access untested.'));
+      else if (result?.repositoryReadable) setStatus(lfT('仓库可读', 'Repository is readable'));
       else if (result?.valid) setStatus(result.login ? `令牌有效，账号 ${result.login}` : '令牌有效');
       else setStatus(result?.error || '令牌校验未通过', true);
     } catch (error) {
@@ -238,7 +240,7 @@ function openGitHTTPCredentials(options = {}) {
     if ('httpCredAdd' in action) return openForm(null);
     if (action.httpCredVerify) {
       const cred = creds.find(item => item.id === action.httpCredVerify);
-      if (cred?.host.startsWith('http://')) return openRepoCheck(cred, button);
+      if (cred?.host.startsWith('http://') || cred?.platform === 'codeup') return openRepoCheck(cred, button);
       closeRepoCheck(false);
       if (cred) return verify(cred);
     }
@@ -255,6 +257,7 @@ function openGitHTTPCredentials(options = {}) {
     if (editing) return;
     const scope = globalThis.LoopForgeGitHTTPSHost(host.value);
     if (scope === 'github.com') platform.value = 'github';
+    else if (scope === 'codeup.aliyun.com') platform.value = 'codeup';
     else if (/(^|\.)gitlab\./.test(scope)) platform.value = 'gitlab';
     username.placeholder = gitHTTPDefaultUsername(platform.value);
     name.placeholder = scope || '例如 公司 GitLab';
@@ -303,7 +306,10 @@ function openGitHTTPCredentials(options = {}) {
     setStatus(creds.length ? '' : '还没有配置 Git 访问令牌');
     renderList();
     const selected = creds.find(cred => cred.id === options.id);
-    if (selected && !selected.managed) openForm(selected);
+    const codeup = options.platform === 'codeup' && creds.find(cred => cred.host === 'codeup.aliyun.com');
+    if (codeup && codeup.platform === 'codeup') openRepoCheck(codeup, add);
+    else if (codeup && !codeup.managed) openForm(codeup);
+    else if (selected && !selected.managed) openForm(selected);
     else if (options.add) openForm(null);
   }).catch(error => setStatus(error.message, true));
 }

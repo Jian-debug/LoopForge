@@ -1744,6 +1744,8 @@ state.listPages = {};
 renderIssues();
 state.data.issues = [{ id: 'iss-1', projectId: 'p1', number: 1, title: 'test', status: 'backlog' }];
 renderIssues();
+const codeupReview = {id:'c-review',projectId:'p1',status:'in_review',deliveryMrState:'opened',deliveryMrUrl:'https://codeup.aliyun.com/org/repo/change/13'};
+if(issueCurrentStage(codeupReview).label!=='MR 待合入'||issueOutcome(codeupReview).title!=='MR 待合入'||issueRunHealth(codeupReview)!=='active')throw Error('Codeup review stage');
 const noRunCases = [
   ['in_progress', 'in_progress'],
   ['in_review', 'in_review'],
