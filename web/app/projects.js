@@ -42,7 +42,7 @@ function bindUserSearches(root=document){
   });
 }
 // Project admin has two levels: #/projects lists cards, #/projects/<id>[/<tab>] edits one project.
-const PROJECT_ADMIN_TABS=[{id:'basic',label:'基本信息'},{id:'repos',label:'代码仓库'},{id:'members',label:'项目成员'},{id:'tapd',label:'高级设置'}];
+const PROJECT_ADMIN_TABS=[{id:'basic',label:'基本信息'},{id:'repos',label:'代码仓库'},{id:'members',label:'项目成员'},{id:'knowledge',label:'项目知识库'},{id:'tapd',label:'高级设置'}];
 // TAPD is a legacy tracker: its settings appear only once the platform has a TAPD integration or the project already uses one.
 function tapdIntegrationAvailable(project){
   if(project&&(String(project.tapdWorkspaceId||'').trim()||String(project.tapdIterationId||'').trim()))return true;
@@ -276,7 +276,7 @@ function projectAdminFormHTML(d,ctx){
       ${paRow('Workspace ID','TAPD 项目 URL 中 /tapd_fe/ 后的数字。',`<input class="pa-input mono" name="tapdWorkspaceId" value="${escapeHTML(d.tapdWorkspaceId||'')}" placeholder="例如 20375341" spellcheck="false">`)}
       ${paRow('Iteration ID','可选，只导入该迭代内的需求。',`<input class="pa-input mono" name="tapdIterationId" value="${escapeHTML(d.tapdIterationId||'')}" placeholder="留空导入全部" spellcheck="false">`)}
     </div>`):'')+paSection('危险操作','',`<div class="pa-rows">${projectDeleteRow(saved)}${configured?paRow(`清除已保存的 TAPD 配置${configured?' <span class="pa-chip">当前已配置</span>':''}`,'保存项目设置时同时清空 Workspace 与 Iteration，已导入的需求不受影响。',`<label class="pa-switch-wrap"><input type="checkbox" name="tapdClear" role="switch" ${d.tapdClear?'checked':''} aria-label="清除已保存的 TAPD 配置"><span class="pa-switch danger"></span></label>`,{attrs:' data-pa-row-inline'}):''}</div>`);
-  const panels={basic,repos:paSection('代码仓库','Agent 执行 LOOP 时会克隆这些仓库。仓库保存后立即生效，无需点「保存项目设置」。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),tapd:tapdPanel};
+  const panels={basic,repos:paSection('代码仓库','Agent 执行 LOOP 时会克隆这些仓库。仓库保存后立即生效，无需点「保存项目设置」。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),knowledge:paSection('项目知识库','所有项目成员均可只读检索。项目对话和 SOP 自动使用，在这里单独保存。','<div class="pa-rows" data-project-kb></div>'),tapd:tapdPanel};
   const tab=state.projectAdminTab||'basic';
   return PROJECT_ADMIN_TABS.map(t=>`<section class="pa-panel" data-pa-panel="${t.id}" id="paPanel-${t.id}" role="tabpanel" aria-labelledby="paTab-${t.id}"${t.id===tab?'':' hidden'}>${creating&&t.id!=='basic'?'':panels[t.id]}</section>`).join('')
     +`<div class="pa-savebar-dock"><div class="pa-savebar" data-pa-savebar inert><span class="pa-savebar-tx"><i></i><span data-pa-savebar-text>有未保存的修改</span></span><button type="button" class="button ghost" data-pa-discard>放弃修改</button><button type="submit" class="button primary" data-pa-submit>保存项目设置</button></div></div>`;
@@ -331,6 +331,7 @@ function setProjectAdminTab(tab,opt={}){
   if(!PROJECT_ADMIN_TABS.some(t=>t.id===tab))tab='basic';
   if(state.projectAdminDetailId==='new'&&tab!=='basic'){if(!opt.silent)toast('保存项目后可用','warn');return false}
   state.projectAdminTab=tab;
+  if(tab==='knowledge')loadProjectKnowledgePanel(state.projectAdminDetailId);
   $$('#projectAdminForm [data-pa-panel]').forEach(p=>p.hidden=p.dataset.paPanel!==tab);
   syncProjectAdminTabs();
   if(!opt.silent&&activeViewName()==='projects'){const next=projectAdminHash(state.projectAdminDetailId,tab);if(location.hash!==next)history.replaceState(history.state,'',next)}
@@ -392,6 +393,7 @@ function projectAdminFail(form,name,message){
 }
 function onProjectAdminInput(e){
   const t=e.target,form=$('#projectAdminForm');if(!form||!t?.name&&!t?.dataset)return;
+  if(t.dataset?.field&&t.closest?.('[data-project-kb]'))return;
   if(t.matches?.('[data-join-role]')){
     const id=t.closest('[data-join-row]')?.dataset.joinRow;
     if(id)(state.projectJoinRoles||(state.projectJoinRoles={}))[id]=projectMemberRole(t.value);
@@ -469,6 +471,7 @@ function renderProjectDetail(opt={}){
     form.dataset.projectFor=id;form.dataset.mode=mode;
     protectProjectSettings(form,writable);
     bindProjectAdminForm(form);bindUserSearches(form);
+    if(!creating&&state.projectAdminTab==='knowledge')loadProjectKnowledgePanel(id);
   }
   syncProjectIdentity();renderProjectAdminHead();
   if(!creating)loadProjectJoinRequests();
@@ -867,4 +870,64 @@ async function saveProjectAdmin(e){
     toast(creating?'项目已创建，下一步绑定代码仓库':'项目设置已保存','ok');
   }catch(err){toast(err.message,'err')}
   finally{if(submit)submit.disabled=false}
+}
+
+async function loadProjectKnowledgePanel(projectId){
+  const box=$('#projectAdminForm [data-project-kb]');
+  if(!box||box.dataset.loaded===projectId)return;
+  box.dataset.loaded=projectId;
+  const path='/api/projects/'+encodeURIComponent(projectId)+'/knowledge';
+  box.textContent='正在读取项目知识库…';
+  try{
+    const {knowledge:k,canManage}=await api(path,{silent:true});
+    const connectors=canManage?await api('/api/knowledge/connectors',{silent:true}).catch(()=>[]):[];
+    const eligible=connectors.filter(c=>c.enabled&&c.type==='weknora'&&c.config?.defaultSources?.length===1);
+    if(!box.isConnected)return;
+    const input=(key,label,type='text')=>`<input class="pa-input" type="${type}" data-field="${key}" aria-label="${label}" autocomplete="off" placeholder="${label}">`;
+    const action=(key,label)=>`<button type="button" class="button ghost small" data-kb-action="${key}">${label}</button>`;
+    box.innerHTML=paRow('当前知识库',k.enabled?escapeHTML(k.sourceId):'未启用',k.enabled?escapeHTML(k.name)+' · 自动使用':'—')
+      +(k.enabled?paRow('查阅项目资料','输入关键词直接检索',input('query','检索项目资料')+action('query','查询')):'')
+      +(eligible.length?paRow('已有专库','只可选择本人已启用的单库连接。凭据将独立加密保存到项目。',`<select class="pa-input" data-field="connector" aria-label="已有专库"><option value="">使用新密钥</option>${eligible.map((c,i)=>`<option value="${i}">${escapeHTML(c.name)}</option>`).join('')}</select>`):'')
+      +(canManage?paRow('WeKnora 地址','请填写项目专库所在服务地址',input('endpoint','https://…'))
+        +paRow('项目检索密钥','仅限一个知识库，使用只读检索权限。更换或停用后旧授权立即失效。',input('token','填写新的 API Key','password'))
+        +paRow('连接管理','保存后对全体成员生效',action('check','测试连接')+action('save','验证并启用')+(k.enabled?action('disable','停用'):''))
+      :'')+'<div class="pa-row-desc" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>';
+    const status=box.querySelector('[role=status]');
+    const value=key=>box.querySelector(`[data-field="${key}"]`).value.trim();
+    const selected=()=>eligible[box.querySelector('[data-field=connector]')?.value];
+    box.onchange=()=>box.querySelectorAll('[data-field=endpoint],[data-field=token]').forEach(el=>{
+      el.disabled=!!selected();
+      if(el.disabled)el.value='';
+    });
+    box.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(e.target.dataset.field==='query')box.querySelector('[data-kb-action=query]').click()}};
+    box.onclick=async e=>{
+      const button=e.target.closest('[data-kb-action]');
+      if(!button||button.disabled)return;
+      const op=button.dataset.kbAction;
+      if(op==='disable'&&!await afConfirm({title:'停用项目知识库',message:'所有成员和 SOP 将失去自动检索权限。重新启用需要填写密钥。',danger:true,confirmText:'确定停用'}))return;
+      const existing=selected();
+      let body;
+      if(op==='disable')body={disable:true};
+      else if(op==='query')body={tool:'search_knowledge',arguments:{query:value('query'),limit:5}};
+      else if(existing)body={connectorId:existing.id,sourceId:existing.config.defaultSources[0]};
+      else body={endpoint:value('endpoint'),token:value('token')};
+      if(op==='query'&&!body.arguments.query){status.textContent='请输入检索关键词';return}
+      box.querySelectorAll('button').forEach(b=>b.disabled=true);
+      status.textContent='正在处理…';
+      try{
+        const post=op==='query'||op==='check';
+        const result=await api(path+(post?'/'+op:''),{method:post?'POST':'PUT',body:JSON.stringify(body),silent:true});
+        if(op==='check'){status.textContent='连接成功 · '+result.name;return}
+        if(op==='query'){
+          const hits=JSON.parse(result.text).results||[];
+          status.textContent=hits.map(hit=>`${hit.title||hit.file_name||hit.path} · 片段 ${hit.chunk_index}\n${hit.snippet}`).join('\n\n')||'未找到匹配资料';
+          return;
+        }
+        if(!box.isConnected)return;
+        delete box.dataset.loaded;
+        await loadProjectKnowledgePanel(projectId);
+      }catch(err){status.textContent=err.message||'请求失败'}
+      finally{box.querySelectorAll('button').forEach(b=>b.disabled=false)}
+    };
+  }catch(err){delete box.dataset.loaded;box.textContent=err.message||'项目知识库读取失败'}
 }

@@ -323,7 +323,7 @@ func (h *agentToolGateway) callTool(ctx context.Context, session *AgentToolSessi
 			return nil, errAgentToolForbidden
 		}
 		for _, ref := range session.KnowledgeRefs {
-			if ref.ConnectorID == tool.ServerID {
+			if ref.ConnectorID == tool.ServerID && (ref.ProjectID == "" || ref.ProjectID == session.ProjectID) {
 				if exec.ToolMayWrite(ctx, session.UserID, ref, tool.UpstreamName) {
 					if session.Mode != AgentToolAssistant {
 						return mcpToolTextResult("当前运行模式不允许调用知识库写入工具："+tool.Name, true), nil

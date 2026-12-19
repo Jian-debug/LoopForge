@@ -1147,14 +1147,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					return "", assetErr
 				}
 			}
-			assets := e.resolveNodeAssets(ctx, agent, current, wf.ID, effectiveNode)
+			assets, effectiveRefs := e.resolveNodeAssetsAndRefs(ctx, agent, current, wf.ID, effectiveNode)
 			applyReplayAssets(e.repo, &assets, current)
 			warnMCPSkipped := func(message string) {
 				sink(domain.TelemetryEvent{Category: "mcp", Name: "mcp.skipped", Phase: "start", Level: "warn", Message: message})
-			}
-			effectiveRefs := effectiveNode.KnowledgeRefs
-			if current.ExecutionContext.KnowledgeRefs != nil {
-				effectiveRefs = *current.ExecutionContext.KnowledgeRefs
 			}
 			hasMountedKB := false
 			for _, server := range assets.MCPServers {
@@ -1174,8 +1170,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 				if !found {
 					msg := "知识连接器未装配：" + ref.ConnectorID + "（不存在、已停用或不属于当前执行人）"
-					if current.ExecutionContext.KnowledgeRefs == nil && agent.KnowledgeBase && hasMountedKB {
-						msg = "知识连接器未装配：" + ref.ConnectorID + "（不存在、已停用或不属于当前执行人；已由角色级个人知识库继续提供保底检索）"
+					if ref.ProjectID != "" {
+						msg = "项目知识库未装配，请核对成员权限和项目配置"
+					} else if current.ExecutionContext.KnowledgeRefs == nil && agent.KnowledgeBase && hasMountedKB {
+						msg = "知识连接器未装配：" + ref.ConnectorID + "（不存在、已停用或不属于当前执行人；其他已挂载的知识库仍可检索）"
 					}
 					warnMCPSkipped(msg)
 				}

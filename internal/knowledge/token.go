@@ -21,14 +21,15 @@ const ProxyTokenTTL = 48 * time.Hour
 // ProxyClaims identify the run, node, user owner, and bound KnowledgeRef a
 // stateless proxy token grants read-only access for.
 type ProxyClaims struct {
-	Ref       *domain.KnowledgeRef `json:"ref,omitempty"`
-	Attempt   int                  `json:"attempt,omitempty"`
-	RunID     string               `json:"run,omitempty"`
-	NodeID    string               `json:"node,omitempty"`
-	ProjectID string               `json:"p,omitempty"`
-	UserID    int64                `json:"u,omitempty"`
-	AgentID   string               `json:"a,omitempty"`
-	ExpiresAt int64                `json:"e"`
+	ProjectSource bool                 `json:"pk,omitempty"`
+	Ref           *domain.KnowledgeRef `json:"ref,omitempty"`
+	Attempt       int                  `json:"attempt,omitempty"`
+	RunID         string               `json:"run,omitempty"`
+	NodeID        string               `json:"node,omitempty"`
+	ProjectID     string               `json:"p,omitempty"`
+	UserID        int64                `json:"u,omitempty"`
+	AgentID       string               `json:"a,omitempty"`
+	ExpiresAt     int64                `json:"e"`
 }
 
 var errInvalidProxyToken = errors.New("invalid knowledge proxy token")
@@ -37,6 +38,12 @@ var errInvalidProxyToken = errors.New("invalid knowledge proxy token")
 func SignProxyToken(claims ProxyClaims, now time.Time) (string, error) {
 	if claims.Ref == nil || strings.TrimSpace(claims.Ref.ConnectorID) == "" {
 		return "", errors.New("missing knowledge connector reference")
+	}
+	claims.ProjectSource = claims.Ref.ProjectID != ""
+	if claims.ProjectSource {
+		if claims.Ref.ProjectID != claims.ProjectID {
+			return "", errInvalidProxyToken
+		}
 	}
 	key, err := proxySigningKey()
 	if err != nil {
@@ -84,6 +91,12 @@ func VerifyProxyToken(token string, now time.Time) (ProxyClaims, error) {
 	}
 	if claims.Ref == nil || strings.TrimSpace(claims.Ref.ConnectorID) == "" {
 		return ProxyClaims{}, errInvalidProxyToken
+	}
+	if claims.ProjectSource {
+		if claims.ProjectID == "" {
+			return ProxyClaims{}, errInvalidProxyToken
+		}
+		claims.Ref.ProjectID = claims.ProjectID
 	}
 	return claims, nil
 }

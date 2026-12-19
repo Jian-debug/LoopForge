@@ -109,7 +109,14 @@ func (h *assistantHandlers) forkSession(c *gin.Context) {
 		branchKnowledgeRefs = append([]domain.KnowledgeRef(nil), source.KnowledgeRefs...)
 	}
 	title := locale.Request(c.Request).Text("分支", "Branch") + " · " + truncateRunes(edited.Content, 28)
-	branch := domain.AssistantSession{ID: newAssistantSessionID(), UserID: user.ID, ProjectID: source.ProjectID, IssueID: source.IssueID, Model: source.Model, Effort: source.Effort, Executor: executor, Messages: append(prefix, edited), Shared: source.Shared, RunID: source.RunID, ParentSessionID: source.ID, RootSessionID: source.RootSessionID, ForkMessageIndex: index, KnowledgeRefs: branchKnowledgeRefs, KnowledgeRestricted: source.KnowledgeRestricted || len(source.KnowledgeRefs) > 0, Title: title}
+	// Two members may fork the same session within one clock tick.
+	branch := domain.AssistantSession{
+		ID: "af" + randomID(), UserID: user.ID, ProjectID: source.ProjectID, IssueID: source.IssueID,
+		Model: source.Model, Effort: source.Effort, Executor: executor, Messages: append(prefix, edited),
+		Shared: source.Shared, RunID: source.RunID, ParentSessionID: source.ID, RootSessionID: source.RootSessionID,
+		ForkMessageIndex: index, KnowledgeRefs: branchKnowledgeRefs, ProjectKnowledgeUsed: source.ProjectKnowledgeUsed,
+		KnowledgeRestricted: source.ProjectKnowledgeUsed || source.KnowledgeRestricted || len(source.KnowledgeRefs) > 0, Title: title,
+	}
 	if branch.RootSessionID == "" {
 		branch.RootSessionID = source.ID
 	}

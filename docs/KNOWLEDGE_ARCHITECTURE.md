@@ -6,7 +6,7 @@
 
 ## 1. 架构概览
 
-LoopForge 采用**用户级知识库连接器（Knowledge Connector）**架构，统一支持 6 类内置连接器类型：
+个人知识库按用户隔离。项目可另外配置一个共享 WeKnora 专库，使用独立的 `project_knowledge` 记录和项目范围密文。`internal/knowledge/project.go` 负责鉴权和合并，`internal/httpapi/project_knowledge.go` 提供项目管理、测试与只读查询。每次启用都会生成新配置 ID。运行时由实际发言人或 SOP 责任人的成员关系决定访问权，项目引用不会写入个人选择或通用模板。Runner 代理按签名的项目、配置 ID、用户、运行、节点和尝试次数重新验证。个人来源沿用以下 6 类连接器。
 - **四大原生只读 REST 连接器**（`domain.IsNativeRESTConnectorType`，统一暴露 4 个只读工具：`list_knowledge_bases`、`search_knowledge`、`list_documents`、`read_document`）：
   - `obsidian`：对接 Obsidian Local REST API
   - `notion`：对接 Notion API（`2026-03-11`，Block 转 Markdown）
@@ -35,7 +35,7 @@ LoopForge 采用**用户级知识库连接器（Knowledge Connector）**架构�
 ## 3. 核心安全边界
 
 1. **凭据零下发与加密存储**：连接器 `secret_ciphertext` 与 `oauth_token_ciphertext` 经 AES-GCM 加密入库，HTTP 响应永远只返回布尔标记（`secretConfigured` / `oauthConnected`）；变更 `endpoint` 主机/协议/端口时强制清空已存旧凭据。
-2. **多租户严格隔离**：所有连接器、MCP 客户端缓存、工具缓存、并发信号量与用量统计均以 `owner_user_id` 隔离；绑定了个人知识库的会话对其他项目成员及非成员均不共享个人连接器上下文。
+2. **多租户严格隔离**：个人连接器、MCP 客户端缓存、工具缓存、并发信号量与用量统计均以 `owner_user_id` 隔离；绑定了个人知识库的会话对其他项目成员及非成员均不共享个人连接器上下文。
 3. **SSRF 与重定向防护**：所有连接器与 `mcpclient` 均通过统一 SSRF 防护拨号器校验解析后的目标 IP（拦截链路本地/云元数据 `169.254.0.0/16`、阿里云元数据/CGNAT `100.64.0.0/10` 等），并限制跨源重定向以防凭据泄漏。
 4. **SOP 代理严格只读**：`POST /runners/knowledge/mcp` 仅暴露只读工具并校验活跃的 `RunID + NodeID + Attempt`；在 AI 工作台对话中，MCP 写工具默认拦截并触发人工审批。
 

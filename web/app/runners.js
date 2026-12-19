@@ -2,7 +2,7 @@ function syncRunModalKnowledgeSummary(){
   const summary=$('#runKnowledgeRefsSummary'),reset=$('#runKnowledgeRefsResetBtn');
   const override=state.runModalKnowledgeRefs;
   if(summary){
-    if(override===null||override===undefined)summary.textContent=lfT('默认按节点或角色配置','Defaults to each step or role');
+    if(override===null||override===undefined)summary.textContent=state.runProjectKnowledge?lfT('自动使用项目库 · ','Project knowledge · ')+state.runProjectKnowledge:lfT('默认按节点或角色配置','Defaults to each step or role');
     else if(override.length)summary.textContent=lfT(`本次覆盖：已选 ${override.length} 个连接器`,`Override for this run: ${override.length} ${override.length===1?'connector':'connectors'} selected`);
     else summary.textContent=lfT('本次覆盖：不挂载知识库','Override for this run: no knowledge base');
   }
@@ -25,6 +25,12 @@ function openRunModal(workflowId,{dependenciesOnly=false,projectId=state.project
   state.runModalProjectId=projectId;
   state.runModalDependenciesOnly=dependenciesOnly;
   state.runModalKnowledgeRefs=null;
+  state.runProjectKnowledge='';
+  if(projectId)api('/api/projects/'+encodeURIComponent(projectId)+'/knowledge',{silent:true}).then(data=>{
+    if(projectId!==state.runModalProjectId)return;
+    state.runProjectKnowledge=data?.knowledge?.enabled?data.knowledge.name:'';
+    syncRunModalKnowledgeSummary();
+  }).catch(()=>{});
   syncRunModalKnowledgeSummary();
   const refBtn=$('#runKnowledgeRefsBtn');
   if(refBtn)refBtn.onclick=()=>{

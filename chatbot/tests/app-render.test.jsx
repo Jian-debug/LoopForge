@@ -795,7 +795,10 @@ describe("App", () => {
     const previous = { ...chat };
     const originalFetch = globalThis.fetch;
     let resolveIssue;
-    globalThis.fetch = vi.fn(() => new Promise((resolve) => {
+    const issueRequests = () => globalThis.fetch.mock.calls.filter(([url]) => String(url).includes("/api/issues/i4"));
+    globalThis.fetch = vi.fn((url) => String(url).endsWith("/api/projects/p1/knowledge")
+      ? Promise.resolve({ok: true, status: 200, json: async () => ({knowledge: {projectId: "p1", name: "Design docs", enabled: true}})})
+      : new Promise((resolve) => {
       resolveIssue = () => resolve({
         ok: true,
         status: 200,
@@ -811,7 +814,8 @@ describe("App", () => {
     let view;
     try {
       view = render(<App />);
-      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(issueRequests()).toHaveLength(1));
+      await screen.findByTitle("项目知识库 · Design docs · 自动使用");
       fireEvent.keyDown(window, { key: "O", ctrlKey: true, shiftKey: true });
       expect(chat.newChat).toHaveBeenCalled();
       const box = screen.getByRole("textbox");
@@ -819,7 +823,7 @@ describe("App", () => {
       resolveIssue();
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(box.value).toBe("原来的草稿");
-      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(issueRequests()).toHaveLength(1);
       expect(localStorage.getItem(projectDraftKey)).toBe(projectDraft);
     } finally {
       view?.unmount();

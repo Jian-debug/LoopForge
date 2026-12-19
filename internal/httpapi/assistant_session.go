@@ -61,6 +61,11 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 			projectIDs = append(projectIDs, id)
 		}
 	}
+	for _, item := range items {
+		if item.ProjectKnowledgeUsed {
+			addProject(item.ProjectID)
+		}
+	}
 	for _, item := range shared {
 		sharedIDs[item.ID] = true
 		if !seenRuns[item.RunID] {
@@ -90,7 +95,14 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 		}
 	}
 	out := visibleAssistantConversations(append(append(items, shared...), projectChats...), current.ID, sharedIDs, runProjects, allowedProjects)
-	out = assistantSessionsForSurface(out, strings.TrimSpace(c.Query("surface")), strings.TrimSpace(c.Query("workflowId")), strings.TrimSpace(c.Query("projectId")), current.ID)
+	visible := out[:0]
+	for _, item := range out {
+		if item.ProjectKnowledgeUsed && !projects[item.ProjectID].HasMember(current.ID) {
+			continue
+		}
+		visible = append(visible, item)
+	}
+	out = assistantSessionsForSurface(visible, strings.TrimSpace(c.Query("surface")), strings.TrimSpace(c.Query("workflowId")), strings.TrimSpace(c.Query("projectId")), current.ID)
 	ids := make([]string, 0, len(out))
 	for _, item := range out {
 		ids = append(ids, item.ID)
@@ -458,7 +470,8 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
-		conv.KnowledgeRestricted = existing.KnowledgeRestricted || len(conv.KnowledgeRefs) > 0
+		conv.ProjectKnowledgeUsed = existing.ProjectKnowledgeUsed
+		conv.KnowledgeRestricted = existing.ProjectKnowledgeUsed || existing.KnowledgeRestricted || len(conv.KnowledgeRefs) > 0
 		conv.RuntimeMode = existing.Mode()
 		conv.ExecutionTargetLocked = existing.ExecutionLocked()
 		if existing.ID != "" && existing.ExecutionLocked() {

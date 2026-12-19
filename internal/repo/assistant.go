@@ -426,7 +426,8 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		v.Archived = old.Archived
 		v.Shared = old.Shared
 		// Environment preferences are changed only by the dedicated, locked setter.
-		v.KnowledgeRestricted = old.KnowledgeRestricted || len(old.KnowledgeRefs) > 0
+		v.ProjectKnowledgeUsed = old.ProjectKnowledgeUsed
+		v.KnowledgeRestricted = old.ProjectKnowledgeUsed || old.KnowledgeRestricted || len(old.KnowledgeRefs) > 0
 		v.KnowledgeRefs = old.KnowledgeRefs
 		v.SandboxProfileID = old.SandboxProfileID
 		v.ProjectCredentialObservations = mergeAssistantCredentialObservations(old, v)
@@ -951,14 +952,35 @@ func (r *AssistantRepo) AssistantTaskExists(projectID, id string) bool {
 }
 
 func (r *AssistantRepo) SetAssistantSessionKnowledge(userID int64, id string, refs []domain.KnowledgeRef) error {
+	return r.updateKnowledgeAccess(userID, id, "", refs)
+}
+
+// ProtectProjectKnowledge must commit before any project material reaches
+// the model or the streaming transcript. Never clear the restriction on unbind.
+func (r *AssistantRepo) ProtectProjectKnowledge(userID int64, id, project string) error {
+	if project == "" {
+		return fmt.Errorf("缺少项目")
+	}
+	return r.updateKnowledgeAccess(userID, id, project, nil)
+}
+
+func (r *AssistantRepo) updateKnowledgeAccess(userID int64, id, project string, refs []domain.KnowledgeRef) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var row assistantSessionRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", assistantRecordID(id), userID).Take(&row).Error; err != nil {
 			return fmt.Errorf("会话不存在")
 		}
 		item := decodeAssistantSession(row)
-		item.KnowledgeRestricted = item.KnowledgeRestricted || len(item.KnowledgeRefs) > 0 || len(refs) > 0
-		item.KnowledgeRefs = refs
-		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", mustJSON(item)).Error
+		if project != "" {
+			if item.ProjectID != project {
+				return fmt.Errorf("会话与知识库项目不匹配")
+			}
+			item.ProjectKnowledgeUsed = true
+			item.KnowledgeRestricted = true
+		} else {
+			item.KnowledgeRestricted = item.KnowledgeRestricted || len(item.KnowledgeRefs) > 0 || len(refs) > 0
+			item.KnowledgeRefs = refs
+		}
+		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(item)).Error
 	})
 }

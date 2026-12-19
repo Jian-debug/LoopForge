@@ -70,6 +70,9 @@ func knowledgeToolDescription(connName, connType, connectorID, upstreamName, raw
 		label = connectorID
 	}
 	header := "[个人知识库：" + label
+	if strings.HasPrefix(connectorID, "pkb-") {
+		header = "[项目知识库 · " + label
+	}
 	if t := strings.TrimSpace(connType); t != "" {
 		header += " (" + t + ")"
 	}

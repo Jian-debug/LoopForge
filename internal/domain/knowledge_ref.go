@@ -10,6 +10,8 @@ import (
 // KnowledgeRef binds one user-owned KnowledgeConnector and optional sub-source
 // allowlist to a Chat session or SOP agent node/run.
 type KnowledgeRef struct {
+	// ProjectID is set only by server-side resolution or a verified proxy claim.
+	ProjectID   string   `json:"-"`
 	ConnectorID string   `json:"connectorId"`
 	Mode        string   `json:"mode"`
 	Sources     []string `json:"sources,omitempty"`
@@ -75,7 +77,7 @@ func ValidateWorkflowKnowledge(w WorkflowDefinition) error {
 	return nil
 }
 
-const KnowledgeLookupInstruction = `当前会话/节点已由用户显式绑定知识服务（见 <bound_knowledge_bases>）。请按以下知识检索策略决策：
+const KnowledgeLookupInstruction = `当前会话/节点可使用以下知识服务（见 <bound_knowledge_bases>）。请按以下知识检索策略决策：
 1. 必须先查再答：
    - 用户明确要求基于知识库、团队文档或内部资料作答；
    - 问题涉及项目特定事实、个人技术档案/背景（例如“我是谁”“我的项目经历”）、团队规范、私有接口、内部配置、架构设计、线上排障或历史决策等专有信息。
