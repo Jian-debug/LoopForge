@@ -98,6 +98,17 @@ func testCodeupRunnerMR(t *testing.T, legacy bool) {
 	post(409)
 	task.DesiredState = ""
 	save()
+	if !legacy {
+		run.ExecutionContext.ExecutionRunnerID = "other"
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+		post(403)
+		run.ExecutionContext.ExecutionRunnerID = id
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
 	input.Path = "org/other"
 	post(403)
 	input.Path = "org/group/web"
@@ -124,7 +135,11 @@ func testCodeupRunnerMR(t *testing.T, legacy bool) {
 		if err := f.s.SetDefaultRunner(f.user.ID, "", time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		post(403)
+		// Changing a preference affects future dispatches, not the current lease.
+		post(200)
+		if *posts != 1 {
+			t.Fatal("did not reuse after preference change")
+		}
 	}
 	issue, _ = f.s.Issue(issue.ID)
 	if len(issue.DeliveryMRList()) != 0 {

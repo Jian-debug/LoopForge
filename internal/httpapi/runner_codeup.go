@@ -30,8 +30,7 @@ func (h *runnersHandlers) runnerTaskCodeupMR(c *gin.Context) {
 		return
 	}
 	run, err := h.repo.RunWithNodes(task.RunID)
-	if err != nil || run.ID == "" || run.ExecutionContext.ResolveExecutionRunner(h.repo.DefaultRunner) != runner.ID ||
-		!codeupTaskMatches(task, run, input) ||
+	if err != nil || run.ID == "" || !codeupTaskMatches(task, run, input) ||
 		(run.ExecutionContext.IssueID != "" && !h.repo.CodeupDeliveryCurrent(run)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Codeup 合并请求与当前任务的仓库、分支或责任人不匹配"})
 		return
@@ -54,6 +53,12 @@ func (h *runnersHandlers) runnerTaskCodeupMR(c *gin.Context) {
 
 func codeupTaskMatches(task domain.RunnerTask, run domain.Run, input domain.CodeupMRRequest) bool {
 	inv, actor := task.Invocation, run.ExecutionContext
+	// Legacy runs have no target snapshot. Dispatch already captured the
+	// selected default in task.RunnerID, which the lease check authenticated.
+	legacy := actor.ExecutionMode == "" && actor.ExecutionRunnerID == "" && actor.ExecutionPool != domain.ExecutionPoolProjectAuto
+	if !legacy && (actor.ExecutionMode != domain.ExecutionModeRunner || actor.ExecutionRunnerID != task.RunnerID) {
+		return false
+	}
 	node := run.Nodes[task.NodeID]
 	if inv == nil || task.Action != "" || inv.RunID != run.ID || inv.NodeID != task.NodeID ||
 		actor.ResponsibleUserID <= 0 || inv.GitHTTPUserID != actor.ResponsibleUserID ||
