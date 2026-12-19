@@ -34,6 +34,7 @@ const (
 // gitCredentialReply is the gateway's answer; an empty password means the
 // platform has no credential for the host.
 type gitCredentialReply struct {
+	CodeupMRURL       string `json:"codeupMRURL,omitempty"`
 	RunCodeup         bool   `json:"runCodeup,omitempty"`
 	Username          string `json:"username"`
 	Password          string `json:"password"`
@@ -138,13 +139,17 @@ func readGitCredentialAttrs(in io.Reader) map[string]string {
 // through the session relay. The relay is local or adjacent to the sandbox,
 // so the request never goes through a proxy.
 func requestGitCredential(ctx context.Context, protocol, host, caller string) (gitCredentialReply, error) {
+	return requestGitRelay(ctx, map[string]string{"protocol": protocol, "host": host, "caller": caller})
+}
+
+func requestGitRelay(ctx context.Context, params any) (gitCredentialReply, error) {
 	gateway := strings.TrimSpace(os.Getenv(SessionGatewayEnv))
 	if gateway == "" {
 		return gitCredentialReply{}, errors.New("not running in a LoopForge workspace turn")
 	}
 	body, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": gitCredentialMethod,
-		"params": map[string]string{"protocol": protocol, "host": host, "caller": caller},
+		"params": params,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gateway, bytes.NewReader(body))
 	if err != nil {

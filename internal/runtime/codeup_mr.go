@@ -19,23 +19,30 @@ func runCodeupMR(args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	reply, err := requestGitCredential(ctx, "https", domain.CodeupHost, "codeup-mr")
+	input := domain.CodeupMRRequest{Path: args[0], Source: args[1], Target: args[2], Title: args[3]}
+	if len(args) == 5 {
+		input.Description = args[4]
+	}
+	reply, err := requestGitRelay(ctx, map[string]any{
+		"protocol": "https", "host": domain.CodeupHost, "caller": "codeup-mr", "codeupMR": input,
+	})
 	if err != nil {
 		return err
 	}
 	if !reply.RunCodeup {
 		return fmt.Errorf("仅配置 Codeup 凭据的 LOOP 可使用此命令，对话请调用 workbench_codeup_mr")
 	}
+	if reply.CodeupMRURL != "" {
+		_, err = fmt.Fprintln(out, reply.CodeupMRURL)
+		return err
+	}
+	// In-process LOOPs and older platforms use the local Codeup client.
 	cred := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Host: domain.CodeupHost, Platform: reply.Platform}, Token: reply.Password}
 	client, err := codeup.New(gitegress.Client(nil), cred, args[0])
 	if err != nil {
 		return err
 	}
-	var description string
-	if len(args) == 5 {
-		description = args[4]
-	}
-	mr, err := client.Ensure(ctx, args[1], args[2], args[3], description)
+	mr, err := client.Ensure(ctx, input.Source, input.Target, input.Title, input.Description)
 	if err != nil {
 		return err
 	}
