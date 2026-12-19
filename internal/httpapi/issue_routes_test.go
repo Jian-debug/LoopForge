@@ -96,7 +96,12 @@ func TestIssueRoutesCoverRegisteredPaths(t *testing.T) {
 			t.Fatalf("%s: incomplete route", path)
 		}
 	}
-	if len(issueRoutes) != 17 {
-		t.Fatalf("expected 17 issue sub-routes, got %d", len(issueRoutes))
+	for _, path := range []string{"/api/issues/:id/codeup-mrs", "/api/issues/:id/codeup-mrs/refresh"} {
+		if route := issueRoutes[path]; len(route.methods) != 1 || route.methods[0] != "POST" {
+			t.Fatalf("%s must be a POST route", path)
+		}
+	}
+	if len(issueRoutes) != 19 {
+		t.Fatalf("expected 19 issue sub-routes, got %d", len(issueRoutes))
 	}
 }

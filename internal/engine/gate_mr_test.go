@@ -14,6 +14,10 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(domain.RepositoryContext) (pushedWork, error)) error {
+	return e.checkRunMRs(run, gitToken, pending, nil)
+}
+
 func TestVerifyRunMRsRequiresAnMRCarryingThePushedTip(t *testing.T) {
 	t.Parallel()
 	run := domain.Run{ExecutionContext: domain.TelemetryContext{ProjectID: "proj", ResponsibleUserID: 7}, Repositories: []domain.RepositoryContext{
@@ -94,16 +98,23 @@ func TestCodeupRunGateAndRegistration(t *testing.T) {
 		if q.RemoteProject != project || q.ResponsibleUserID != 7 || q.SourceBranch != "work" || q.TargetBranch != "release" {
 			t.Fatalf("wrong lookup: %+v", q)
 		}
-		return []domain.DeliveryMR{{Project: project, IID: 2, State: "opened", HeadSHA: head}}, nil
+		return []domain.DeliveryMR{{Project: project, IID: 2, State: "merged", SourceBranch: "work", TargetBranch: "release", HeadSHA: head}}, nil
 	}}
 	pending := func(domain.RepositoryContext) (pushedWork, error) { return pushedWork{Tip: "new", Ahead: 1}, nil }
 	if err := e.verifyRunMRs(run, "", pending); err == nil {
 		t.Fatal("accepted stale Codeup review")
 	}
 	head = "new"
-	if err := e.verifyRunMRs(run, "", pending); err != nil {
+	var verified []domain.DeliveryMR
+	if err := e.checkRunMRs(run, "", pending, &verified); err != nil {
 		t.Fatal(err)
 	}
+	run.Artifacts = []domain.Artifact{{Name: "mr-body", Content: "https://codeup.aliyun.com/org/team/repo/change/9"}}
+	e.FindBranchMRsInto = nil
+	if got := e.deliveryMRsFromRun(run); len(got) != 0 || !run.MissingCodeupDelivery(got) {
+		t.Fatalf("unverified fallback: %+v", got)
+	}
+	run.Nodes = map[string]*domain.NodeRun{"gate": {Status: "succeeded", VerifiedCodeupMRs: verified}}
 	if got := e.deliveryMRsFromRun(run); len(got) != 1 || got[0].RegisteredBy != 7 || got[0].URL != "https://codeup.aliyun.com/org/team/repo/change/2" {
 		t.Fatal(got)
 	}

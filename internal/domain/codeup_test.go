@@ -29,12 +29,12 @@ func TestCodeupIdentityAndArtifacts(t *testing.T) {
 		{Name: "repository-patch", Content: root + "/change/30"},
 	}}
 	got := ResolveRunDeliveryMRs(run, nil)
-	if len(got) != 2 || got[0].IID != 12 || got[0].RegisteredBy != 17 || got[1].IID != 7 {
+	if len(got) != 1 || got[0].IID != 7 {
 		t.Fatal(got)
 	}
 	run.Artifacts = nil
 	run.Telemetry = []TelemetryEvent{{Attributes: map[string]any{"url": u}}}
-	if got = ResolveRunDeliveryMRs(run, nil); len(got) != 1 || got[0].URL != u {
+	if got = ResolveRunDeliveryMRs(run, nil); len(got) != 0 {
 		t.Fatal(got)
 	}
 }

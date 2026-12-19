@@ -1388,7 +1388,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 				if strings.EqualFold(gate.Mode, domain.VerificationModeMR) {
 					live, _ := e.repo.RunProgress(runID)
-					mrErr := e.verifyRunMRs(live, gitTok, func(rc domain.RepositoryContext) (pushedWork, error) {
+					var verified []domain.DeliveryMR
+					mrErr := e.checkRunMRs(live, gitTok, func(rc domain.RepositoryContext) (pushedWork, error) {
 						target := executionTarget{Scope: domain.ExecutionScopeRepositories, Repository: &rc}
 						out, execErr := gateExec(mrPendingCommand, target, executionTargetSink(func(event domain.TelemetryEvent) {
 							event.Category = "verification"
@@ -1398,7 +1399,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 							return pushedWork{}, execErr
 						}
 						return parseMRPending(out)
-					})
+					}, &verified)
 					if mrErr != nil {
 						e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.failed", Phase: "finish", Level: "error", Message: lang.Text("门禁未通过：", "Gate failed: ") + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration, "detail": mrErr.Error()}})
 						err = fmt.Errorf("verification %s: %w", gate.Name, mrErr)
@@ -1408,6 +1409,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 						}
 						gateRejected = failedAction == "reject"
 						break
+					}
+					if n := live.Nodes[node.ID]; n != nil && (len(verified) > 0 || len(n.VerifiedCodeupMRs) > 0) {
+						e.updateRun(runID, func(r *domain.Run) {
+							r.Nodes[node.ID].VerifiedCodeupMRs = verified
+						})
 					}
 					e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.mr.passed", Phase: "finish", Message: lang.Text("门禁通过：", "Gate passed: ") + gate.Name, Attributes: map[string]any{"gateId": gate.ID, "gateName": gate.Name, "iteration": iteration}})
 					continue

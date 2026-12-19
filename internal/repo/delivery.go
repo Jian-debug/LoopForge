@@ -69,6 +69,23 @@ func (r *DeliveryRepo) EnsureMRDeliveryState(project string, iid int, url, issue
 	issueID = strings.TrimSpace(issueID)
 	now := time.Now().UTC()
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if strings.HasPrefix(project, domain.MRProjectCodeup) {
+			// Serialize the first claim on the unique MR key before reading its owner.
+			if _, err := insertIgnore(tx, "mr_delivery_states", mrDeliveryRowValues(domain.MRDeliveryState{
+				MRProject: project, MRIID: iid, MRURL: url, State: "unknown", IssueID: issueID,
+			}, now)); err != nil {
+				return err
+			}
+			var row mrDeliveryStateRow
+			if err := r.locking(tx).Where("mr_project = ? AND mr_iid = ?", project, iid).Take(&row).Error; err != nil {
+				return err
+			}
+			if row.IssueID != "" && issueID != "" && row.IssueID != issueID {
+				return fmt.Errorf("Codeup MR 已关联其他需求")
+			}
+			return tx.Model(&mrDeliveryStateRow{}).Where("mr_project = ? AND mr_iid = ?", project, iid).
+				Updates(mrDeliveryStateRow{IssueID: issueID, MRURL: url}).Error
+		}
 		existing, ok := mrDeliveryStateDB(tx, project, iid)
 		if !ok {
 			_, err := insertIgnore(tx, "mr_delivery_states", mrDeliveryRowValues(domain.MRDeliveryState{
@@ -85,9 +102,6 @@ func (r *DeliveryRepo) EnsureMRDeliveryState(project string, iid int, url, issue
 		} else if existing.IssueID == domain.BaselinePromoteIssueID {
 			// never demote the baseline marker
 		} else if issueID != "" {
-			if strings.HasPrefix(project, domain.MRProjectCodeup) && existing.IssueID != "" {
-				return fmt.Errorf("Codeup MR 已关联其他需求")
-			}
 			existing.IssueID = issueID
 		}
 		if existing.MRURL == originalURL && existing.IssueID == originalIssueID {
@@ -123,15 +137,11 @@ func (r *DeliveryRepo) UpdateMRDeliveryState(project string, iid int, state stri
 	if err := r.recordMRState(project, iid, state, targetBranch, mergedAt, checkedAt); err != nil {
 		return err
 	}
-	classified := r.classifyMRDelivery(domain.MRDeliveryState{
-		MRProject:    project,
-		State:        state,
-		TargetBranch: targetBranch,
-	})
 	existing, ok := r.mrDeliveryState(project, iid)
 	if !ok {
 		return nil
 	}
+	classified := r.classifyMRDelivery(existing)
 	if domain.IsBaselinePromoteIssueID(existing.IssueID) {
 		if classified == "merged" {
 			return r.PromoteIntegratedIssuesIfBaselineLanded(project, checkedAt)
@@ -418,7 +428,11 @@ func (r *DeliveryRepo) ReconcileCompletedDeliveries() error {
 		if at.IsZero() {
 			at = time.Now().UTC()
 		}
-		if err := r.markIssueDelivered(issue.ID, domain.ResolveRunDeliveryMRs(run, nil), at, false); err != nil {
+		mrs := domain.ResolveRunDeliveryMRs(run, nil)
+		if run.MissingCodeupDelivery(mrs) {
+			continue
+		}
+		if err := r.markIssueDelivered(issue.ID, mrs, at, false); err != nil {
 			return err
 		}
 	}
@@ -648,6 +662,31 @@ func (r *DeliveryRepo) lookupMRDeliveryState(mrURL string) string {
 }
 
 func (r *DeliveryRepo) classifyMRDelivery(st domain.MRDeliveryState) string {
+	if strings.HasPrefix(st.MRProject, domain.MRProjectCodeup) && st.State == "merged" && st.IssueID != "" {
+		issue, ok := r.issues.Issue(st.IssueID)
+		if !ok {
+			return "unknown"
+		}
+		ids := issue.EffectiveRepositoryIDs()
+		if len(ids) == 0 {
+			p, _ := r.catalog.projects.Project(issue.ProjectID)
+			ids = []string{p.DefaultRepositoryID}
+		}
+		var branch string
+		for _, id := range ids {
+			repo, ok := r.catalog.Repository(id)
+			if ok && repo.ProjectID == issue.ProjectID && repo.DeliveryProject() == st.MRProject {
+				if branch != "" && branch != repo.DefaultBranch {
+					return "unknown"
+				}
+				branch = repo.DefaultBranch
+			}
+		}
+		if branch == "" {
+			return "unknown"
+		}
+		return domain.ClassifyMRDeliveryState(st.State, st.TargetBranch, branch, "")
+	}
 	def, integ := r.branchContextForMRProject(st.MRProject)
 	return domain.ClassifyMRDeliveryState(st.State, st.TargetBranch, def, integ)
 }

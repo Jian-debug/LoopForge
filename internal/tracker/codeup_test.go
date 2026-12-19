@@ -39,7 +39,12 @@ func TestCodeupDeliveryLifecycle(t *testing.T) {
 	if err := st.PutRepository(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutIssue(domain.Issue{ID: "i1", Title: "Test", ProjectID: "p", Status: "in_progress"}); err != nil {
+	other := r
+	other.ID, other.Name, other.DefaultBranch = "r0", "aaa", "other"
+	if err := st.PutRepository(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutIssue(domain.Issue{ID: "i1", Title: "Test", ProjectID: "p", RepositoryID: r.ID, Status: "in_progress"}); err != nil {
 		t.Fatal(err)
 	}
 	old := codeupHTTPClient
@@ -52,6 +57,8 @@ func TestCodeupDeliveryLifecycle(t *testing.T) {
 			}
 			body := ""
 			switch {
+			case strings.HasSuffix(req.URL.Path, "/branches/work"):
+				body = `{"name":"work","commit":{"id":"abc"}}`
 			case strings.HasSuffix(req.URL.Path, "/changeRequests/7"):
 				body = fmt.Sprintf(`{"localId":7,"status":%q,"targetBranch":%q}`, state, target)
 			case strings.HasSuffix(req.URL.Path, "/changeRequests"):

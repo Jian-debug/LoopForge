@@ -172,9 +172,30 @@ func (c *Client) CheckMRRead(ctx context.Context, id int64) error {
 
 // FindOpen only matches same-repository changes. A fork can have the same branch name.
 func (c *Client) FindOpen(ctx context.Context, repo int64, source, target string) (domain.DeliveryMR, bool, error) {
+	return c.find(ctx, repo, source, target, "opened", "")
+}
+
+// FindReviewed also accepts a merged change covering the exact pushed commit.
+// Without a gate, require a live open review of the current branch tip.
+func (c *Client) FindReviewed(ctx context.Context, repo int64, source, target, tip string) (domain.DeliveryMR, bool, error) {
+	if tip == "" {
+		head, err := c.BranchHead(ctx, source)
+		if err != nil {
+			return domain.DeliveryMR{}, false, err
+		}
+		return c.find(ctx, repo, source, target, "opened", head)
+	}
+	mr, ok, err := c.find(ctx, repo, source, target, "opened", tip)
+	if ok || err != nil {
+		return mr, ok, err
+	}
+	return c.find(ctx, repo, source, target, "merged", tip)
+}
+
+func (c *Client) find(ctx context.Context, repo int64, source, target, state, tip string) (domain.DeliveryMR, bool, error) {
 	var zero domain.DeliveryMR
 	for page := 1; page <= 100; page++ {
-		endpoint := fmt.Sprintf("%s/changeRequests?projectIds=%d&state=opened&page=%d&perPage=20", c.orgURL, repo, page)
+		endpoint := fmt.Sprintf("%s/changeRequests?projectIds=%d&state=%s&page=%d&perPage=20", c.orgURL, repo, state, page)
 		var list []change
 		headers, err := c.request(ctx, endpoint, nil, &list)
 		if err != nil {
@@ -191,9 +212,19 @@ func (c *Client) FindOpen(ctx context.Context, repo int64, source, target string
 			if err != nil {
 				return zero, false, err
 			}
-			if mr.State == "opened" {
-				return mr, true, nil
+			if mr.State != state {
+				continue
 			}
+			if tip != "" {
+				mr.HeadSHA, err = c.ReviewHead(ctx, mr.IID)
+				if err != nil {
+					return zero, false, err
+				}
+				if mr.HeadSHA != tip {
+					continue
+				}
+			}
+			return mr, true, nil
 		}
 		// Codeup can repeat the final page in X-Next-Page, even for an empty list.
 		total, _ := strconv.Atoi(headers.Get("X-Total-Pages"))
@@ -205,7 +236,7 @@ func (c *Client) FindOpen(ctx context.Context, repo int64, source, target string
 			return zero, false, nil
 		}
 	}
-	return zero, false, errors.New("Codeup 合并请求列表未查完，已停止创建")
+	return zero, false, errors.New("Codeup 合并请求列表未查完")
 }
 
 func (c *Client) Ensure(ctx context.Context, source, target, title, description string) (domain.DeliveryMR, error) {

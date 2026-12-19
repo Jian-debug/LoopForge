@@ -214,12 +214,8 @@ func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR
 		if err != nil {
 			return nil, err
 		}
-		mr, found, err := client.FindOpen(ctx, id, src, target)
+		mr, found, err := client.FindReviewed(ctx, id, src, target, q.SourceSHA)
 		if err != nil || !found {
-			return nil, err
-		}
-		mr.HeadSHA, err = client.ReviewHead(ctx, mr.IID)
-		if err != nil {
 			return nil, err
 		}
 		return []domain.DeliveryMR{mr}, nil

@@ -28,7 +28,7 @@ type pushedWork struct {
 	Ahead int
 }
 
-// verifyRunMRs implements mode=mr gates. Every writable repository whose work
+// checkRunMRs implements mode=mr gates. Every writable repository whose work
 // branch on origin carries commits beyond the run's target branch needs an MR
 // from that work branch into that target branch that carries the pushed tip:
 // an open MR whose head is the tip (or whose host reports no head), or a
@@ -37,7 +37,7 @@ type pushedWork struct {
 //
 // The lookup runs in the run's execution context: its project and gitToken,
 // the credential the run pushed with.
-func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(domain.RepositoryContext) (pushedWork, error)) error {
+func (e *Engine) checkRunMRs(run domain.Run, gitToken string, pending func(domain.RepositoryContext) (pushedWork, error), verified *[]domain.DeliveryMR) error {
 	var problems []string
 	unverifiable := false
 	for _, rc := range run.RepositoryContexts() {
@@ -64,13 +64,18 @@ func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(doma
 			unverifiable = true
 			continue
 		}
-		mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceBranch: work, TargetBranch: base, GitToken: gitToken, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID})
+		mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{ProjectID: run.ExecutionContext.ProjectID, RemoteProject: project, SourceSHA: pushed.Tip, SourceBranch: work, TargetBranch: base, GitToken: gitToken, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID})
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s：查询 %s → %s 的 MR 失败：%v", label, work, base, err))
 			unverifiable = true
 			continue
 		}
-		if problem := mrCoverageProblem(mrs, pushed.Tip); problem != "" {
+		mr, problem := coveringMR(mrs, pushed.Tip)
+		if problem == "" && verified != nil && strings.HasPrefix(project, domain.MRProjectCodeup) {
+			mr.RepositoryID = rc.RepositoryID
+			*verified = append(*verified, mr)
+		}
+		if problem != "" {
 			problems = append(problems, fmt.Sprintf("%s：%s → %s %s", label, work, base, problem))
 		}
 	}
@@ -84,21 +89,21 @@ func (e *Engine) verifyRunMRs(run domain.Run, gitToken string, pending func(doma
 	return err
 }
 
-// mrCoverageProblem returns "" when one of mrs carries tip, else what is wrong.
-func mrCoverageProblem(mrs []domain.DeliveryMR, tip string) string {
+// coveringMR returns the exact review that passed the gate, or the reason it failed.
+func coveringMR(mrs []domain.DeliveryMR, tip string) (domain.DeliveryMR, string) {
 	var stale, merged []string
 	closed := 0
 	for _, mr := range mrs {
 		head := strings.TrimSpace(mr.HeadSHA)
 		switch deliveryMRState(mr) {
 		case "opened":
-			if head == "" || head == tip {
-				return ""
+			if head == tip || head == "" && !strings.HasPrefix(mr.Project, domain.MRProjectCodeup) {
+				return mr, ""
 			}
 			stale = append(stale, fmt.Sprintf("%s 的源提交是 %s", mr.URL, head))
 		case "merged":
 			if head == tip {
-				return ""
+				return mr, ""
 			}
 			merged = append(merged, mr.URL)
 		default:
@@ -107,13 +112,13 @@ func mrCoverageProblem(mrs []domain.DeliveryMR, tip string) string {
 	}
 	switch {
 	case len(stale) > 0:
-		return fmt.Sprintf("的 MR 还没有包含远端工作分支的 %s：%s", tip, strings.Join(stale, "，"))
+		return domain.DeliveryMR{}, fmt.Sprintf("的 MR 还没有包含远端工作分支的 %s：%s", tip, strings.Join(stale, "，"))
 	case len(merged) > 0:
-		return fmt.Sprintf("只有已合并的 MR %s，不包含本轮推送的 %s，需要创建新的 MR", strings.Join(merged, "，"), tip)
+		return domain.DeliveryMR{}, fmt.Sprintf("只有已合并的 MR %s，不包含本轮推送的 %s，需要创建新的 MR", strings.Join(merged, "，"), tip)
 	case closed > 0:
-		return "的 MR 已关闭，需要重新打开或创建新的 MR"
+		return domain.DeliveryMR{}, "的 MR 已关闭，需要重新打开或创建新的 MR"
 	default:
-		return "在托管平台上没有 MR/PR，需要创建"
+		return domain.DeliveryMR{}, "在托管平台上没有 MR/PR，需要创建"
 	}
 }
 

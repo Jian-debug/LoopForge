@@ -53,32 +53,43 @@ func CodeupRepositoryPath(raw string) (string, bool) {
 	return CodeupPath(u.Path)
 }
 
-// Only accept links for a bound repository. A quoted URL alone cannot select a host.
-var codeupLink = regexp.MustCompile("https://codeup[.]aliyun[.]com/[A-Za-z0-9_./-]+/change/[1-9][0-9]*[^\\s<>\\x22')\\]]*")
-
-func codeupRunMR(run Run, project string) (DeliveryMR, bool) {
-	var best DeliveryMR
-	priority := 0
-	consider := func(link string, rank int) {
-		p, id, u, ok := ParseDeliveryMRURL(strings.TrimRight(link, ".,，。"))
-		if ok && p == project && rank > 0 && rank >= priority {
-			priority = rank
-			best = DeliveryMR{Project: p, IID: id, URL: u}
+// Use the last successful gate even when the MR has since been merged or closed.
+// A link quoted in an artifact or tool log is never proof of delivery.
+func (r Run) verifiedCodeupMR(rc RepositoryContext) (DeliveryMR, bool) {
+	var last *NodeRun
+	var match DeliveryMR
+	for _, n := range r.Nodes {
+		if n == nil || n.Status != "succeeded" || last != nil && !n.FinishedAt.After(last.FinishedAt) {
+			continue
 		}
-	}
-	for _, event := range run.Telemetry {
-		if link, ok := event.Attributes["url"].(string); ok {
-			consider(link, 1)
-		}
-	}
-	for _, art := range run.Artifacts {
-		if rank := MRArtifactPriority(art.Name, art.Path, art.NodeID); rank > 0 {
-			for _, link := range codeupLink.FindAllString(art.Content, -1) {
-				consider(link, rank)
+		for _, mr := range n.VerifiedCodeupMRs {
+			if mr.RepositoryID == rc.RepositoryID && mr.Project == rc.DeliveryProject() && mr.SourceBranch == rc.WorkBranch {
+				mr.GongfengState = mr.State
+				last, match = n, mr
 			}
 		}
 	}
-	return best, priority > 0
+	return match, last != nil
+}
+
+// Missing evidence must not fall through to the legacy no-MR completion path.
+func (r Run) MissingCodeupDelivery(mrs []DeliveryMR) bool {
+	for _, rc := range r.RepositoryContexts() {
+		if rc.ReadOnly || rc.AlignOnly || rc.WorkBranch == "" || !strings.HasPrefix(rc.DeliveryProject(), MRProjectCodeup) {
+			continue
+		}
+		found := false
+		for _, mr := range mrs {
+			if mr.RepositoryID == rc.RepositoryID && mr.Project == rc.DeliveryProject() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return true
+		}
+	}
+	return false
 }
 
 func (r Repository) DeliveryProject() string {

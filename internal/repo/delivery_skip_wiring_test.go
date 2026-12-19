@@ -94,3 +94,30 @@ func TestMarkIssueDeliveredPollKeepsOwnMRAgainstLeftover(t *testing.T) {
 		t.Fatalf("leftover MR leaked into delivery MRs: %+v", got.DeliveryMRList())
 	}
 }
+
+func TestCodeupConcurrentRegistrationHasOneOwner(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	const project = domain.MRProjectCodeup + "org/team/repo"
+	start := make(chan struct{})
+	results := make(chan string, 2)
+	for _, id := range []string{"one", "two"} {
+		go func(id string) {
+			<-start
+			if err := s.EnsureMRDeliveryState(project, 17, domain.GongfengMRURL(project, 17), id); err != nil {
+				results <- ""
+				return
+			}
+			results <- id
+		}(id)
+	}
+	close(start)
+	owner := <-results + <-results
+	key := domain.MRDeliveryKey{Project: project, IID: 17}
+	if (owner != "one" && owner != "two") || s.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})[key].IssueID != owner {
+		t.Fatalf("expected a single successful claim, got %q", owner)
+	}
+}
