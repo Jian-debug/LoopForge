@@ -80,6 +80,17 @@ func TestCodeupDeliveryLifecycle(t *testing.T) {
 	if err != nil || len(mrs) != 1 || mrs[0].HeadSHA != "abc" {
 		t.Fatal(mrs, err)
 	}
+	q.CodeupProof = &domain.CodeupGateProof{Tip: "abc"}
+	if got, err := s.FindBranchMRsInto(q); err != nil || len(got) != 0 {
+		t.Fatal("unchanged repository", got, err)
+	}
+	q.CodeupProof.Tip = "before-push"
+	for _, iid := range []int{0, 7} {
+		q.CodeupProof.IID = iid
+		if _, err := s.FindBranchMRsInto(q); err == nil {
+			t.Fatalf("accepted a push after gate, iid=%d", iid)
+		}
+	}
 	mrs[0].RegisteredBy = user.ID
 	if err := st.MarkIssueDeliveredFromSOPMRs("i1", mrs, time.Now()); err != nil {
 		t.Fatal(err)

@@ -121,3 +121,28 @@ func TestCodeupConcurrentRegistrationHasOneOwner(t *testing.T) {
 		t.Fatalf("expected a single successful claim, got %q", owner)
 	}
 }
+
+func TestCodeupRegistrationPreservesPolledMerge(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	const project = domain.MRProjectCodeup + "org/team/repo"
+	mr := domain.DeliveryMR{Project: project, IID: 18, URL: domain.GongfengMRURL(project, 18), TargetBranch: "release", GongfengState: "opened"}
+	at := time.Now().UTC().Truncate(time.Second)
+	if err := s.EnsureMRDeliveryState(project, 18, mr.URL, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateMRDeliveryState(project, 18, "merged", "release", at, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.registerDeliveryMR("one", mr, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	key := domain.MRDeliveryKey{Project: project, IID: 18}
+	row := s.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})[key]
+	if row.State != "merged" || !row.MergedAt.Equal(at) {
+		t.Fatal(row)
+	}
+}

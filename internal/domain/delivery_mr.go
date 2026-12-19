@@ -36,6 +36,7 @@ type BranchMRQuery struct {
 	SourceBranch  string
 	TargetBranch  string
 	SourceSHA     string
+	CodeupProof   *CodeupGateProof
 	GitToken      string
 	// ResponsibleUserID is the run's responsible user, the identity GitToken
 	// belongs to.
@@ -240,10 +241,7 @@ func ResolveRunDeliveryMRs(run Run, byBranch func(RepositoryContext) (DeliveryMR
 		var picked DeliveryMR
 		found := false
 		codeup := strings.HasPrefix(project, MRProjectCodeup)
-		if codeup {
-			picked, found = run.verifiedCodeupMR(rc)
-		}
-		if !found && byBranch != nil && strings.TrimSpace(rc.WorkBranch) != "" {
+		if byBranch != nil && strings.TrimSpace(rc.WorkBranch) != "" {
 			picked, found = byBranch(rc)
 		}
 		if !found && !codeup {

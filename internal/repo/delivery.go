@@ -169,9 +169,14 @@ func (r *DeliveryRepo) recordMRState(project string, iid int, state, targetBranc
 		// A response without a timestamp must not erase an authoritative time.
 		values["merged_at"] = mergedAt.UTC()
 	}
-	return r.DB.Model(&mrDeliveryStateRow{}).
-		Where("mr_project = ? AND mr_iid = ?", project, iid).
-		Updates(values).Error
+	q := r.DB.Model(&mrDeliveryStateRow{}).Where("mr_project = ? AND mr_iid = ?", project, iid)
+	if strings.HasPrefix(project, domain.MRProjectCodeup) {
+		q = q.Where("checked_at IS NULL OR checked_at <= ?", checkedAt.UTC())
+		if state != "merged" {
+			q = q.Where("state <> ?", "merged")
+		}
+	}
+	return q.Updates(values).Error
 }
 
 // MarkIssueDelivered locks a work item from MR polling / reconcile. mrURL must
@@ -428,11 +433,10 @@ func (r *DeliveryRepo) ReconcileCompletedDeliveries() error {
 		if at.IsZero() {
 			at = time.Now().UTC()
 		}
-		mrs := domain.ResolveRunDeliveryMRs(run, nil)
-		if run.MissingCodeupDelivery(mrs) {
+		if run.RequiresCodeupVerification() {
 			continue
 		}
-		if err := r.markIssueDelivered(issue.ID, mrs, at, false); err != nil {
+		if err := r.markIssueDelivered(issue.ID, domain.ResolveRunDeliveryMRs(run, nil), at, false); err != nil {
 			return err
 		}
 	}

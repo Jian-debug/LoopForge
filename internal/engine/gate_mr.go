@@ -37,7 +37,7 @@ type pushedWork struct {
 //
 // The lookup runs in the run's execution context: its project and gitToken,
 // the credential the run pushed with.
-func (e *Engine) checkRunMRs(run domain.Run, gitToken string, pending func(domain.RepositoryContext) (pushedWork, error), verified *[]domain.DeliveryMR) error {
+func (e *Engine) checkRunMRs(run domain.Run, gitToken string, pending func(domain.RepositoryContext) (pushedWork, error), verified *[]domain.CodeupGateProof) error {
 	var problems []string
 	unverifiable := false
 	for _, rc := range run.RepositoryContexts() {
@@ -55,10 +55,16 @@ func (e *Engine) checkRunMRs(run domain.Run, gitToken string, pending func(domai
 			problems = append(problems, fmt.Sprintf("%s：无法读取远端工作分支 %s：%v", label, work, err))
 			continue
 		}
+		project := rc.DeliveryProject()
+		record := func(iid int) {
+			if verified != nil && strings.HasPrefix(project, domain.MRProjectCodeup) {
+				*verified = append(*verified, domain.CodeupGateProof{RepositoryID: rc.RepositoryID, Project: project, Source: work, Target: base, Tip: pushed.Tip, IID: iid})
+			}
+		}
 		if pushed.Ahead == 0 {
+			record(0)
 			continue
 		}
-		project := rc.DeliveryProject()
 		if e.FindBranchMRsInto == nil || project == "" {
 			problems = append(problems, fmt.Sprintf("%s：托管平台不支持自动核验 MR，请人工确认已创建 %s → %s 的 MR", label, work, base))
 			unverifiable = true
@@ -71,11 +77,9 @@ func (e *Engine) checkRunMRs(run domain.Run, gitToken string, pending func(domai
 			continue
 		}
 		mr, problem := coveringMR(mrs, pushed.Tip)
-		if problem == "" && verified != nil && strings.HasPrefix(project, domain.MRProjectCodeup) {
-			mr.RepositoryID = rc.RepositoryID
-			*verified = append(*verified, mr)
-		}
-		if problem != "" {
+		if problem == "" {
+			record(mr.IID)
+		} else {
 			problems = append(problems, fmt.Sprintf("%s：%s → %s %s", label, work, base, problem))
 		}
 	}

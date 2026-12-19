@@ -456,8 +456,8 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 	}
 	// Resolving MRs calls Gongfeng, so it runs outside the run state lock.
 	if delivered != nil {
-		mrs := e.deliveryMRsFromRun(*delivered)
-		if delivered.MissingCodeupDelivery(mrs) {
+		mrs, verified := e.deliveryMRsFromRun(*delivered)
+		if !verified {
 			log.Printf("run %s missing verified Codeup delivery, leaving issue unlocked", delivered.ID)
 		} else if err := e.repo.MarkIssueDeliveredFromSOPMRs(delivered.ExecutionContext.IssueID, mrs, deliveredAt); err != nil {
 			log.Printf("register delivery for run %s: %v", delivered.ID, err)

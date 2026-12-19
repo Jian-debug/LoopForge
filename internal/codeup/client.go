@@ -17,6 +17,8 @@ import (
 	"agentflow/internal/domain"
 )
 
+var ErrNotFound = errors.New("Codeup HTTP 404，请检查仓库、分支及令牌权限")
+
 const base = "https://openapi-rdc.aliyuncs.com/oapi/v1/codeup/organizations/"
 
 type Client struct {
@@ -62,6 +64,9 @@ func (c *Client) request(ctx context.Context, endpoint string, input, out any) (
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		if res.StatusCode == http.StatusNotFound {
+			return nil, ErrNotFound
+		}
 		if res.StatusCode == http.StatusForbidden {
 			return nil, errors.New("Codeup HTTP 403，请检查云效组织 IP 白名单、仓库与令牌权限")
 		}

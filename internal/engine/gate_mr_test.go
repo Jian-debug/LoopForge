@@ -105,18 +105,41 @@ func TestCodeupRunGateAndRegistration(t *testing.T) {
 		t.Fatal("accepted stale Codeup review")
 	}
 	head = "new"
-	var verified []domain.DeliveryMR
-	if err := e.checkRunMRs(run, "", pending, &verified); err != nil {
+	run.Repositories = append(run.Repositories, domain.RepositoryContext{RepositoryID: "unmodified", CloneURL: "https://codeup.aliyun.com/org/team/other.git", WorkBranch: "no-change", BaseBranch: "release"})
+	var verified []domain.CodeupGateProof
+	if err := e.checkRunMRs(run, "", func(rc domain.RepositoryContext) (pushedWork, error) {
+		if rc.RepositoryID == "unmodified" {
+			return pushedWork{Tip: "base"}, nil
+		}
+		return pending(rc)
+	}, &verified); err != nil {
 		t.Fatal(err)
 	}
 	run.Artifacts = []domain.Artifact{{Name: "mr-body", Content: "https://codeup.aliyun.com/org/team/repo/change/9"}}
+	lookup := e.FindBranchMRsInto
 	e.FindBranchMRsInto = nil
-	if got := e.deliveryMRsFromRun(run); len(got) != 0 || !run.MissingCodeupDelivery(got) {
+	if got, ok := e.deliveryMRsFromRun(run); len(got) != 0 || ok {
 		t.Fatalf("unverified fallback: %+v", got)
 	}
 	run.Nodes = map[string]*domain.NodeRun{"gate": {Status: "succeeded", VerifiedCodeupMRs: verified}}
-	if got := e.deliveryMRsFromRun(run); len(got) != 1 || got[0].RegisteredBy != 7 || got[0].URL != "https://codeup.aliyun.com/org/team/repo/change/2" {
+	e.FindBranchMRsInto = func(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
+		if q.CodeupProof == nil {
+			t.Fatal("gate evidence missing")
+		}
+		if q.SourceBranch == "no-change" {
+			if q.CodeupProof.Tip != "base" || q.CodeupProof.IID != 0 {
+				t.Fatal(q.CodeupProof)
+			}
+			return nil, nil
+		}
+		return lookup(q)
+	}
+	if got, ok := e.deliveryMRsFromRun(run); !ok || len(got) != 1 || got[0].RegisteredBy != 7 || got[0].URL != "https://codeup.aliyun.com/org/team/repo/change/2" {
 		t.Fatal(got)
+	}
+	head = "later"
+	if _, ok := e.deliveryMRsFromRun(run); ok {
+		t.Fatal("accepted a change after the gate")
 	}
 	if !strings.Contains(sshDeliveryHint(run), "agentflow-helper codeup-mr org/team/repo work release") {
 		t.Fatal("missing MR helper")

@@ -178,7 +178,8 @@ func orphanSettleStatus(reason string) string {
 
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng
 // lookup by work branch first, MR-bearing artifacts of the same project next.
-func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
+func (e *Engine) deliveryMRsFromRun(run domain.Run) ([]domain.DeliveryMR, bool) {
+	verified := true
 	run.Artifacts = append([]domain.Artifact(nil), run.Artifacts...)
 	for i, artifact := range run.Artifacts {
 		if artifact.Content != "" || domain.MRArtifactPriority(artifact.Name, artifact.Path, artifact.NodeID) <= 0 {
@@ -189,18 +190,23 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 		}
 	}
 	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
-	if e.FindBranchMR != nil || e.FindBranchMRsInto != nil {
+	if e.FindBranchMR != nil || e.FindBranchMRsInto != nil || run.RequiresCodeupVerification() {
 		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
 			if project := rc.DeliveryProject(); strings.HasPrefix(project, domain.MRProjectCodeup) {
 				if e.FindBranchMRsInto == nil {
+					verified = false
 					return domain.DeliveryMR{}, false
 				}
-				mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{RemoteProject: project, ProjectID: run.ExecutionContext.ProjectID, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID, SourceBranch: rc.WorkBranch, TargetBranch: repositoryBaseBranch(rc)})
+				target := repositoryBaseBranch(rc)
+				proof := run.CodeupProof(rc, target)
+				mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{RemoteProject: project, ProjectID: run.ExecutionContext.ProjectID, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID, SourceBranch: rc.WorkBranch, TargetBranch: target, CodeupProof: proof})
 				if err != nil {
 					log.Printf("resolve Codeup delivery MR run=%s: %v", run.ID, err)
-				}
-				if len(mrs) > 0 {
+					verified = false
+				} else if len(mrs) == 1 && (proof == nil || proof.IID == mrs[0].IID && proof.Tip == mrs[0].HeadSHA) {
 					return mrs[0], true
+				} else if proof == nil || proof.IID != 0 || len(mrs) != 0 {
+					verified = false
 				}
 				return domain.DeliveryMR{}, false
 			}
@@ -215,5 +221,6 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 			return mr, ok
 		}
 	}
-	return domain.ResolveRunDeliveryMRs(run, byBranch)
+	mrs := domain.ResolveRunDeliveryMRs(run, byBranch)
+	return mrs, verified
 }

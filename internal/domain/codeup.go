@@ -53,39 +53,37 @@ func CodeupRepositoryPath(raw string) (string, bool) {
 	return CodeupPath(u.Path)
 }
 
-// Use the last successful gate even when the MR has since been merged or closed.
-// A link quoted in an artifact or tool log is never proof of delivery.
-func (r Run) verifiedCodeupMR(rc RepositoryContext) (DeliveryMR, bool) {
+// CodeupGateProof freezes only the identity, never an old review state.
+// IID zero means the gate observed no outstanding commits at this tip.
+type CodeupGateProof struct {
+	RepositoryID string `json:"repositoryId"`
+	Project      string `json:"project"`
+	Source       string `json:"source"`
+	Target       string `json:"target"`
+	Tip          string `json:"tip"`
+	IID          int    `json:"iid,omitempty"`
+}
+
+func (r Run) CodeupProof(rc RepositoryContext, target string) *CodeupGateProof {
 	var last *NodeRun
-	var match DeliveryMR
+	var match *CodeupGateProof
 	for _, n := range r.Nodes {
 		if n == nil || n.Status != "succeeded" || last != nil && !n.FinishedAt.After(last.FinishedAt) {
 			continue
 		}
-		for _, mr := range n.VerifiedCodeupMRs {
-			if mr.RepositoryID == rc.RepositoryID && mr.Project == rc.DeliveryProject() && mr.SourceBranch == rc.WorkBranch {
-				mr.GongfengState = mr.State
-				last, match = n, mr
+		for _, proof := range n.VerifiedCodeupMRs {
+			if proof.RepositoryID == rc.RepositoryID && proof.Project == rc.DeliveryProject() && proof.Source == rc.WorkBranch && proof.Target == target {
+				last, match = n, &proof
 			}
 		}
 	}
-	return match, last != nil
+	return match
 }
 
-// Missing evidence must not fall through to the legacy no-MR completion path.
-func (r Run) MissingCodeupDelivery(mrs []DeliveryMR) bool {
+// A legacy backfill has no live source tip and cannot safely infer completion.
+func (r Run) RequiresCodeupVerification() bool {
 	for _, rc := range r.RepositoryContexts() {
-		if rc.ReadOnly || rc.AlignOnly || rc.WorkBranch == "" || !strings.HasPrefix(rc.DeliveryProject(), MRProjectCodeup) {
-			continue
-		}
-		found := false
-		for _, mr := range mrs {
-			if mr.RepositoryID == rc.RepositoryID && mr.Project == rc.DeliveryProject() {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !rc.ReadOnly && !rc.AlignOnly && rc.WorkBranch != "" && strings.HasPrefix(rc.DeliveryProject(), MRProjectCodeup) {
 			return true
 		}
 	}

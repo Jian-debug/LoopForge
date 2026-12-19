@@ -23,8 +23,8 @@ func TestDeliveryMRsFromRunFallsBackWhenLookupFails(t *testing.T) {
 		},
 		Artifacts: []domain.Artifact{{Name: "mr-body", Content: "https://git.example.com/g/a/-/merge_requests/1 https://git.example.com/g/b/-/merge_requests/6"}},
 	}
-	got := e.deliveryMRsFromRun(run)
-	if len(got) != 2 || got[0].IID != 21 || got[1].IID != 6 || got[1].RepositoryID != "b" {
+	got, ok := e.deliveryMRsFromRun(run)
+	if !ok || len(got) != 2 || got[0].IID != 21 || got[1].IID != 6 || got[1].RepositoryID != "b" {
 		t.Fatalf("deliveryMRsFromRun() = %+v", got)
 	}
 }
