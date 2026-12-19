@@ -728,7 +728,7 @@ function openCodeupMRDialog(issue){
   dialog.innerHTML=`<header class="git-ssh-dialog-head"><h2 id="codeupMRTitle">${lfT('创建或复用 Codeup MR','Create or reuse Codeup MR')}</h2></header>
     <p class="git-ssh-description">${lfT('请先推送工作分支。相同分支已有待合入的 MR 时将直接关联，审核和合并在 Codeup 完成。','Push the work branch first. An existing open MR for the same branches will be linked. Review and merge in Codeup.')}</p>
     <form class="git-ssh-key-form">
-      <label class="credential-field"><span>${lfT('仓库与目标分支','Repository and target branch')}</span><div class="credential-input is-plain"><select name="repositoryId" class="git-http-select">${repos.map(r=>`<option value="${escapeHTML(r.id)}">${escapeHTML(r.name)} → ${escapeHTML(r.defaultBranch||'—')}</option>`).join('')}</select></div></label>
+      <label class="credential-field"><span>${lfT('仓库与目标分支','Repository and target branch')}</span><div class="credential-input is-plain"><select name="repositoryId" class="git-http-select">${repos.map(r=>`<option data-i18n-skip value="${escapeHTML(r.id)}">${escapeHTML(r.name)} → ${escapeHTML(r.defaultBranch||'—')}</option>`).join('')}</select></div></label>
       ${credentialFieldHTML({label:lfT('已推送的源分支','Pushed source branch'),name:'source',type:'text',required:true,hint:null})}
       ${credentialFieldHTML({label:lfT('标题','Title'),name:'title',type:'text',required:true,value:issue.title,hint:null})}
       ${credentialFieldHTML({label:lfT('描述（可选）','Description (optional)'),name:'description',multiline:true})}
