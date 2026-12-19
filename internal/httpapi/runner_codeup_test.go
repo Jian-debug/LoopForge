@@ -71,7 +71,7 @@ func testCodeupRunnerMR(t *testing.T, legacy bool) {
 	}
 	task, _ = f.s.RunnerTask(task.ID)
 	path := "/runners/tasks/" + task.ID + "/codeup-mr"
-	input := domain.CodeupMRRequest{Path: "org/group/web", Source: "work", Target: "release", Title: "Fix"}
+	input := domain.CodeupMRRequest{Attempt: task.Attempt, Path: "org/group/web", Source: "work", Target: "release", Title: "Fix"}
 	post := func(want int) {
 		t.Helper()
 		r := requestWithHeaders(t, f.h, http.MethodPost, path, input, map[string]string{"Authorization": "Bearer " + session})
@@ -82,6 +82,13 @@ func testCodeupRunnerMR(t *testing.T, legacy bool) {
 	if r := requestWithHeaders(t, f.h, http.MethodPost, path, input, nil); r.Code != 401 {
 		t.Fatal(r.Code)
 	}
+	input.Attempt = 0
+	post(409)
+	input.Attempt = task.Attempt
+	task.Attempt++
+	save()
+	post(409) // same machine reclaimed this task
+	input.Attempt = task.Attempt
 	task.LeaseOwner = "another"
 	save()
 	post(409)

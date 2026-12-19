@@ -23,7 +23,8 @@ func (h *runnersHandlers) runnerTaskCodeupMR(c *gin.Context) {
 		return
 	}
 	task, ok := h.repo.RunnerTask(c.Param("id"))
-	if !ok || task.LeaseOwner != runner.ID || task.RunnerID != runner.ID || task.LeaseUntil == nil ||
+	if !ok || task.LeaseOwner != runner.ID || task.RunnerID != runner.ID ||
+		input.Attempt <= 0 || task.Attempt != input.Attempt || task.LeaseUntil == nil ||
 		!task.LeaseUntil.After(time.Now()) || task.Status != domain.RunnerTaskRunning || task.DesiredState == domain.RunnerTaskDesiredCancel {
 		c.JSON(http.StatusConflict, gin.H{"error": "task lease lost"})
 		return

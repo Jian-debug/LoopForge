@@ -20,7 +20,7 @@ func TestCodeupHelperUsesTaskSession(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input domain.CodeupMRRequest
 		if r.Method != "POST" || r.URL.Path != "/runners/tasks/rt-test/codeup-mr" || r.Header.Get("Authorization") != "Bearer session" ||
-			json.NewDecoder(r.Body).Decode(&input) != nil || input.Path != "org/group/web" || input.Source != "work" || input.Target != "release" || len(input.Description) != 5000 {
+			json.NewDecoder(r.Body).Decode(&input) != nil || input.Attempt != 2 || input.Path != "org/group/web" || input.Source != "work" || input.Target != "release" || len(input.Description) != 5000 {
 			t.Error("unexpected runner request")
 			w.WriteHeader(400)
 			return
@@ -34,7 +34,7 @@ func TestCodeupHelperUsesTaskSession(t *testing.T) {
 	defer s.Close()
 	d := Daemon{client: NewClient(s.URL)}
 	d.client.SetSession("session")
-	task := domain.RunnerTask{ID: "rt-test", Invocation: &domain.RunnerInvocation{GitHTTPCredentials: map[string]domain.GitHTTPExecutionCredential{
+	task := domain.RunnerTask{ID: "rt-test", Attempt: 2, Invocation: &domain.RunnerInvocation{GitHTTPCredentials: map[string]domain.GitHTTPExecutionCredential{
 		domain.CodeupHost: {GitHTTPCredential: domain.GitHTTPCredential{Host: domain.CodeupHost, Platform: domain.GitPlatformCodeup}, Token: "unused-codeup-token"},
 	}}}
 	if d.taskGitCredentials(task).CodeupMR != nil {

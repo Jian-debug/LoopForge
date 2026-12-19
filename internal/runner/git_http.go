@@ -22,6 +22,7 @@ func (d *Daemon) taskGitCredentials(task domain.RunnerTask) runtime.RunCredentia
 	credentials := invocationGitCredentials(task.Invocation)
 	if task.Invocation != nil && task.Invocation.PlatformCodeupMR {
 		credentials.CodeupMR = func(ctx context.Context, input domain.CodeupMRRequest) (string, error) {
+			input.Attempt = task.Attempt
 			var result struct{ URL string }
 			if err := d.client.do(ctx, http.MethodPost, "/runners/tasks/"+url.PathEscape(task.ID)+"/codeup-mr", input, &result); err != nil {
 				return "", err

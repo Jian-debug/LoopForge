@@ -55,6 +55,8 @@ func CodeupRepositoryPath(raw string) (string, bool) {
 
 // CodeupMRRequest describes a single operation on a frozen LOOP checkout.
 type CodeupMRRequest struct {
+	// Filled by the daemon from the claimed task, never trusted from a command.
+	Attempt     int    `json:"attempt,omitempty"`
 	Path        string `json:"path"`
 	Source      string `json:"source"`
 	Target      string `json:"target"`
