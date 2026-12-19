@@ -402,6 +402,102 @@ function windowsRunnerBindCommand(origin,code,workspace=''){
   const quote=value=>"'"+value.replaceAll("'","''")+"'";
   return `& { $ErrorActionPreference='Stop'; $server=${quote(origin)}; $file=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()+'.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri "$server/runners/install.ps1" -OutFile $file; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file -EnsureRunning -ServerUrl $server -BindCode ${quote(code)} -Name ([Environment]::MachineName+'-Windows')${workspace?' -WorkspaceRoot '+quote(workspace):''}; if ($LASTEXITCODE -ne 0) { throw "Runner 安装失败 ($LASTEXITCODE)" } } finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } } }`;
 }
+function runnerActivityRow(item){
+  const statuses={
+    queued:[lfT('排队中','Queued'),'neutral'],leased:[lfT('已领取','Claimed'),'warn'],
+    running:[lfT('执行中','Running'),'info'],success:[lfT('成功','Succeeded'),'success'],
+    failed:[lfT('失败','Failed'),'error'],canceled:[lfT('已取消','Canceled'),'neutral']
+  };
+  const actions={
+    cleanup_run:lfT('清理工作区','Clean workspace'),archive_preview:lfT('归档预览','Archive preview'),
+    pull_work_branch:lfT('拉取分支','Pull branch'),push_work_branch:lfT('推送分支','Push branch'),
+    integrate:lfT('集成分支','Integrate branch'),align_baseline:lfT('对齐基线','Align baseline')
+  };
+  const [status,tone]=statuses[item.status]||[item.status,'neutral'];
+  const title=[item.workflowName,actions[item.action]||item.action||item.nodeId].filter(Boolean).join(' · ')||item.runId||item.id;
+  const actor=item.initiator||(item.scheduled?lfT('定时任务','Scheduled job'):lfT('未记录','Unknown'));
+  const fallback=!item.initiator&&item.responsible?`<small>${lfT('责任人','Responsible')} · ${escapeHTML(item.responsible)}</small>`:'';
+  const terminal=item.provider==='terminal';
+  const provider=terminal?lfT('终端','Terminal'):runnerCLILabels[item.provider]||item.provider;
+  const missing=terminal?'—':lfT('未上报','Not reported');
+  const model=item.model||(item.requestedModel?lfT(`${item.requestedModel}（配置）`,`${item.requestedModel} (configured)`):missing);
+  return `<tr data-i18n-data>
+    <td><b>${escapeHTML(title)}</b><small>${escapeHTML(formatTimestamp(item.createdAt))}</small><small>${escapeHTML(item.id)}</small></td>
+    <td>${escapeHTML(item.projectName||item.projectId||'—')}</td>
+    <td>${escapeHTML(actor)}${fallback}</td>
+    <td>${escapeHTML(provider)}<small>${escapeHTML(model)}</small></td>
+    <td>${runnerAuthLabel[item.credentialSource]||missing}</td>
+    <td>${item.tokens==null?missing:item.tokens.toLocaleString()}</td>
+    <td><span class="hui-badge" data-size="sm" data-tone="${tone}">${escapeHTML(status)}</span></td>
+    <td>${item.runId?`<a href="${escapeHTML(runViewHash(item.runId))}">${lfT('运行详情','Run details')}</a>`:'—'}</td>
+  </tr>`;
+}
+
+function openRunnerActivity(runner,projectId,view){
+  const dialog=document.createElement('dialog');
+  dialog.className='runner-activity';
+  dialog.setAttribute('aria-labelledby','runnerActivityTitle');
+  dialog.innerHTML=`<header><h3 id="runnerActivityTitle" data-i18n-data>${escapeHTML(runner.name||runner.id)}</h3>
+    <button type="button" class="button ghost small" data-close>${lfT('关闭','Close')}</button></header>
+    <nav><button type="button" class="button small" data-activity-view="current">${lfT('当前任务','Current tasks')}</button>
+    <button type="button" class="button small" data-activity-view="history">${lfT('执行历史','Execution history')}</button>
+    <button type="button" class="button ghost small" data-refresh>${lfT('刷新','Refresh')}</button></nav>
+    <div class="runner-activity-body"></div>
+    <footer><span role="status"></span>
+    <button type="button" class="button ghost small" data-prev>${lfT('上一页','Previous')}</button>
+    <button type="button" class="button ghost small" data-next>${lfT('下一页','Next')}</button></footer>`;
+  document.body.append(dialog);
+  const body=dialog.querySelector('.runner-activity-body');
+  const prev=dialog.querySelector('[data-prev]'),next=dialog.querySelector('[data-next]');
+  const note=dialog.querySelector('[role=status]');
+  const tabs=dialog.querySelectorAll('[data-activity-view]');
+  let page=1,request=0,timer,lastHTML='';
+  async function load(background=false){
+    clearTimeout(timer);
+    const id=++request;
+    const current=view==='current';
+    tabs.forEach(tab=>tab.setAttribute('aria-pressed',String(tab.dataset.activityView===view)));
+    if(!background){
+      lastHTML='';
+      note.textContent=lfT('加载中…','Loading…');
+      body.replaceChildren();
+      prev.disabled=next.disabled=true;
+    }
+    try{
+      const query=new URLSearchParams({projectId,view,page});
+      const data=await api('/api/runners/'+encodeURIComponent(runner.id)+'/activity?'+query,{silent:true});
+      if(!dialog.open||id!==request)return;
+      if(projectId!==(currentProject()?.id||'')){dialog.close();return}
+      if(!data.items.length&&page>1){page--;return load()}
+      const headers=[lfT('任务 / 创建时间','Task / Created'),lfT('所属项目','Project'),lfT('发起人','Initiator'),lfT('执行器 / 模型','Executor / Model'),lfT('认证方式','Auth'), 'Token',lfT('执行状态','Status'),lfT('操作','Action')];
+      const empty=current?lfT('当前没有排队或执行中的任务','No queued or active tasks'):lfT('暂无执行历史','No execution history');
+      const html=data.items.length?`<table><thead><tr>${headers.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${data.items.map(runnerActivityRow).join('')}</tbody></table>`:`<p>${empty}</p>`;
+      if(html!==lastHTML){body.innerHTML=html;lastHTML=html}
+      note.textContent=lfT(`第 ${page} 页`,`Page ${page}`)+(current?lfT(' · 每 15 秒刷新',' · Refreshes every 15s'):'');
+      prev.disabled=page===1;
+      next.disabled=!data.hasMore;
+      if(current)timer=setTimeout(()=>load(true),15000);
+    }catch(error){
+      if(!dialog.open||id!==request)return;
+      body.replaceChildren();
+      note.textContent=error.message||lfT('任务加载失败，请刷新重试','Could not load tasks. Try refreshing.');
+      prev.disabled=page===1;
+      next.disabled=true;
+    }
+  }
+  tabs.forEach(tab=>tab.onclick=()=>{view=tab.dataset.activityView;page=1;load()});
+  prev.onclick=()=>{page--;load()};
+  next.onclick=()=>{page++;load()};
+  dialog.querySelector('[data-refresh]').onclick=()=>load();
+  const close=()=>dialog.close();
+  dialog.querySelector('[data-close]').onclick=close;
+  body.onclick=e=>{if(e.target.closest('a'))close()};
+  window.addEventListener('hashchange',close);
+  dialog.onclose=()=>{clearTimeout(timer);window.removeEventListener('hashchange',close);dialog.remove()};
+  dialog.showModal();
+  load();
+}
+
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
   const origin=location.origin.replaceAll("'", "'\"'\"'");
@@ -539,6 +635,8 @@ function renderRunnersView(){
       runnerPrivilegedSandboxHTML(r,!shared)
     ].filter(Boolean).join('');
     const toolButtons=[
+      `<button class="button ghost small" type="button" data-runner-activity="${escapeHTML(r.id)}" data-activity-view="current" aria-haspopup="dialog">${lfT('当前任务','Current tasks')}</button>`,
+      `<button class="button ghost small" type="button" data-runner-activity="${escapeHTML(r.id)}" data-activity-view="history" aria-haspopup="dialog">${lfT('执行历史','Execution history')}</button>`,
       shared?'':`<button class="button ghost small" type="button" data-runner-workspace-root="${escapeHTML(r.id)}" aria-haspopup="dialog" ${r.status==='online'?'':'disabled'}>${huiIcon('folder')}<span>${lfT('工作区目录','Workspace root')}</span></button>`,
       shared?'':`<button class="button ghost small" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${huiIcon('users')}<span>${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</span></button>`,
       shared||r.status==='online'?'':`<button class="button danger-outline small" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">${huiIcon('trash')}<span>移除</span></button>`
@@ -576,6 +674,9 @@ function renderRunnersView(){
     if(focusedPlatform)platformDefault.focus({preventScroll:true});
   }
   // Bind click handlers via JS (CSP blocks inline onclick attributes).
+  list.querySelectorAll('[data-runner-activity]').forEach(button=>{
+    button.onclick=()=>openRunnerActivity(runners.find(r=>r.id===button.dataset.runnerActivity),projectId,button.dataset.activityView);
+  });
   list.querySelectorAll('[data-set-default]').forEach(btn=>btn.onclick=()=>{
     setDefaultRunner(btn.dataset.setDefault||'');
   });

@@ -370,6 +370,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	exec := plan.execution
 	exec.TaskID = taskID
+	exec.TriggerUserID = req.TriggerUserID
 	exec.ClarificationInput = &clarification
 	origin := req.ChatOrigin
 	if origin != nil && origin.ProjectID == issue.ProjectID {

@@ -187,24 +187,7 @@ func (e *Engine) applyObservation(r *domain.Run, nodeID string, observation doma
 				nr.ToolCalls++
 				r.ToolCalls++
 			}
-			// Anthropic-compatible message_delta usage belongs to one model
-			// message, while result usage is cumulative across the session.
-			// Mixing their cursors rebills prior turns at the next result.
-			messageUsage := observation.Name == "usage.update" && (observation.Source.Adapter == "anthropic-stream-v1" || observation.Source.Adapter == "codebuddy-stream-json-v1")
-			if observation.Name == "model.request" && observation.Phase == "start" {
-				delete(nr.UsageStreamCursors, messageUsageKey(nr.SessionID, observation.ParentID))
-			}
-			if observation.Usage != nil {
-				if messageUsage {
-					applyMessageUsage(r, nr, observation.SessionID, observation.ParentID, *observation.Usage)
-				} else {
-					if observation.Name == "usage.final" {
-						applyFinalUsage(r, nr, observation)
-					} else {
-						applyUsage(r, nr, observation.SessionID, *observation.Usage)
-					}
-				}
-			}
+			applyObservationUsage(r, nr, observation)
 		}
 	}
 	coalesced := coalesceProgressTelemetry(&r.Telemetry, observation)
@@ -253,4 +236,61 @@ func observationActivity(observation domain.TelemetryEvent) (activity string, ok
 		}
 		return observation.Name, true
 	}
+}
+
+func applyObservationUsage(r *domain.Run, nr *domain.NodeRun, observation domain.TelemetryEvent) {
+	// Anthropic-compatible message_delta usage belongs to one model
+	// message, while result usage is cumulative across the session.
+	// Mixing their cursors rebills prior turns at the next result.
+	messageUsage := observation.Name == "usage.update" && (observation.Source.Adapter == "anthropic-stream-v1" || observation.Source.Adapter == "codebuddy-stream-json-v1")
+	if observation.Name == "model.request" && observation.Phase == "start" {
+		delete(nr.UsageStreamCursors, messageUsageKey(nr.SessionID, observation.ParentID))
+	}
+	if observation.Usage != nil {
+		if messageUsage {
+			applyMessageUsage(r, nr, observation.SessionID, observation.ParentID, *observation.Usage)
+		} else {
+			if observation.Name == "usage.final" {
+				applyFinalUsage(r, nr, observation)
+			} else {
+				applyUsage(r, nr, observation.SessionID, *observation.Usage)
+			}
+		}
+	}
+}
+
+// RunnerTaskUsage replays one task's own reports. A run/node total would
+// double-count retries or several invocations on the same node.
+func RunnerTaskUsage(events []domain.TelemetryEvent) (string, *int64) {
+	var run domain.Run
+	var node domain.NodeRun
+	reported := false
+	seen := map[string]bool{}
+	for _, event := range events {
+		if event.Source.Adapter == observability.AdapterHooks || event.Source.Adapter == observability.AdapterOTEL {
+			continue
+		}
+		if event.ID != "" {
+			if seen[event.ID] {
+				continue
+			}
+			seen[event.ID] = true
+		}
+		if event.SessionID != "" {
+			node.SessionID = event.SessionID
+		}
+		if event.Model != "" {
+			node.Model = event.Model
+		}
+		if event.Usage != nil {
+			if present, ok := event.Attributes["usageReported"].(bool); !ok || present {
+				reported = true
+			}
+		}
+		applyObservationUsage(&run, &node, event)
+	}
+	if !reported {
+		return node.Model, nil
+	}
+	return node.Model, &node.Usage.TotalTokens
 }
