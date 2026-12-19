@@ -25,6 +25,7 @@ var (
 )
 
 type runnerTaskPayload struct {
+	TriggerUserID     int64                            `json:"triggerUserId,omitempty"`
 	Prompt            string                           `json:"prompt"`
 	Workspace         string                           `json:"workspace,omitempty"`
 	Args              []string                         `json:"args,omitempty"`
@@ -111,6 +112,7 @@ func runnerTaskFromRow(row runnerTaskRow) domain.RunnerTask {
 	}
 	var p runnerTaskPayload
 	if json.Unmarshal(row.Payload, &p) == nil {
+		t.TriggerUserID = p.TriggerUserID
 		t.Prompt = p.Prompt
 		t.Workspace = p.Workspace
 		t.Args = p.Args
@@ -143,7 +145,8 @@ func runnerTaskPayloadBytes(v domain.RunnerTask) []byte {
 		v.Invocation = &invocation
 	}
 	return mustJSON(runnerTaskPayload{
-		Prompt: v.Prompt, Workspace: v.Workspace, Args: v.Args, ExitCode: v.ExitCode,
+		TriggerUserID: v.TriggerUserID,
+		Prompt:        v.Prompt, Workspace: v.Workspace, Args: v.Args, ExitCode: v.ExitCode,
 		Result: v.Result, Error: v.Error, StartedAt: newRunnerTaskTime(v.StartedAt),
 		CompletedAt: newRunnerTaskTime(v.CompletedAt), RunID: v.RunID, NodeID: v.NodeID,
 		Invocation: v.Invocation, Sandbox: v.Sandbox, Command: v.Command, Action: v.Action,
@@ -815,6 +818,11 @@ func (r *RunnersRepo) CompleteRunnerTask(id, runnerID, status string, exitCode *
 		}
 		task := runnerTaskFromRow(row)
 		task.Status = status
+		// Record the actual machine only once the task can no longer be
+		// requeued. Untargeted tasks must stay eligible for another runner.
+		if task.RunnerID == "" {
+			task.RunnerID = runnerID
+		}
 		task.ExitCode = exitCode
 		task.Result = result
 		task.Error = errMsg
@@ -913,6 +921,9 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 			} else {
 				task.Status = domain.RunnerTaskFailed
 				task.Error = "lease expired"
+				if task.RunnerID == "" {
+					task.RunnerID = task.LeaseOwner
+				}
 				completed := now
 				task.CompletedAt = &completed
 				scrubRunnerTaskCredentials(&task)

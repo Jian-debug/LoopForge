@@ -541,7 +541,7 @@ func TestIssueDispatchPinsWindowsRunnerAndSandbox(t *testing.T) {
 			t.Fatalf("%s: %d %s", driver, rec.Code, rec.Body)
 		}
 		run, ok := f.s.RunState(result.RunID)
-		if !ok || run.WorkflowSnapshot.SandboxSnapshot == nil || run.WorkflowSnapshot.SandboxSnapshot.Profile.Driver != driver || run.ExecutionContext.ExecutionRunnerID != machine.ID || !run.ExecutionContext.ExecutionPinned {
+		if !ok || run.WorkflowSnapshot.SandboxSnapshot == nil || run.WorkflowSnapshot.SandboxSnapshot.Profile.Driver != driver || run.ExecutionContext.ExecutionRunnerID != machine.ID || run.ExecutionContext.TriggerUserID != f.user.ID || !run.ExecutionContext.ExecutionPinned {
 			t.Fatalf("%s: incorrect run target or sandbox", driver)
 		}
 	}

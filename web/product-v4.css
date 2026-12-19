@@ -2433,6 +2433,26 @@ html[data-theme="dark"] #runnersView .runner-runtime-icon:is(.codex,.claude-code
 #runnersView .runner-runtime-empty{padding:12px 0;color:var(--rv-muted-2);font-size:12px}
 #confirmModal .runner-model-card{box-sizing:border-box;width:min(660px,94vw)}
 #confirmModal .runner-model-editor{max-height:min(55dvh,540px);overflow:auto;margin-top:14px}
+dialog.runner-activity{width:min(1200px,96vw);max-width:none;max-height:90dvh;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--text);box-shadow:var(--shadow);font-size:13px}
+dialog.runner-activity[open]{display:flex;flex-direction:column}
+.runner-activity::backdrop{background:rgb(10 20 35 / 42%)}
+.runner-activity :is(header,nav,footer){display:flex;align-items:center;gap:8px;padding:14px 18px;flex-wrap:wrap}
+.runner-activity h3{margin:0;flex:1;min-width:0;font-size:16px;overflow-wrap:anywhere}
+.runner-activity nav{padding-top:0}
+.runner-activity [aria-pressed="true"]{background:var(--blue);color:white}
+.runner-activity [data-refresh]{margin-left:auto}
+.runner-activity [role=status]{margin-right:auto;color:var(--muted);font-size:12px}
+.runner-activity-body{overflow:auto;min-height:100px;border-block:1px solid var(--line)}
+.runner-activity-body p{text-align:center;margin:40px 0;color:var(--muted)}
+.runner-activity table{width:100%;min-width:920px;border-collapse:collapse;text-align:left;font-size:13px}
+.runner-activity :is(th,td){padding:12px 14px;white-space:nowrap;text-align:left}
+.runner-activity th{position:sticky;top:0;z-index:1;background:var(--panel-2);color:var(--muted);font-weight:500}
+.runner-activity tr+tr td{border-top:1px solid var(--line)}
+.runner-activity td:nth-child(-n+4){max-width:170px;overflow-wrap:anywhere;white-space:normal}
+.runner-activity td:first-child{min-width:180px;max-width:250px}
+.runner-activity :is(td,th):nth-child(6){text-align:right;font-variant-numeric:tabular-nums}
+.runner-activity small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.runner-activity a{color:var(--blue)}
 #runnersView .runner-card-foot{margin-top:auto;padding-top:10px;display:grid;gap:10px}
 #runnersView .runner-card-settings{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;padding:10px 12px;border:1px solid var(--rv-line-soft);border-radius:10px;background:var(--rv-fill)}
 #runnersView .runner-card-action{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:0;padding:0;border:0}

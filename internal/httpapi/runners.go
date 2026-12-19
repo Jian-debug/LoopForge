@@ -1034,6 +1034,9 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 			Status:      domain.RunnerTaskQueued,
 			MaxAttempts: input.MaxAttempts,
 		}
+		if user, ok := h.requestUser(c.Request, true); ok {
+			task.TriggerUserID = user.ID
+		}
 		if err := h.repo.PutRunnerTask(task); err != nil {
 			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
