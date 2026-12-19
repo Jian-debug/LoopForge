@@ -58,11 +58,7 @@ func (h *runnersHandlers) runnerActivity(c *gin.Context) {
 	if more {
 		items = items[:size]
 	}
-	ids := make([]string, len(items))
-	for i := range items {
-		ids[i] = items[i].ID
-	}
-	reports, err := h.repo.RunnerActivityReports(ids)
+	reports, err := h.repo.RunnerActivityReports(items)
 	if err != nil {
 		respond(c, err)
 		return

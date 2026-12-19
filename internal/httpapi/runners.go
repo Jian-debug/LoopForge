@@ -1360,21 +1360,26 @@ func (h *runnersHandlers) runnerTaskEventsIngest(c *gin.Context) {
 		return
 	}
 	taskID := c.Param("id")
-	task, exists := h.repo.RunnerTask(taskID)
+	task, exists := h.repo.RunnerTaskControl(taskID)
 	if !exists {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	// Events are accepted from the lease owner; retries after a lease loss
-	// are idempotent through (task_id, seq) anyway.
 	if task.LeaseOwner != runner.ID || (task.Status != domain.RunnerTaskLeased && task.Status != domain.RunnerTaskRunning) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
 		return
 	}
 	var input struct {
-		Events []domain.RunnerTaskEvent `json:"events"`
+		Attempt int                      `json:"attempt"`
+		Events  []domain.RunnerTaskEvent `json:"events"`
 	}
 	if !decode(c, &input) {
+		return
+	}
+	// Older runners omit attempt. The authenticated lease snapshot still
+	// protects their writes against a concurrent change of owner.
+	if input.Attempt != 0 && input.Attempt != task.Attempt {
+		c.JSON(http.StatusConflict, gin.H{"error": "task lease lost"})
 		return
 	}
 	if len(input.Events) == 0 {
@@ -1393,7 +1398,15 @@ func (h *runnersHandlers) runnerTaskEventsIngest(c *gin.Context) {
 			input.Events[i].Ts = time.Now().UTC()
 		}
 	}
-	accepted, err := h.repo.AppendRunnerTaskEvents(taskID, input.Events)
+	accepted, err := h.repo.AppendLeasedRunnerTaskEvents(task, input.Events)
+	if errors.Is(err, repo.ErrRunnerTaskLeaseLost) {
+		c.JSON(http.StatusConflict, gin.H{"error": "task lease lost"})
+		return
+	}
+	if errors.Is(err, repo.ErrRunnerEventSequence) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

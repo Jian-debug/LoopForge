@@ -11,6 +11,7 @@ import (
 // RunnerActivity intentionally excludes prompts, commands, workspace paths,
 // credentials and output from the administrative RunnerTask representation.
 type RunnerActivity struct {
+	Attempt          int       `json:"-"`
 	ID               string    `json:"id"`
 	RunID            string    `json:"runId,omitempty"`
 	NodeID           string    `json:"nodeId,omitempty"`
@@ -45,7 +46,7 @@ func (r *RunnersRepo) RunnerActivityPage(runnerID string, scope RunnerActivitySc
 	responsible := ctx("responsibleUserId")
 	trigger := "COALESCE(" + ctx("triggerUserId") + ", " + task("triggerUserId") + ")"
 	fields := []string{
-		"t.id", "t.provider", "t.status", "t.created_at", "r.id AS run_id",
+		"t.id", "t.attempt", "t.provider", "t.status", "t.created_at", "r.id AS run_id",
 		task("nodeId") + " AS node_id", task("action") + " AS action",
 		task("invocation.executor.model") + " AS requested_model",
 		task("invocation.credentialSource") + " AS credential_source",
@@ -81,12 +82,24 @@ func (r *RunnersRepo) RunnerActivityPage(runnerID string, scope RunnerActivitySc
 }
 
 // Read just the visible page's model and usage reports, in runner sequence order.
-func (r *RunnersRepo) RunnerActivityReports(ids []string) (map[string][]domain.TelemetryEvent, error) {
+func (r *RunnersRepo) RunnerActivityReports(items []RunnerActivity) (map[string][]domain.TelemetryEvent, error) {
 	events := make(map[string][]domain.TelemetryEvent)
+	// Match the lease captured by the page query, even if the task is
+	// reclaimed before its events are read. Legacy retries with no separate
+	// cursor are ambiguous, so leave their actual usage unreported.
+	ids := make([]string, 0, len(items))
+	bases := make(map[string]int64, len(items))
+	for _, item := range items {
+		if item.Status == domain.RunnerTaskQueued {
+			continue
+		}
+		ids = append(ids, item.ID)
+		bases[item.ID] = runnerEventBase(item.Attempt)
+	}
 	if len(ids) == 0 {
 		return events, nil
 	}
-	rows, err := r.DB.Model(&runnerTaskEventRow{}).Select("task_id, data").
+	rows, err := r.DB.Model(&runnerTaskEventRow{}).Select("task_id, seq, data").
 		Where("task_id IN ? AND type = ?", ids, "observation").
 		Where("data LIKE ? OR data LIKE ? OR data LIKE ?", `%"usage"%`, `%"model"%`, `%"model.request"%`).
 		Order("task_id, seq").Rows()
@@ -96,8 +109,12 @@ func (r *RunnersRepo) RunnerActivityReports(ids []string) (map[string][]domain.T
 	defer rows.Close()
 	for rows.Next() {
 		var id, data string
-		if err := rows.Scan(&id, &data); err != nil {
+		var seq int64
+		if err := rows.Scan(&id, &seq, &data); err != nil {
 			return nil, err
+		}
+		if delta := seq - bases[id]; delta <= 0 || delta >= runnerEventStride {
+			continue
 		}
 		var event domain.TelemetryEvent
 		if json.Unmarshal([]byte(data), &event) == nil {

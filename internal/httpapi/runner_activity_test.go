@@ -101,9 +101,8 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 	}
 	_, err := f.s.GrantPlatformAdmin(f.user.LoginName)
 	check(err)
-	for _, id := range []string{"first", "last"} {
-		check(f.s.PutRunner(domain.Runner{ID: id, Name: id, OwnerUserID: f.user.ID}))
-	}
+	firstID, firstToken := registerTestRunner(t, f.h)
+	lastID, lastToken := registerTestRunner(t, f.h)
 	check(f.s.PutRunnerTask(domain.RunnerTask{ID: "auto", Provider: "codex", TriggerUserID: f.user.ID, MaxAttempts: 2}))
 	now := time.Now().UTC()
 	claim := func(id string) {
@@ -114,7 +113,7 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 			t.Fatalf("no task for %s", id)
 		}
 	}
-	assertPage := func(id, view string, size int) {
+	assertPage := func(id, view string, size int) []repo.RunnerActivity {
 		t.Helper()
 		rec := cvBRequest(t, f, "GET", "/api/runners/"+id+"/activity?view="+view, nil, true)
 		var page struct{ Items []repo.RunnerActivity }
@@ -122,15 +121,50 @@ func TestRunnerActivityUntargetedTasks(t *testing.T) {
 		if rec.Code != 200 || len(page.Items) != size || (size > 0 && (page.Items[0].Initiator == "" || page.Items[0].RunID != "")) {
 			t.Fatalf("%s %s: %s", id, view, rec.Body)
 		}
+		return page.Items
 	}
-	claim("first")
-	assertPage("first", "current", 1)
+	report := func(token string, attempt int, model string, tokens, status, want int) {
+		t.Helper()
+		data := fmt.Sprintf(`{"id":"same","name":"usage.final","model":"%s","usage":{"inputTokens":%d}}`, model, tokens)
+		body := map[string]any{"attempt": attempt, "events": []domain.RunnerTaskEvent{{Seq: 1, Type: "observation", Data: data}}}
+		rec := requestWithHeaders(t, f.h, "POST", "/runners/tasks/auto/events", body, map[string]string{"Authorization": "Bearer " + token})
+		var result struct{ Accepted int }
+		check(json.Unmarshal(rec.Body.Bytes(), &result))
+		if rec.Code != status || result.Accepted != want {
+			t.Fatalf("attempt %d returned %d %s", attempt, rec.Code, rec.Body)
+		}
+	}
+	claim(firstID)
+	oldLease, _ := f.s.RunnerTaskControl("auto")
+	report(firstToken, 1, "old", 71, 200, 1)
+	first := assertPage(firstID, "current", 1)[0]
+	if first.Model != "old" || first.Tokens == nil || *first.Tokens != 71 {
+		t.Fatalf("first attempt: %+v", first)
+	}
 	now = now.Add(2 * time.Minute)
 	_, err = f.s.ExpireRunnerTasks(now)
 	check(err)
-	assertPage("first", "current", 0)
-	claim("last")
-	check(f.s.CompleteRunnerTask("auto", "last", "success", nil, "", "", nil, nil, now))
-	assertPage("first", "history", 0)
-	assertPage("last", "history", 1)
+	assertPage(firstID, "current", 0)
+	claim(lastID)
+	if _, err := f.s.AppendLeasedRunnerTaskEvents(oldLease, []domain.RunnerTaskEvent{{Seq: 2, Type: "stdout"}}); err != repo.ErrRunnerTaskLeaseLost {
+		t.Fatalf("in-flight append after lease loss: %v", err)
+	}
+	current := assertPage(lastID, "current", 1)[0]
+	if current.Tokens != nil || current.Model != "" {
+		t.Fatalf("reclaimed task inherited old observations: %+v", current)
+	}
+	report(firstToken, 1, "expired", 99, 409, 0)
+	report(lastToken, 1, "expired", 99, 409, 0)
+	report(lastToken, 2, "new", 12, 200, 1)
+	report(lastToken, 2, "new", 12, 200, 0)
+	events := f.s.RunnerTaskEventsAfter("auto", 1)
+	if len(events) != 1 || !strings.Contains(events[0].Data, "new") {
+		t.Fatalf("reclaimed sequence missing: %+v", events)
+	}
+	check(f.s.CompleteRunnerTask("auto", lastID, "success", nil, "", "", nil, nil, now))
+	assertPage(firstID, "history", 0)
+	last := assertPage(lastID, "history", 1)[0]
+	if last.Model != "new" || last.Tokens == nil || *last.Tokens != 12 {
+		t.Fatalf("last attempt: %+v", last)
+	}
 }

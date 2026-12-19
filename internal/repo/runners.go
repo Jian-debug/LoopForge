@@ -20,6 +20,7 @@ import (
 var (
 	ErrRunnerTaskNotClaimable = errors.New("runner task is not claimable")
 	ErrRunnerTaskLeaseLost    = errors.New("runner task lease ownership changed")
+	ErrRunnerEventSequence    = errors.New("invalid runner event sequence")
 	ErrRunnerNotFound         = errors.New("runner not found")
 	ErrRunnerRenameForbidden  = errors.New("只能重命名自己绑定的执行机器")
 )
@@ -613,10 +614,10 @@ func (r *RunnersRepo) RunnerTask(id string) (domain.RunnerTask, bool) {
 // Prompt, invocation, results and artifact bodies are not needed by this API.
 func (r *RunnersRepo) RunnerTaskControl(id string) (domain.RunnerTask, bool) {
 	var row runnerTaskRow
-	if err := r.DB.Select("id", "desired_state", "status", "lease_owner").Where("id = ?", id).Take(&row).Error; err != nil {
+	if err := r.DB.Select("id", "desired_state", "status", "lease_owner", "attempt").Where("id = ?", id).Take(&row).Error; err != nil {
 		return domain.RunnerTask{}, false
 	}
-	return domain.RunnerTask{ID: row.ID, DesiredState: row.DesiredState, Status: row.Status, LeaseOwner: row.LeaseOwner}, true
+	return domain.RunnerTask{ID: row.ID, DesiredState: row.DesiredState, Status: row.Status, LeaseOwner: row.LeaseOwner, Attempt: row.Attempt}, true
 }
 
 func (r *RunnersRepo) RunnerTasks() []domain.RunnerTask {
@@ -993,9 +994,26 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 	return recovered, err
 }
 
-// AppendRunnerTaskEvents stores batched runner output. (task_id, seq) is the
-// idempotency key: an HTTP retry resends the same seq and is ignored.
+// Each lease starts counting at one. Reserve the high bits of the existing
+// BIGINT cursor for retries, keeping first-attempt and legacy sequences intact.
+// Replaying a batch stays idempotent and the engine's cursor stays monotonic.
+const runnerEventStride int64 = 1 << 32
+
+func runnerEventBase(attempt int) int64 {
+	return int64(max(attempt-1, 0)) * runnerEventStride
+}
+
 func (r *RunnersRepo) AppendRunnerTaskEvents(taskID string, events []domain.RunnerTaskEvent) (int, error) {
+	return r.appendRunnerTaskEvents(taskID, nil, events)
+}
+
+// AppendLeasedRunnerTaskEvents checks the lease again inside the write
+// transaction so an in-flight request cannot cross a lease handoff.
+func (r *RunnersRepo) AppendLeasedRunnerTaskEvents(lease domain.RunnerTask, events []domain.RunnerTaskEvent) (int, error) {
+	return r.appendRunnerTaskEvents(lease.ID, &lease, events)
+}
+
+func (r *RunnersRepo) appendRunnerTaskEvents(taskID string, lease *domain.RunnerTask, events []domain.RunnerTaskEvent) (int, error) {
 	if taskID = strings.TrimSpace(taskID); taskID == "" {
 		return 0, fmt.Errorf("task id is required")
 	}
@@ -1005,9 +1023,21 @@ func (r *RunnersRepo) AppendRunnerTaskEvents(taskID string, events []domain.Runn
 	accepted := 0
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		accepted = 0
+		var row runnerTaskRow
+		if err := r.locking(tx).Select("attempt", "lease_owner", "status").Where("id = ?", taskID).Take(&row).Error; err != nil {
+			return err
+		}
+		if lease != nil && (lease.LeaseOwner == "" || row.LeaseOwner != lease.LeaseOwner || row.Attempt != lease.Attempt ||
+			(row.Status != domain.RunnerTaskLeased && row.Status != domain.RunnerTaskRunning)) {
+			return ErrRunnerTaskLeaseLost
+		}
+		base := runnerEventBase(row.Attempt)
 		for _, ev := range events {
+			if ev.Seq < 1 || ev.Seq >= runnerEventStride {
+				return ErrRunnerEventSequence
+			}
 			inserted, err := insertIgnore(tx, "runner_task_events", map[string]any{
-				"task_id": taskID, "seq": ev.Seq, "type": ev.Type, "data": ev.Data, "ts": timePtr(ev.Ts),
+				"task_id": taskID, "seq": base + ev.Seq, "type": ev.Type, "data": ev.Data, "ts": timePtr(ev.Ts),
 			})
 			if err != nil {
 				return err

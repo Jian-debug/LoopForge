@@ -341,7 +341,11 @@ func (c *Client) openSocket(ctx context.Context, resource string, header http.He
 }
 
 func (c *Client) SendEvents(ctx context.Context, taskID string, events []domain.RunnerTaskEvent) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/events", map[string]any{"events": events}, nil)
+	return c.sendAttemptEvents(ctx, taskID, 0, events)
+}
+
+func (c *Client) sendAttemptEvents(ctx context.Context, taskID string, attempt int, events []domain.RunnerTaskEvent) error {
+	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/events", map[string]any{"attempt": attempt, "events": events}, nil)
 }
 
 type CompleteRequest struct {
