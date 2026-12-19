@@ -2,6 +2,7 @@ package gitwork
 
 import (
 	"context"
+	"runtime"
 	"strings"
 
 	"agentflow/internal/procwatch"
@@ -14,6 +15,11 @@ type CloneOptions struct {
 
 func (options CloneOptions) command(noLocal bool, args ...string) []string {
 	command := []string{"clone", "--progress"}
+	if runtime.GOOS == "windows" {
+		// Managed Git ignores global config. Set this before checkout and
+		// keep it in the clone for later workspace commands.
+		command = append(command, "--config=core.longpaths=true")
+	}
 	if noLocal || options.Shallow {
 		// A plain local path bypasses upload-pack and ignores --depth.
 		command = append(command, "--no-local")
