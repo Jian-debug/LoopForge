@@ -182,7 +182,8 @@ func init() {
 	if realGit == "" || strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != "git" {
 		return
 	}
-	if strings.Contains(strings.Join(os.Args[1:], " "), "clone --progress --no-local --branch") {
+	args := strings.Join(os.Args[1:], " ")
+	if strings.Contains(args, "clone --progress") && strings.Contains(args, "--no-local --branch") {
 		if err := os.WriteFile(os.Getenv("LOOPFORGE_TEST_CACHE_CLONE"), nil, 0600); err != nil {
 			os.Exit(1)
 		}
