@@ -187,6 +187,7 @@ func (s AssistantSession) Mode() string {
 }
 
 type AssistantSession struct {
+	ProjectKnowledgeUsed  bool                      `json:"projectKnowledgeUsed,omitempty"`
 	KnowledgeRestricted   bool                      `json:"knowledgeRestricted,omitempty"`
 	KnowledgeRefs         []KnowledgeRef            `json:"knowledgeRefs,omitempty"`
 	ExecutionTarget       *AssistantExecutionTarget `json:"executionTarget,omitempty"`

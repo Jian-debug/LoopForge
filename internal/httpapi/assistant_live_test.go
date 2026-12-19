@@ -21,7 +21,7 @@ func TestPersistedAssistantSSEPublishesWorkspaceChangesWithoutThoughts(t *testin
 	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 	g := domain.AssistantGeneration{ID: "persisted-switch", Status: "running", RuntimeMode: domain.AssistantModeWorkspace, WorkspaceRunID: "prior-workspace"}
 	calls := 0
-	streamPersistedAssistantGeneration(c, g, func() (domain.AssistantGeneration, bool) {
+	streamPersistedAssistantGeneration(c, g, func() bool { return true }, func() (domain.AssistantGeneration, bool) {
 		calls++
 		next := g
 		switch calls {
@@ -171,7 +171,7 @@ func TestPersistedGenerationStreamPublishesCancelWithoutNewTokens(t *testing.T) 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, _ := gin.CreateTestContext(w)
 		c.Request = r
-		serveAssistantGenerationStream(c, g, func() (domain.AssistantGeneration, bool) {
+		serveAssistantGenerationStream(c, g, func() bool { return true }, func() (domain.AssistantGeneration, bool) {
 			current := g
 			current.CancelRequested = cancelled.Load()
 			if finished.Load() {

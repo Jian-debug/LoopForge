@@ -289,6 +289,11 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			return
 		}
 	}
+	turnKnowledge, knowledgeErr := h.conversationKnowledge(ownerID, user.ID, savedConversation, req)
+	if knowledgeErr != nil {
+		c.JSON(409, gin.H{"error": knowledgeErr.Error()})
+		return
+	}
 	req.workspaceMode = savedConversation.Mode() == domain.AssistantModeWorkspace
 	var projectCredentialNotes assistantProjectCredentialNotes
 	var projectCredentialIDs []string
@@ -400,24 +405,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		sess.mu.Lock()
 		sess.catalog = nil
 		sess.mu.Unlock()
-		if saved, ok := h.repo.AssistantSession(ownerID, req.SessionID); ok {
-			sess.SandboxProfileID = saved.SandboxProfileID
-			effectiveRefs, changed := h.resolveMentionedKnowledgeRefs(user.ID, req.ProjectID, saved, req.Messages)
-			if changed && ownerID == user.ID {
-				if err := h.repo.SetAssistantSessionKnowledge(ownerID, req.SessionID, effectiveRefs); err != nil {
-					effectiveRefs = saved.KnowledgeRefs
-				}
-			}
-			if ownerID == user.ID {
-				sess.KnowledgeRefs = effectiveRefs
-			} else {
-				sess.KnowledgeRefs = nil
-			}
-			for _, ref := range sess.KnowledgeRefs {
-				sess.MCPServers = slices.DeleteFunc(sess.MCPServers, func(s domain.MCPServerDefinition) bool {
-					return s.ID == ref.ConnectorID || s.ID == domain.KnowledgeMCPServerID+"-"+ref.ConnectorID
-				})
-			}
+		sess.SandboxProfileID = savedConversation.SandboxProfileID
+		sess.KnowledgeRefs = turnKnowledge
+		for _, ref := range sess.KnowledgeRefs {
+			sess.MCPServers = slices.DeleteFunc(sess.MCPServers, func(s domain.MCPServerDefinition) bool {
+				return s.ID == ref.ConnectorID || s.ID == domain.KnowledgeMCPServerID+"-"+ref.ConnectorID
+			})
 		}
 		if req.RunID == "" {
 			if conv, ok := h.repo.AssistantSession(ownerID, req.SessionID); ok {

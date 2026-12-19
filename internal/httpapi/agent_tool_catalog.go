@@ -307,7 +307,11 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 		return nil
 	}
 	if session.sopDesigner() {
-		return sopDesignerCatalog(session)
+		out := sopDesignerCatalog(session)
+		if !session.terminalToolsOnly() {
+			out = append(out, h.knowledgeReferenceCatalog(ctx, session)...)
+		}
+		return out
 	}
 	session.mu.Lock()
 	if session.terminalOnly || session.Mode == AgentToolReport {
@@ -567,6 +571,9 @@ func (h *agentToolGateway) knowledgeReferenceCatalog(ctx context.Context, s *Age
 	ctx, cancel := context.WithTimeout(ctx, knowledge.CallTimeout)
 	defer cancel()
 	for _, ref := range s.KnowledgeRefs {
+		if (s.sopDesigner() && ref.ProjectID == "") || (ref.ProjectID != "" && ref.ProjectID != s.ProjectID) {
+			continue
+		}
 		if ctx.Err() != nil {
 			break
 		}

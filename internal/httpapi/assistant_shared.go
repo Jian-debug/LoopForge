@@ -27,6 +27,12 @@ func assistantStorageOwner(st *repo.Store, id string, fallback int64) int64 {
 // multi-user. LOOP run sessions and every conversation bound to a project are
 // shared with that project's members; only unbound conversations are private.
 func (h *assistantHandlers) conversationScope(c *gin.Context, id, runID, projectID string, userID int64) (int64, bool, error) {
+	if s, found := h.repo.AssistantSessionMetadata(id); found && s.ProjectKnowledgeUsed {
+		p, allowed := h.repo.Project(s.ProjectID)
+		if !allowed || p.ArchivedAt != nil || !p.HasMember(userID) {
+			return 0, false, fmt.Errorf("项目知识库对话仅限当前成员访问")
+		}
+	}
 	if s, ok := h.repo.SharedAssistantSession(id); ok {
 		r, exists := h.repo.RunState(s.RunID)
 		if s.ProjectID == "" || !exists || r.ExecutionContext.ProjectID != s.ProjectID || !h.workbenchProjectAllowed(c, s.ProjectID, userID) {
@@ -59,7 +65,7 @@ func (h *assistantHandlers) conversationReadScope(c *gin.Context, id string, use
 	if err == nil {
 		return owner, shared, false, nil
 	}
-	if s, ok := h.repo.ProjectAssistantSession(id); ok && len(s.KnowledgeRefs) == 0 && !s.KnowledgeRestricted {
+	if s, ok := h.repo.ProjectAssistantSession(id); ok && len(s.KnowledgeRefs) == 0 && !s.KnowledgeRestricted && !s.ProjectKnowledgeUsed {
 		return s.UserID, true, true, nil
 	}
 	return 0, false, false, err

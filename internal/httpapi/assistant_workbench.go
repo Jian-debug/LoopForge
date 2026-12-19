@@ -285,7 +285,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		context.WriteString(req.language.Text("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n", "Use runId to identify the current task. Ordinary conversation references only provide context. A role mention means the user wants that role to work on the request as a subagent.\n"))
 	}
 	context.WriteString(req.language.Text("交付链接只用真实可访问且已核对的地址。保留示例域名（如 git.example.com）只作示例说明，不作为结果或交付入口。执行机文件用 workbench_publish_artifact 发布后再指向对话产物；已授权工作区中可预览的页面可用浏览器里核实过的工作区地址。\n", "Share only verified, accessible delivery links. Example hosts such as git.example.com are for illustrations. Publish files from the execution machine with workbench_publish_artifact before linking to them. For a page in an authorized workspace, use its verified browser URL.\n"))
-	context.WriteString(req.language.Text("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；不含个人知识库引用的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n", "Unassigned personal conversations are private to their owner. Project members can see project conversations and their sent attachments. For project conversations without private knowledge references, other signed-in users with the link have read-only access. A LOOP run conversation requires access to the run's project. Distinguish who can view a conversation from the context you received. Do not claim to have read other conversations.\n"))
+	context.WriteString(req.language.Text("会话范围：未绑定项目的个人会话只对本人可见。普通项目会话及已发送附件对有项目访问权的用户可见；未受知识库访问限制的普通项目会话，其他登录用户持链接也可只读查看。LOOP 运行会话另需运行项目的访问权。区分界面的可见范围和本轮获得的上下文，不要声称已读取未提供的其他会话。\n", "Unassigned personal conversations are private to their owner. Project members can see project conversations and their sent attachments. For project conversations without knowledge restrictions, other signed-in users with the link have read-only access. A LOOP run conversation requires access to the run's project. Distinguish who can view a conversation from the context you received. Do not claim to have read other conversations.\n"))
 	if branch, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
 		context.WriteString(req.language.Text("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n", "The edited message created a conversation branch. Later changes from the original conversation may still exist. Read the actual state before writing to avoid duplicate imports, creation, or dispatch. Inherited drafts are historical references and did not run again in this branch.\n"))
 	}
@@ -668,6 +668,11 @@ func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectI
 				continue
 			}
 			addSOPKnowledge(wf)
+		}
+	}
+	if roleToggle {
+		if _, ok := h.knowledgeSvc.ProjectRef(projectID, userID); ok {
+			roleToggle = false
 		}
 	}
 	if len(sopNodeOrder) == 0 && !roleToggle {
@@ -1844,4 +1849,33 @@ func (h *assistantHandlers) linkMentionedIssue(req *assistantRequest, user domai
 	}
 	req.linkedIssueID = issueID
 	return req.language.Text("需求 "+issueID+" 已设为本会话的关联主需求。", "The primary requirement for this conversation is now "+issueID+".")
+}
+
+// Resolve each turn against its speaker. Persist only personal choices and the
+// sticky sharing restriction, never the project's derived connector reference.
+func (h *assistantHandlers) conversationKnowledge(owner, actor int64, saved assistantConversation, req assistantRequest) ([]domain.KnowledgeRef, error) {
+	if saved.ProjectID != req.ProjectID {
+		return nil, fmt.Errorf("会话项目与请求项目不一致")
+	}
+	svc := h.knowledgeService()
+	project, inherit := svc.ProjectRef(saved.ProjectID, actor)
+	if inherit && !saved.ProjectKnowledgeUsed {
+		if err := h.repo.ProtectProjectKnowledge(owner, req.SessionID, saved.ProjectID); err != nil {
+			return nil, fmt.Errorf("无法保护项目知识库对话，请重新打开会话")
+		}
+	}
+	var personal []domain.KnowledgeRef
+	if owner == actor && !req.sopDesigner() {
+		refs, changed := h.resolveMentionedKnowledgeRefs(actor, saved.ProjectID, saved, req.Messages)
+		if changed {
+			if err := h.repo.SetAssistantSessionKnowledge(owner, req.SessionID, refs); err != nil {
+				refs = saved.KnowledgeRefs
+			}
+		}
+		personal = refs
+	}
+	if inherit {
+		return svc.AttachProject(actor, project, personal), nil
+	}
+	return personal, nil
 }

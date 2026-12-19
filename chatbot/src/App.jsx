@@ -703,7 +703,19 @@ export default function App() {
     currentProject?.name ||
     (chat.projectId && (displayProjectName(chat.projectId, chat.session?.projectName) || chat.projectId)) ||
     displayCopy("个人对话");
-  const protectsKnowledge = chat.session?.knowledgeRestricted ||
+  const [projectKnowledge, setProjectKnowledge] = useState(null);
+  useEffect(() => {
+    setProjectKnowledge(null);
+    if (!chat.projectId || chat.local || chat.readOnly) return;
+    const request = new AbortController();
+    api(`/api/projects/${encodeURIComponent(chat.projectId)}/knowledge`, {signal: request.signal})
+      .then(result => {
+        if (!request.signal.aborted && result?.knowledge?.enabled) setProjectKnowledge(result.knowledge);
+      }).catch(() => {});
+    return () => request.abort();
+  }, [chat.projectId, chat.local, chat.readOnly, chat.session?.id, chat.user?.id]);
+  const inheritedKB = projectKnowledge?.projectId === chat.projectId && projectKnowledge?.enabled ? projectKnowledge : null;
+  const protectsKnowledge = inheritedKB || chat.session?.knowledgeRestricted ||
     chat.session?.knowledgeRefs?.length || chat.knowledgeRefs?.length;
   const linkViewable = chat.projectId && !chat.session?.runId && !protectsKnowledge;
   const conversationVisibility = chat.projectId
@@ -1884,7 +1896,8 @@ export default function App() {
                   />
                 </div>
               ) : null}
-              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+              {inheritedKB ? <span className="context-pill" title={`项目知识库 · ${inheritedKB.name} · 自动使用`}><HarnessIcon name="layers" size={13} interactive={false} />项目库 · 自动</span> : null}
+              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>{inheritedKB ? "个人库" : "知识库"}{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
               {(showEnvironmentPicker || chat.windowsWorkspace) ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
               <Participants session={chat.session} users={chat.users} />
             </>
@@ -2662,7 +2675,7 @@ export default function App() {
               {/* The live reply belongs right under its question. Alerts stay
                   last, so a finished reply does not jump above them. */}
               {chat.busy ? (
-                <LiveMessage live={chat.live} generation={chat.generation} local={chat.local} readOnly={chat.readOnly} hasKnowledgeRefs={Boolean(chat.knowledgeRefs?.length || chat.session?.knowledgeRestricted)} approvals={approvals.items} />
+                <LiveMessage live={chat.live} generation={chat.generation} local={chat.local} readOnly={chat.readOnly} hasKnowledgeRefs={Boolean(inheritedKB || chat.knowledgeRefs?.length || chat.session?.knowledgeRestricted)} approvals={approvals.items} />
               ) : chat.generation &&
                 !generationStored(messages, chat.generation) &&
                 !["completed", "running"].includes(chat.generation.status) &&
@@ -2674,7 +2687,7 @@ export default function App() {
                   finished
                   local={chat.local}
                   readOnly={chat.readOnly}
-                  hasKnowledgeRefs={Boolean(chat.knowledgeRefs?.length || chat.session?.knowledgeRestricted)}
+                  hasKnowledgeRefs={Boolean(inheritedKB || chat.knowledgeRefs?.length || chat.session?.knowledgeRestricted)}
                 />
               ) : null}
               <NativeApprovalPanel approvals={approvals} onChange={() => {
@@ -2853,7 +2866,8 @@ export default function App() {
                       />
                     </div>
                     {(showEnvironmentPicker || chat.windowsWorkspace) && chat.projectId ? <ChevronRightSmall /> : null}
-                    {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+                    {inheritedKB ? <span className="context-pill" title={`项目知识库 · ${inheritedKB.name} · 自动使用`}><HarnessIcon name="layers" size={13} interactive={false} />项目库 · 自动</span> : null}
+              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>{inheritedKB ? "个人库" : "知识库"}{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
                 {(showEnvironmentPicker || chat.windowsWorkspace) ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
                   </div>
                   ) : null}

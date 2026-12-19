@@ -80,7 +80,7 @@ func (e *Executor) ReferenceTools(ctx context.Context, ownerUserID int64, ref do
 	if e == nil || e.svc == nil {
 		return domain.KnowledgeConnector{}, nil, ErrConnectorNotFound
 	}
-	meta, conn, err := e.svc.ResolveEnabledConnector(ownerUserID, ref.ConnectorID)
+	meta, conn, err := e.svc.resolveReference(ownerUserID, ref)
 	if err != nil {
 		return domain.KnowledgeConnector{}, nil, err
 	}
@@ -152,7 +152,7 @@ func (e *Executor) ExecuteReferenceToolWithHistory(
 		read.Warning = ErrConnectorNotFound.Error()
 		return read, "", ErrConnectorNotFound
 	}
-	meta, conn, err := e.svc.ResolveEnabledConnector(ownerUserID, ref.ConnectorID)
+	meta, conn, err := e.svc.resolveReference(ownerUserID, ref)
 	if err != nil {
 		read.Warning = clipCatalogText(err.Error(), 200)
 		return read, "", err
@@ -183,7 +183,7 @@ func (e *Executor) ExecuteReferenceToolWithHistory(
 	}
 
 	text := strings.TrimSpace(res.Text)
-	if origin == domain.KnowledgeCallOriginCatalogProbe || !domain.IsNativeRESTConnectorType(meta.Type) {
+	if origin != domain.KnowledgeCallOriginProjectQuery && (origin == domain.KnowledgeCallOriginCatalogProbe || !domain.IsNativeRESTConnectorType(meta.Type)) {
 		text = truncateRunes(text, 32000)
 	}
 	if rule.Role == ToolRoleCatalog || domain.IsKnowledgeCatalogTool(read.Tool) || !res.Citeable {
@@ -214,7 +214,7 @@ func (e *Executor) ExecuteReferenceToolWithHistory(
 		read.Evidences = evidences
 	}
 
-	if domain.IsKnowledgeCitableStatus(read.Status) {
+	if origin != domain.KnowledgeCallOriginProjectQuery && domain.IsKnowledgeCitableStatus(read.Status) {
 		text = appendCitationSuffix(text, read, meta.Name)
 	}
 	if usage := e.svc.Usage(); usage != nil {
@@ -297,6 +297,14 @@ func (e *Executor) BuildCatalogXML(
 	if e == nil || e.svc == nil || len(refs) == 0 {
 		return ""
 	}
+	for _, ref := range refs {
+		if ref.ProjectID != "" {
+			if _, ok := e.svc.projectForRef(ownerUserID, ref); !ok {
+				return ""
+			}
+			mode += "|project=" + ref.ProjectID
+		}
+	}
 	key := e.catalogCacheKey(ownerUserID, mode, refs)
 	now := time.Now()
 
@@ -353,7 +361,7 @@ func (e *Executor) catalogCacheKey(ownerUserID int64, mode string, refs []domain
 		sources := append([]string(nil), ref.Sources...)
 		sort.Strings(sources)
 		fmt.Fprintf(&b, "|%s:%s:%s", ref.ConnectorID, ref.Mode, strings.Join(sources, ","))
-		if meta, ok := e.svc.GetConnector(ownerUserID, ref.ConnectorID); ok {
+		if meta, ok := e.svc.ReferenceMeta(ownerUserID, ref); ok {
 			fmt.Fprintf(&b, "@%t#%s#%d", meta.Enabled, meta.Endpoint, meta.UpdatedAt.UTC().UnixNano())
 		}
 	}

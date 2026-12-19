@@ -46,7 +46,7 @@ func (e *Engine) knowledgeConnectorMCP(claims knowledge.ProxyClaims) (domain.MCP
 	if exec == nil || exec.Service() == nil {
 		return domain.MCPServerDefinition{}, domain.KnowledgeConnector{}, false
 	}
-	conn, ok := exec.Service().GetConnector(claims.UserID, claims.Ref.ConnectorID)
+	conn, ok := exec.Service().ReferenceMeta(claims.UserID, *claims.Ref)
 	if !ok || !conn.Enabled {
 		return domain.MCPServerDefinition{}, domain.KnowledgeConnector{}, false
 	}
@@ -59,6 +59,9 @@ func (e *Engine) knowledgeConnectorMCP(claims knowledge.ProxyClaims) (domain.MCP
 	}
 	serverID := domain.KnowledgeMCPServerID + "-" + conn.ID
 	desc := fmt.Sprintf("个人只读知识库连接器（%s）：%s", conn.Type, conn.Name)
+	if claims.Ref.ProjectID != "" {
+		desc = "项目只读知识库 · " + conn.Name
+	}
 	return knowledge.MCPServerDefinition(base, serverID, conn.Name, desc, token), conn, true
 }
 
@@ -164,16 +167,24 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 }
 
 func (e *Engine) resolveNodeAssets(ctx context.Context, agent domain.AgentDefinition, run domain.Run, wfID string, node domain.WorkflowNode) domain.AgentAssetBundle {
+	bundle, _ := e.resolveNodeAssetsAndRefs(ctx, agent, run, wfID, node)
+	return bundle
+}
+
+func (e *Engine) resolveNodeAssetsAndRefs(ctx context.Context, agent domain.AgentDefinition, run domain.Run, wfID string, node domain.WorkflowNode) (domain.AgentAssetBundle, []domain.KnowledgeRef) {
 	project := run.ExecutionContext.ProjectID
 	uid := run.ExecutionContext.ResponsibleUserID
 	exec := e.knowledgeExecutor()
 
-	// Priority (A-Union):
-	// 1) Explicit run-level override (ExecutionContext.KnowledgeRefs != nil) wins exclusively.
-	// 2) Otherwise, union of node-level KnowledgeRefs (taking precedence per ConnectorID)
-	//    and role-level KnowledgeBase toggle (appending remaining enabled connectors owned by uid with mode="all").
+	// An explicit run override wins (including an empty list). Otherwise,
+	// project defaults replace the implicit role-wide personal connector list.
+	// Explicit node bindings remain available.
+	var projectRef domain.KnowledgeRef
+	if exec != nil && exec.Service() != nil && run.ExecutionContext.KnowledgeRefs == nil && !run.ExecutionContext.IsEvolutionReplay() {
+		projectRef, _ = exec.Service().ProjectRef(project, uid)
+	}
 	var userConnectors []domain.KnowledgeConnector
-	if agent.KnowledgeBase && exec != nil && exec.Service() != nil {
+	if projectRef.ProjectID == "" && agent.KnowledgeBase && exec != nil && exec.Service() != nil {
 		userConnectors = exec.Service().ListConnectors(uid)
 	}
 	effectiveRefs := mergeNodeAndRoleKnowledgeRefs(
@@ -182,6 +193,13 @@ func (e *Engine) resolveNodeAssets(ctx context.Context, agent domain.AgentDefini
 		agent.KnowledgeBase,
 		userConnectors,
 	)
+
+	if projectRef.ProjectID != "" {
+		effectiveRefs = exec.Service().AttachProject(uid, projectRef, effectiveRefs)
+	}
+	if run.ExecutionContext.IsEvolutionReplay() {
+		effectiveRefs = nil
+	}
 
 	// Suppress role-level generic tokens so we mint node/run/attempt-bound tokens below.
 	agent.KnowledgeBase = false
@@ -224,12 +242,12 @@ func (e *Engine) resolveNodeAssets(ctx context.Context, agent domain.AgentDefini
 		bundle.Rules = append(bundle.Rules, domain.RuleDefinition{
 			ID:          domain.SOPKnowledgeUsageRuleID,
 			Name:        "节点知识库使用规范",
-			Description: "SOP 节点执行前先核对并检索当前执行人绑定的个人知识库，引用附精准出处",
+			Description: "SOP 节点执行前先核对并检索当前可用知识库，引用附精准出处",
 			Content:     domain.SOPKnowledgeLookupInstruction + "\n" + catalog,
 			Priority:    60,
 		})
 	}
-	return bundle
+	return bundle, effectiveRefs
 }
 
 // mergeNodeAndRoleKnowledgeRefs computes the effective KnowledgeRefs for an SOP node:
