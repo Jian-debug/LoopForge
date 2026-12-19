@@ -248,19 +248,26 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 		return
 	}
 	var ownerID int64
+	var linkOnly bool
 	var err error
 	if c.Request.Method == "POST" {
 		ownerID, _, err = h.conversationScope(c, c.Param("id"), "", "", user.ID)
 	} else {
-		ownerID, _, _, err = h.conversationReadScope(c, c.Param("id"), user.ID)
+		ownerID, _, linkOnly, err = h.conversationReadScope(c, c.Param("id"), user.ID)
 	}
 	if err != nil {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
+	id := c.Param("id")
+	allowed := func() bool { return h.repo.GenerationKnowledgeAllowed(id, ownerID, user.ID, linkOnly) }
 	saved := c.Query("savedReply")
 	if c.Request.Method == "GET" && c.Query("stream") != "1" && saved != "" {
 		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, c.Param("id"), saved); found {
+			if !allowed() {
+				c.AbortWithStatus(403)
+				return
+			}
 			c.Header("Cache-Control", "no-store")
 			c.JSON(200, struct {
 				domain.AssistantGeneration
@@ -288,9 +295,13 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 		return
 	}
 	if c.Query("stream") == "1" {
-		serveAssistantGenerationStream(c, g, func() (domain.AssistantGeneration, bool) {
+		serveAssistantGenerationStream(c, g, allowed, func() (domain.AssistantGeneration, bool) {
 			return h.currentGeneration(ownerID, g.SessionID)
 		})
+		return
+	}
+	if !allowed() {
+		c.AbortWithStatus(403)
 		return
 	}
 	after := parseQueryInt64(c.Request, "after")

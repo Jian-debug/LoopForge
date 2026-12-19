@@ -183,7 +183,7 @@ func (e *Executor) ExecuteReferenceToolWithHistory(
 	}
 
 	text := strings.TrimSpace(res.Text)
-	if origin == domain.KnowledgeCallOriginCatalogProbe || !domain.IsNativeRESTConnectorType(meta.Type) {
+	if origin != domain.KnowledgeCallOriginProjectQuery && (origin == domain.KnowledgeCallOriginCatalogProbe || !domain.IsNativeRESTConnectorType(meta.Type)) {
 		text = truncateRunes(text, 32000)
 	}
 	if rule.Role == ToolRoleCatalog || domain.IsKnowledgeCatalogTool(read.Tool) || !res.Citeable {
@@ -214,7 +214,7 @@ func (e *Executor) ExecuteReferenceToolWithHistory(
 		read.Evidences = evidences
 	}
 
-	if domain.IsKnowledgeCitableStatus(read.Status) {
+	if origin != domain.KnowledgeCallOriginProjectQuery && domain.IsKnowledgeCitableStatus(read.Status) {
 		text = appendCitationSuffix(text, read, meta.Name)
 	}
 	if usage := e.svc.Usage(); usage != nil {

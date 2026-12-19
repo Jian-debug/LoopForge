@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/knowledge"
+	"github.com/gin-gonic/gin"
 )
 
 // The test double speaks the WeKnora wire format. It rejects missing keys
@@ -84,8 +85,12 @@ func TestProjectKnowledgeInheritance(t *testing.T) {
 	req := assistantRequest{ProjectID: p.ID, SessionID: saved.ID}
 	for _, uid := range []int64{801, 802, 803, 804} {
 		check(uid, "GET", path, "", 200)
-		if !strings.Contains(check(uid, "POST", path+"/query", `{"tool":"search_knowledge","arguments":{"query":"design"}}`, 200), "example project passage") {
-			t.Fatal("missing passage")
+		raw := check(uid, "POST", path+"/query", `{"tool":"search_knowledge","arguments":{"query":"design"}}`, 200)
+		var reply struct {
+			Data struct{ Results []struct{ Snippet string } }
+		}
+		if json.Unmarshal([]byte(raw), &reply) != nil || len(reply.Data.Results) != 1 || reply.Data.Results[0].Snippet != "example project passage" || strings.Contains(raw, "[[knowledge:") {
+			t.Fatalf("invalid structured query result: %s", raw)
 		}
 		check(uid, "POST", path+"/query", `{"tool":"search_knowledge","arguments":{"query":"test","knowledge_base_ids":["other"]}}`, 400)
 		check(uid, "POST", path+"/query", `{"tool":"delete"}`, 400)
@@ -192,5 +197,81 @@ func TestProjectKnowledgeInheritance(t *testing.T) {
 	}
 	if rec := doJSONAsUser(t, h, users[802], "GET", "/api/assistant/sessions/existing", ""); rec.Code == 200 {
 		t.Fatal("history exposed on disable")
+	}
+}
+
+func TestProjectKnowledgeGenerationVisibility(t *testing.T) {
+	s, _, _, _ := newKnowledgeTestServer(t)
+	p := domain.Project{ID: "protected", Name: "Project", OwnerID: 701, Members: []domain.ProjectMember{{UserID: 702, Role: "member"}}}
+	if err := s.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	pending := domain.AssistantSession{ID: "old-conversation", UserID: 701, ProjectID: p.ID, Title: "unbound"}
+	if err := s.PutAssistantSession(701, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutProjectKnowledge(domain.ProjectKnowledge{ID: "pkb-1", ProjectID: p.ID, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	gen := domain.AssistantGeneration{ID: "turn", SessionID: pending.ID, UserID: 701, ProjectID: p.ID, ActorID: 701, Status: "running", StartedAt: time.Now().UTC()}
+	if err := s.BeginAssistantGeneration(gen, pending); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := s.AssistantSessionMetadata(pending.ID)
+	if !ok || !saved.ProjectKnowledgeUsed || !saved.KnowledgeRestricted || s.GenerationKnowledgeAllowed(pending.ID, 701, 703, true) || !s.GenerationKnowledgeAllowed(pending.ID, 701, 702, false) {
+		t.Fatal("pending generation visible before project protection")
+	}
+	for _, mode := range []string{"live", "poll", "handover"} {
+		t.Run(mode, func(t *testing.T) {
+			session := domain.AssistantSession{ID: "stream-" + mode, UserID: 701, ProjectID: p.ID, Title: "stream"}
+			if err := s.PutAssistantSession(701, session); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest("GET", "/", nil)
+			g := domain.AssistantGeneration{ID: session.ID, SessionID: session.ID, UserID: 701, ProjectID: p.ID, Status: "running", Error: "public"}
+			allowed := func() bool { return s.GenerationKnowledgeAllowed(session.ID, 701, 703, true) }
+			calls := 0
+			restricted := func() domain.AssistantGeneration {
+				if err := s.ProtectProjectKnowledge(701, session.ID, p.ID); err != nil {
+					t.Fatal(err)
+				}
+				next := g
+				next.Status = "completed"
+				next.Error = "protected-response"
+				return next
+			}
+			live := &assistantLiveGeneration{changed: make(chan struct{})}
+			live.read = func() domain.AssistantGeneration {
+				calls++
+				if calls == 1 && mode == "live" {
+					live.publish()
+					return g
+				}
+				return restricted()
+			}
+			if mode != "poll" {
+				assistantLiveGenerations.Store(g.ID, live)
+				defer assistantLiveGenerations.Delete(g.ID)
+			}
+			reload := func() (domain.AssistantGeneration, bool) { return restricted(), true }
+			if mode == "live" {
+				serveAssistantGenerationStream(c, g, allowed, reload)
+			} else {
+				streamPersistedAssistantGeneration(c, g, allowed, reload)
+			}
+			if !strings.Contains(rec.Body.String(), "public") || strings.Contains(rec.Body.String(), "protected-response") {
+				t.Fatalf("stale subscription exposed data: %s", rec.Body.String())
+			}
+		})
+	}
+	p, _ = s.Project(p.ID)
+	p.Members = []domain.ProjectMember{}
+	if err := s.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if s.GenerationKnowledgeAllowed(pending.ID, 701, 702, false) {
+		t.Fatal("removed member retained stream")
 	}
 }

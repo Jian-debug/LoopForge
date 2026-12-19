@@ -188,6 +188,9 @@ assert.equal((empty.match(/<li>/g)||[]).length,3);
 assert.match(empty,/粘贴 Git HTTP\(S\) 链接或 Git SSH 地址[^]*确认分支[^]*保存即生效/);
 assert.match(empty,/添加第一个仓库/);
 
+// Project queries use structured data, independent of model citations.
+assert.equal(ctx.projectKnowledgeHits({data:{results:[{title:"Design",chunk_index:2,snippet:"Sample"}]},text:"{}\n[[knowledge:ignored]]"}),"Design · 片段 2\nSample");
+assert.equal(ctx.projectKnowledgeHits({data:{results:[]}}),"未找到匹配资料");
 // Detail panels.
 same(vm.runInContext("PROJECT_ADMIN_TABS.map(t=>t.id)",ctx),["basic","repos","members","knowledge","tapd"]);
 assert.equal(ctx.parseProjectAdminRoute("#/projects/p-a/knowledge").tab,"knowledge");

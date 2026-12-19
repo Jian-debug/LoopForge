@@ -217,6 +217,21 @@ func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, p
 				// A pending turn can carry a title read before the user renamed it.
 				next.TitleEdited = false
 				old := decodeAssistantSession(session)
+				// Commit the sharing restriction in the SAME transaction as the
+				// pending turn. No subscriber may see a running generation first.
+				if next.ProjectID != "" {
+					if old.ProjectID != "" && old.ProjectID != next.ProjectID {
+						return fmt.Errorf("会话项目已变更")
+					}
+					var count int64
+					if err := tx.Model(&domain.ProjectKnowledge{}).Where("project_id = ? AND enabled = ?", next.ProjectID, true).Count(&count).Error; err != nil {
+						return err
+					}
+					if count > 0 {
+						next.ProjectKnowledgeUsed = true
+						next.KnowledgeRestricted = true
+					}
+				}
 				if next.IssueID != old.IssueID {
 					return fmt.Errorf("关联需求已更新，请重新发送")
 				}

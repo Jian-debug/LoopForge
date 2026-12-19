@@ -123,17 +123,19 @@ var assistantPersistedPollInterval = 500 * time.Millisecond
 // reload returns the session's current persisted generation; it lets a
 // process stream a turn that another process (e.g. one draining after a
 // handover) is executing.
-func serveAssistantGenerationStream(c *gin.Context, persisted domain.AssistantGeneration, reload func() (domain.AssistantGeneration, bool)) {
+func serveAssistantGenerationStream(c *gin.Context, persisted domain.AssistantGeneration, allowed func() bool, reload func() (domain.AssistantGeneration, bool)) {
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Accel-Buffering", "no")
 	value, ok := assistantLiveGenerations.Load(persisted.ID)
 	if !ok {
 		if persisted.Status != "running" || reload == nil {
-			writeAssistantSSE(c, persisted)
+			if allowed() {
+				writeAssistantSSE(c, persisted)
+			}
 			return
 		}
-		streamPersistedAssistantGeneration(c, persisted, reload)
+		streamPersistedAssistantGeneration(c, persisted, allowed, reload)
 		return
 	}
 	live := value.(*assistantLiveGeneration)
@@ -155,6 +157,9 @@ func serveAssistantGenerationStream(c *gin.Context, persisted domain.AssistantGe
 			g.Events = assistantEventsAfter(g.Events, cursor)
 		}
 		cursor = latestAssistantEventSequence(g.Events, cursor)
+		if !allowed() {
+			return
+		}
 		writeAssistantSSE(c, g)
 		if g.Status != "running" {
 			return
@@ -170,12 +175,15 @@ func serveAssistantGenerationStream(c *gin.Context, persisted domain.AssistantGe
 	}
 }
 
-func streamPersistedAssistantGeneration(c *gin.Context, g domain.AssistantGeneration, reload func() (domain.AssistantGeneration, bool)) {
+func streamPersistedAssistantGeneration(c *gin.Context, g domain.AssistantGeneration, allowed func() bool, reload func() (domain.AssistantGeneration, bool)) {
 	cursor := 0
 	if g.Stream != nil {
 		cursor = g.Stream.Sequence
 	}
 	cursor = latestAssistantEventSequence(g.Events, cursor)
+	if !allowed() {
+		return
+	}
 	writeAssistantSSE(c, g)
 	id := g.ID
 	cancelRequested := g.CancelRequested
@@ -219,6 +227,9 @@ func streamPersistedAssistantGeneration(c *gin.Context, g domain.AssistantGenera
 		}
 		cancelRequested = g.CancelRequested
 		runtimeMode, workspaceRunID = g.RuntimeMode, g.WorkspaceRunID
+		if !allowed() {
+			return
+		}
 		writeAssistantSSE(c, g)
 		if g.Status != "running" {
 			return

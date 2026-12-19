@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"agentflow/internal/domain"
@@ -86,10 +87,14 @@ func (h *knowledgeHandlers) projectQuery(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), knowledge.CallTimeout)
 	defer cancel()
 	ctx = knowledge.WithUsageCaller(ctx, domain.KnowledgeUsageCaller{ProjectID: ref.ProjectID})
-	read, text, err := h.executor().ExecuteReferenceTool(ctx, uid, ref, body.Tool, body.Arguments, "project_query")
+	read, text, err := h.executor().ExecuteReferenceTool(ctx, uid, ref, body.Tool, body.Arguments, domain.KnowledgeCallOriginProjectQuery)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "项目资料读取失败，请检查查询范围和连接状态"})
 		return
 	}
-	c.JSON(200, gin.H{"read": read, "text": text})
+	if !json.Valid([]byte(text)) {
+		c.JSON(502, gin.H{"error": "项目资料返回格式异常"})
+		return
+	}
+	c.JSON(200, gin.H{"read": read, "data": json.RawMessage(text)})
 }

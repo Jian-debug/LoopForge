@@ -426,8 +426,11 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		v.Archived = old.Archived
 		v.Shared = old.Shared
 		// Environment preferences are changed only by the dedicated, locked setter.
-		v.ProjectKnowledgeUsed = old.ProjectKnowledgeUsed
-		v.KnowledgeRestricted = old.ProjectKnowledgeUsed || old.KnowledgeRestricted || len(old.KnowledgeRefs) > 0
+		if old.ProjectKnowledgeUsed && v.ProjectID != old.ProjectID {
+			return fmt.Errorf("禁止移动受限项目知识库会话")
+		}
+		v.ProjectKnowledgeUsed = old.ProjectKnowledgeUsed || v.ProjectKnowledgeUsed
+		v.KnowledgeRestricted = v.ProjectKnowledgeUsed || old.KnowledgeRestricted || len(old.KnowledgeRefs) > 0
 		v.KnowledgeRefs = old.KnowledgeRefs
 		v.SandboxProfileID = old.SandboxProfileID
 		v.ProjectCredentialObservations = mergeAssistantCredentialObservations(old, v)

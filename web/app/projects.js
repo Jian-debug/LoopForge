@@ -872,6 +872,10 @@ async function saveProjectAdmin(e){
   finally{if(submit)submit.disabled=false}
 }
 
+function projectKnowledgeHits(result){
+  const hits=result.data?.results||[];
+  return hits.map(hit=>`${hit.title||hit.file_name||hit.path} · 片段 ${hit.chunk_index}\n${hit.snippet}`).join('\n\n')||'未找到匹配资料';
+}
 async function loadProjectKnowledgePanel(projectId){
   const box=$('#projectAdminForm [data-project-kb]');
   if(!box||box.dataset.loaded===projectId)return;
@@ -919,8 +923,7 @@ async function loadProjectKnowledgePanel(projectId){
         const result=await api(path+(post?'/'+op:''),{method:post?'POST':'PUT',body:JSON.stringify(body),silent:true});
         if(op==='check'){status.textContent='连接成功 · '+result.name;return}
         if(op==='query'){
-          const hits=JSON.parse(result.text).results||[];
-          status.textContent=hits.map(hit=>`${hit.title||hit.file_name||hit.path} · 片段 ${hit.chunk_index}\n${hit.snippet}`).join('\n\n')||'未找到匹配资料';
+          status.textContent=projectKnowledgeHits(result);
           return;
         }
         if(!box.isConnected)return;

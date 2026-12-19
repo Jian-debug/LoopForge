@@ -278,3 +278,20 @@ func (r *AssistantRepo) ReplaceAssistantTurn(source domain.AssistantSession, ind
 		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", saved.ID, saved.UserID).Update("payload", encodeAssistantSession(saved)).Error
 	})
 }
+
+// GenerationKnowledgeAllowed checks the current visibility boundary after
+// reading a snapshot, including streams subscribed before a scope change.
+// Use one indexed lookup without materializing the transcript per event.
+func (r *AssistantRepo) GenerationKnowledgeAllowed(id string, owner, viewer int64, linkOnly bool) bool {
+	var count int64
+	q := r.DB.Table("assistant_sessions AS s").Where("s.id = ? AND s.user_id = ?", assistantRecordID(id), owner)
+	if linkOnly {
+		q = q.Where("JSON_EXTRACT(s.payload, '$.knowledgeRestricted') IS NULL AND JSON_EXTRACT(s.payload, '$.projectKnowledgeUsed') IS NULL")
+	} else {
+		q = q.Where(`(JSON_EXTRACT(s.payload, '$.projectKnowledgeUsed') IS NULL OR EXISTS (
+ SELECT 1 FROM projects p WHERE p.id = s.project_id
+ AND JSON_EXTRACT(p.payload, '$.archivedAt') IS NULL
+ AND (p.owner_user_id = ? OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?))))`, viewer, viewer)
+	}
+	return q.Count(&count).Error == nil && count == 1
+}

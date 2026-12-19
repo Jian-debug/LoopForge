@@ -117,6 +117,7 @@ const (
 )
 
 const (
+	KnowledgeCallOriginProjectQuery = "project_query"
 	KnowledgeCallOriginModelTool    = "model_tool_call"
 	KnowledgeCallOriginCatalogProbe = "catalog_probe"
 )
