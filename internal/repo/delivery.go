@@ -85,6 +85,9 @@ func (r *DeliveryRepo) EnsureMRDeliveryState(project string, iid int, url, issue
 		} else if existing.IssueID == domain.BaselinePromoteIssueID {
 			// never demote the baseline marker
 		} else if issueID != "" {
+			if strings.HasPrefix(project, domain.MRProjectCodeup) && existing.IssueID != "" {
+				return fmt.Errorf("Codeup MR 已关联其他需求")
+			}
 			existing.IssueID = issueID
 		}
 		if existing.MRURL == originalURL && existing.IssueID == originalIssueID {
@@ -194,7 +197,7 @@ func singleDeliveryMR(mrURL string) []domain.DeliveryMR {
 
 // registerDeliveryMR links the MR to the issue for polling and returns its
 // classified state. A live Gongfeng lookup result is stored first.
-func (r *DeliveryRepo) registerDeliveryMR(issueID string, mr domain.DeliveryMR, at time.Time) string {
+func (r *DeliveryRepo) registerDeliveryMR(issueID string, mr domain.DeliveryMR, at time.Time) (string, error) {
 	project, iid := mr.Project, mr.IID
 	if project == "" || iid <= 0 {
 		if p, n, _, ok := domain.ParseDeliveryMRURL(mr.URL); ok {
@@ -202,13 +205,21 @@ func (r *DeliveryRepo) registerDeliveryMR(issueID string, mr domain.DeliveryMR, 
 		}
 	}
 	if project == "" || iid <= 0 {
-		return "unknown"
+		return "unknown", nil
 	}
-	_ = r.EnsureMRDeliveryState(project, iid, mr.URL, issueID)
+	err := r.EnsureMRDeliveryState(project, iid, mr.URL, issueID)
+	if strings.HasPrefix(project, domain.MRProjectCodeup) {
+		if err != nil {
+			return "", err
+		}
+		if err := r.SetMRDeliveryRegisteredBy(project, iid, mr.RegisteredBy); err != nil {
+			return "", err
+		}
+	}
 	if st := strings.TrimSpace(mr.GongfengState); st != "" {
 		_ = r.recordMRState(project, iid, st, mr.TargetBranch, time.Time{}, at)
 	}
-	return r.lookupMRDeliveryState(mr.URL)
+	return r.lookupMRDeliveryState(mr.URL), nil
 }
 
 func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryMR, deliveredAt time.Time, fromSOP bool) error {
@@ -226,11 +237,14 @@ func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryM
 	if issueDeliverySkipped(issue, mrs, deliveredAt, fromSOP) {
 		return nil
 	}
-	issue.DeliveryState = "merged"
 	if len(mrs) > 0 && (fromSOP || len(issue.DeliveryMRList()) == 0) {
 		list := make([]domain.DeliveryMR, 0, len(mrs))
 		for _, mr := range mrs {
-			mr.State = r.registerDeliveryMR(issue.ID, mr, deliveredAt)
+			state, err := r.registerDeliveryMR(issue.ID, mr, deliveredAt)
+			if err != nil {
+				return err
+			}
+			mr.State = state
 			list = append(list, mr)
 		}
 		issue.SetDeliveryMRs(list)
@@ -246,6 +260,19 @@ func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryM
 			issue.SetDeliveryMRs(list)
 		}
 	}
+	// A Codeup delivery stays in review until its MRs actually reach the configured mainline.
+	for _, mr := range issue.DeliveryMRList() {
+		if strings.HasPrefix(mr.Project, domain.MRProjectCodeup) && issue.DeliveryMRState != "merged" {
+			if fromSOP {
+				issue.DeliveryState = ""
+			}
+			if !issue.DeliveryLocked() {
+				issue.Status = "in_review"
+			}
+			return r.issues.PutIssue(issue)
+		}
+	}
+	issue.DeliveryState = "merged"
 	issue.DeliveryUpdatedAt = deliveredAt.UTC()
 	if issue.Status != "closed" {
 		issue.Status = "done"
@@ -354,7 +381,11 @@ func (r *DeliveryRepo) ReconcileUnlinkedDeliveryMRs() error {
 			continue
 		}
 		for idx := range recovered {
-			recovered[idx].State = r.registerDeliveryMR(issue.ID, recovered[idx], now)
+			state, err := r.registerDeliveryMR(issue.ID, recovered[idx], now)
+			if err != nil {
+				return err
+			}
+			recovered[idx].State = state
 		}
 		issue.SetDeliveryMRs(recovered)
 		if err := r.issues.PutIssue(issue); err != nil {
@@ -628,7 +659,7 @@ func (r *DeliveryRepo) branchContextForMRProject(project string) (defaultBranch,
 		return "", integrate
 	}
 	for _, repo := range r.catalog.Repositories() {
-		if strings.EqualFold(strings.TrimSpace(repo.GongfengProjectID), project) {
+		if strings.EqualFold(repo.DeliveryProject(), project) {
 			return strings.TrimSpace(repo.DefaultBranch), strings.TrimSpace(repo.IntegrateBranch)
 		}
 	}
@@ -709,7 +740,7 @@ func (r *DeliveryRepo) MRDeliveryStatesMap(keys []domain.MRDeliveryKey) map[doma
 func (r *DeliveryRepo) MRDeliveryStatesNeedingRefresh(staleBefore time.Time) ([]domain.MRDeliveryState, error) {
 	var rows []mrDeliveryStateRow
 	if err := r.DB.
-		Where("(state NOT IN ('merged', 'closed') OR (state='merged' AND (target_branch='' OR merged_at IS NULL))) AND (checked_at IS NULL OR checked_at < ?)", staleBefore.UTC()).
+		Where("(state NOT IN ('merged', 'closed') OR (state='merged' AND (target_branch='' OR (merged_at IS NULL AND mr_project NOT LIKE 'codeup:%')))) AND (checked_at IS NULL OR checked_at < ?)", staleBefore.UTC()).
 		Order("checked_at IS NULL DESC, checked_at ASC").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -1366,7 +1397,7 @@ func (r *DeliveryRepo) applyMRDeliveryStates(items []domain.AnalyticsDelivery, m
 	classify := func(st domain.MRDeliveryState) string {
 		def, integ := "", domain.DefaultIntegrateBranch
 		for _, repository := range repositories {
-			if strings.EqualFold(strings.TrimSpace(repository.GongfengProjectID), strings.TrimSpace(st.MRProject)) {
+			if strings.EqualFold(repository.DeliveryProject(), strings.TrimSpace(st.MRProject)) {
 				def, integ = strings.TrimSpace(repository.DefaultBranch), strings.TrimSpace(repository.IntegrateBranch)
 				break
 			}

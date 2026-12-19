@@ -46,6 +46,7 @@ const (
 )
 
 type deliveredMR struct {
+	SourceBranch string
 	Repository   string
 	URL          string
 	TargetBranch string

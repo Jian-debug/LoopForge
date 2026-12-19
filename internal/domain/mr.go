@@ -42,11 +42,15 @@ func externalMRHostScope(host string) (string, bool) {
 	return host, host != "github.com" && externalMRHost.MatchString(host)
 }
 
-// ExternalMRProject splits a ghe: or gitlab: MR project key into its
+// ExternalMRProject splits a GHE, GitLab or Codeup project key into its
 // platform, host and repository path.
 func ExternalMRProject(project string) (platform, host, path string, ok bool) {
 	rest := ""
 	switch {
+	case strings.HasPrefix(project, MRProjectCodeup):
+		path = strings.TrimPrefix(project, MRProjectCodeup)
+		clean, valid := CodeupPath(path)
+		return GitPlatformCodeup, CodeupHost, path, valid && clean == path
 	case strings.HasPrefix(project, MRProjectGHE):
 		platform, rest = GitPlatformGitHub, strings.TrimPrefix(project, MRProjectGHE)
 	case strings.HasPrefix(project, MRProjectGitLab):
@@ -74,7 +78,7 @@ func ExternalMRProject(project string) (platform, host, path string, ok bool) {
 // ParseDeliveryMRURL reads one stored PR/MR link: a github.com PR or managed
 // Gongfeng MR as ParseGongfengMR does, a GitHub Enterprise PR
 // (https://host/owner/repo/pull/N) or a GitLab MR
-// (https://host/group/repo/-/merge_requests/N). Unlike ParseGongfengMRs it
+// (https://host/group/repo/-/merge_requests/N), or a Codeup /change/N link. Unlike ParseGongfengMRs it
 // does not search free text, so a link merely quoted in an artifact never
 // names an MR on another host.
 func ParseDeliveryMRURL(text string) (project string, iid int, url string, ok bool) {
@@ -89,7 +93,16 @@ func ParseDeliveryMRURL(text string) (project string, iid int, url string, ok bo
 	if !validHost {
 		return "", 0, "", false
 	}
-	if match := externalPRPath.FindStringSubmatch(u.Path); match != nil {
+	if host == CodeupHost {
+		match := codeupChange.FindStringSubmatch(u.Path)
+		if match == nil {
+			return "", 0, "", false
+		}
+		project = MRProjectCodeup + match[1]
+		if iid, err = strconv.Atoi(match[2]); err != nil {
+			return "", 0, "", false
+		}
+	} else if match := externalPRPath.FindStringSubmatch(u.Path); match != nil {
 		project = MRProjectGHE + host + "/" + match[1]
 		iid, _ = strconv.Atoi(match[2])
 	} else if match := externalMRPath.FindStringSubmatch(u.Path); match != nil {

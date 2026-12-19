@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/codeup"
 	"agentflow/internal/domain"
 )
 
@@ -189,6 +191,38 @@ func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR
 	src, target := strings.TrimSpace(q.SourceBranch), strings.TrimSpace(q.TargetBranch)
 	if project == "" || src == "" || target == "" {
 		return nil, nil
+	}
+	if path, ok := strings.CutPrefix(project, domain.MRProjectCodeup); ok {
+		store, ok := s.projectAuth.(interface {
+			GitHTTPCredentialStore
+			MRDeliveryStore
+		})
+		if !ok || q.ResponsibleUserID <= 0 {
+			return nil, errors.New("Codeup 缺少本轮责任人或凭据存储")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cred, ok := store.GitHTTPCredentialForHost(ctx, q.ResponsibleUserID, domain.CodeupHost)
+		if !ok {
+			return nil, errors.New("责任人未配置 Codeup 令牌")
+		}
+		client, err := codeup.New(codeupHTTPClient(store.PlatformGitHTTPSAddresses), cred, path)
+		if err != nil {
+			return nil, err
+		}
+		id, err := client.RepositoryID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		mr, found, err := client.FindOpen(ctx, id, src, target)
+		if err != nil || !found {
+			return nil, err
+		}
+		mr.HeadSHA, err = client.ReviewHead(ctx, mr.IID)
+		if err != nil {
+			return nil, err
+		}
+		return []domain.DeliveryMR{mr}, nil
 	}
 	if strings.HasPrefix(project, "github:") {
 		g, identity, err := s.githubClientForRun(project, q.ProjectID, q.GitToken)

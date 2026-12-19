@@ -84,6 +84,34 @@ func TestVerifyRunMRsRequiresAnMRCarryingThePushedTip(t *testing.T) {
 	}
 }
 
+func TestCodeupRunGateAndRegistration(t *testing.T) {
+	const project = domain.MRProjectCodeup + "org/team/repo"
+	run := domain.Run{ID: "r", ExecutionContext: domain.TelemetryContext{ProjectID: "p", ResponsibleUserID: 7}, Repositories: []domain.RepositoryContext{
+		{RepositoryID: "one", Provider: "https", CloneURL: "https://codeup.aliyun.com/org/team/repo.git", WorkBranch: "work", BaseBranch: "release", DefaultBranch: "main"},
+	}}
+	head := "old"
+	e := &Engine{FindBranchMRsInto: func(q domain.BranchMRQuery) ([]domain.DeliveryMR, error) {
+		if q.RemoteProject != project || q.ResponsibleUserID != 7 || q.SourceBranch != "work" || q.TargetBranch != "release" {
+			t.Fatalf("wrong lookup: %+v", q)
+		}
+		return []domain.DeliveryMR{{Project: project, IID: 2, State: "opened", HeadSHA: head}}, nil
+	}}
+	pending := func(domain.RepositoryContext) (pushedWork, error) { return pushedWork{Tip: "new", Ahead: 1}, nil }
+	if err := e.verifyRunMRs(run, "", pending); err == nil {
+		t.Fatal("accepted stale Codeup review")
+	}
+	head = "new"
+	if err := e.verifyRunMRs(run, "", pending); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.deliveryMRsFromRun(run); len(got) != 1 || got[0].RegisteredBy != 7 || got[0].URL != "https://codeup.aliyun.com/org/team/repo/change/2" {
+		t.Fatal(got)
+	}
+	if !strings.Contains(sshDeliveryHint(run), "agentflow-helper codeup-mr org/team/repo work release") {
+		t.Fatal("missing MR helper")
+	}
+}
+
 func TestMRGateRejectsAnEarlierMergedMROnAReusedWorkBranch(t *testing.T) {
 	t.Parallel()
 	git := func(dir string, args ...string) string {

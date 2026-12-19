@@ -66,7 +66,7 @@ func readGitHTTPSHost(c *gin.Context) (repo.PlatformGitHTTPSHost, bool) {
 		return entry, false
 	}
 	platform, ok := domain.NormalizeGitPlatform(entry.Platform)
-	if !ok {
+	if !ok || (platform == domain.GitPlatformCodeup && host != domain.CodeupHost) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择 Git 托管平台"})
 		return entry, false
 	}

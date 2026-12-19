@@ -16,10 +16,12 @@ type DeliveryMR struct {
 	URL          string `json:"url"`
 	// State is the classified delivery state (merged, integrated, opened, closed, unknown).
 	State        string `json:"state,omitempty"`
+	SourceBranch string `json:"sourceBranch,omitempty"`
 	TargetBranch string `json:"targetBranch,omitempty"`
 	// GongfengState is the raw Gongfeng state from a live lookup; empty when
 	// the MR was only recovered from artifact text.
 	GongfengState string `json:"-"`
+	RegisteredBy  int64  `json:"-"`
 	// HeadSHA is the source commit a live lookup reports; empty when the host
 	// response carries none.
 	HeadSHA string `json:"-"`
@@ -49,6 +51,9 @@ func GongfengMRURL(project string, iid int) string {
 		return fmt.Sprintf("https://github.com/%s/pull/%d", strings.TrimPrefix(project, "github:"), iid)
 	}
 	if platform, host, path, ok := ExternalMRProject(project); ok {
+		if platform == GitPlatformCodeup {
+			return fmt.Sprintf("https://%s/%s/change/%d", host, path, iid)
+		}
 		if platform == GitPlatformGitHub {
 			return fmt.Sprintf("https://%s/%s/pull/%d", host, path, iid)
 		}
@@ -198,7 +203,8 @@ func ResolveRunDeliveryMRs(run Run, byBranch func(RepositoryContext) (DeliveryMR
 	candidates := runArtifactMRCandidates(run)
 	repos := []RepositoryContext{}
 	for _, rc := range run.RepositoryContexts() {
-		if strings.TrimSpace(rc.GongfengProjectID) != "" && !rc.AlignOnly {
+		project := rc.DeliveryProject()
+		if project != "" && !rc.AlignOnly && !(rc.ReadOnly && strings.HasPrefix(project, MRProjectCodeup)) {
 			repos = append(repos, rc)
 		}
 	}
@@ -220,7 +226,7 @@ func ResolveRunDeliveryMRs(run Run, byBranch func(RepositoryContext) (DeliveryMR
 		}
 		for _, obs := range run.Telemetry {
 			if url, ok := obs.Attributes["url"].(string); ok {
-				if project, iid, parsed, ok := ParseDeliveryMRURL(url); ok {
+				if project, iid, parsed, ok := ParseDeliveryMRURL(url); ok && !strings.HasPrefix(project, MRProjectCodeup) {
 					add(DeliveryMR{Project: project, IID: iid, URL: parsed})
 				}
 			}
@@ -229,11 +235,14 @@ func ResolveRunDeliveryMRs(run Run, byBranch func(RepositoryContext) (DeliveryMR
 	}
 	out := []DeliveryMR{}
 	for _, rc := range repos {
-		project := strings.TrimSpace(rc.GongfengProjectID)
+		project := rc.DeliveryProject()
 		var picked DeliveryMR
 		found := false
 		if byBranch != nil && strings.TrimSpace(rc.WorkBranch) != "" {
 			picked, found = byBranch(rc)
+		}
+		if !found && strings.HasPrefix(project, MRProjectCodeup) {
+			picked, found = codeupRunMR(run, project)
 		}
 		if !found {
 			for _, c := range candidates {
@@ -251,6 +260,9 @@ func ResolveRunDeliveryMRs(run Run, byBranch func(RepositoryContext) (DeliveryMR
 		}
 		if picked.URL == "" {
 			picked.URL = GongfengMRURL(picked.Project, picked.IID)
+		}
+		if strings.HasPrefix(project, MRProjectCodeup) {
+			picked.RegisteredBy = run.ExecutionContext.ResponsibleUserID
 		}
 		picked.RepositoryID = rc.RepositoryID
 		picked.Repository = rc.Name
