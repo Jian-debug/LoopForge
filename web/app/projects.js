@@ -242,7 +242,7 @@ function repoCardHTML(r,isDefault){
   return `<article class="pa-rc" data-repo-card="${escapeHTML(r.id)}">
     <div class="pa-rc-top"><span class="pa-rc-ic">${paIcon('repo',15)}</span><div class="pa-rc-m"><h4 title="${escapeHTML(name)}" data-i18n-skip>${escapeHTML(name)}</h4><code title="${escapeHTML(repoDisplayPath(info,path))}" data-i18n-skip>${escapeHTML(repoDisplayPath(info,path))}</code></div><div class="pa-rc-acts"><button type="button" class="pa-icon-btn" data-repo-edit="${escapeHTML(r.id)}" title="${escapeHTML(lfT('编辑','Edit'))}" data-i18n-skip-attrs="aria-label" aria-label="${escapeHTML(lfT(`编辑仓库 ${name}`,`Edit repository ${name}`))}">${paIcon('edit')}</button><button type="button" class="pa-icon-btn danger" data-repo-delete="${escapeHTML(r.id)}" title="${escapeHTML(lfT('删除','Delete'))}" data-i18n-skip-attrs="aria-label" aria-label="${escapeHTML(lfT(`删除仓库 ${name}`,`Delete repository ${name}`))}">${paIcon('trash')}</button></div></div>
     <div class="pa-tags"><span class="pa-tag" title="主分支">${paIcon('branch',11)}<span data-i18n-skip>${escapeHTML(r.defaultBranch||'main')}</span></span>${r.integrateBranch?`<span class="pa-tag" title="集成分支">${paIcon('merge',11)}<span data-i18n-skip>${escapeHTML(r.integrateBranch)}</span></span>`:`<span class="pa-tag muted" data-i18n-skip>${lfT('未配置集成分支','No integration branch')}</span>`}${isDefault?'<span class="pa-tag def">默认</span>':''}</div>
-    <div class="pa-rc-foot"><small>${updated?`更新于 ${relativeTime(updated)}`:'&nbsp;'}</small>${web?`<a class="pa-link outline" href="${escapeHTML(web)}" target="_blank" rel="noopener noreferrer">${repoProviderLabel(info)} ${paIcon('ext',11)}</a>`:''}</div>
+    <div class="pa-rc-foot">${info?.project?.startsWith('codeup.aliyun.com/')?`<button type="button" class="pa-link" data-codeup-token>${lfT('检查 Codeup 凭据','Check Codeup access')}</button>`:`<small>${updated?`更新于 ${relativeTime(updated)}`:'&nbsp;'}</small>`}${web?`<a class="pa-link outline" href="${escapeHTML(web)}" target="_blank" rel="noopener noreferrer">${repoProviderLabel(info)} ${paIcon('ext',11)}</a>`:''}</div>
   </article>`;
 }
 function projectRepoListHTML(repos,defaultId){
@@ -430,6 +430,7 @@ function bindProjectAdminForm(form){
     if(t.closest('[data-pa-ident-collapse]')){state.projectIdentCustom=false;syncProjectIdentity();return}
     if(t.closest('[data-pa-discard]')){discardProjectAdminDraft();return}
     if(t.closest('[data-repo-add]')){if(typeof openRepoDrawer==='function')openRepoDrawer('');return}
+    if(t.closest('[data-codeup-token]')){openGitHTTPCredentials({platform:'codeup',add:true});return}
     const edit=t.closest('[data-repo-edit]');if(edit){if(typeof openRepoDrawer==='function')openRepoDrawer(edit.dataset.repoEdit);return}
     const del=t.closest('[data-repo-delete]');if(del){deleteProjectRepository(del.dataset.repoDelete);return}
     const pdel=t.closest('[data-project-delete]');if(pdel){deleteProjectAdmin(pdel.dataset.projectDelete);return}

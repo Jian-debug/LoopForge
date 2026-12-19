@@ -258,7 +258,6 @@ func main() {
 		if cfg.AutoSyncEnabled {
 			syncSvc.StartAutoSync(s)
 		}
-		syncSvc.StartMRStateSync(s)
 		notifications := notification.New(s)
 		opts := httpapi.BackgroundOptions{}
 		if inherited {
@@ -266,6 +265,7 @@ func main() {
 			opts.RecoveryGate = predecessorExited()
 		}
 		handler, bg := httpapi.NewWithNotificationsAndBackground(claimCtx, s, e, syncSvc, *basicUser, *basicPass, notifications, opts)
+		syncSvc.StartMRStateSync(s, e.RetryCodeupDeliveries)
 		background = bg
 		defer background.Stop()
 		notifications.Start(claimCtx)

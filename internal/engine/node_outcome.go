@@ -448,6 +448,9 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 		// A child LOOP shares the parent's issue; only the top-level run delivers it.
 		// Evolution replays never deliver.
 		if finalStatus == "succeeded" && r.ExecutionContext.IssueID != "" && r.ExecutionContext.ParentRunID == "" && !r.ExecutionContext.IsEvolutionReplay() {
+			if r.RequiresCodeupVerification() {
+				e.event(r, "", "codeup.delivery.pending", "等待核验 Codeup 交付")
+			}
 			snapshot := *r
 			delivered, deliveredAt = &snapshot, time.Now().UTC()
 		}
@@ -456,7 +459,7 @@ func (e *Engine) finishAtReason(id string, generation int, status, msg string, r
 	}
 	// Resolving MRs calls Gongfeng, so it runs outside the run state lock.
 	if delivered != nil {
-		_ = e.repo.MarkIssueDeliveredFromSOPMRs(delivered.ExecutionContext.IssueID, e.deliveryMRsFromRun(*delivered), deliveredAt)
+		e.registerRunDelivery(*delivered, deliveredAt)
 	}
 	// Failed runs can be retried in the same workspace. Successful and
 	// cancelled runs release their workspace immediately to keep control-plane

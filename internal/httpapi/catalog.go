@@ -172,6 +172,14 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "仓库网页地址必须是无凭据的 HTTP(S) 地址"})
 			return
 		}
+		if remote.Host == domain.CodeupHost {
+			path, ok := domain.CodeupRepositoryPath(remote.URL)
+			if !ok {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "请使用 Codeup Git SSH 仓库地址"})
+				return
+			}
+			v.WebURL = "https://" + domain.CodeupHost + "/" + path
+		}
 		v.Provider, v.CloneURL, v.GongfengProjectID = domain.RepositoryProviderSSH, remote.URL, ""
 		if v.Name == "" {
 			v.Name = strings.TrimSuffix(remote.Path[strings.LastIndex(remote.Path, "/")+1:], ".git")
@@ -215,7 +223,7 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			return
 		}
 		v.Provider, v.CloneURL, v.GongfengProjectID = endpoint.Scheme, remote, ""
-		if v.WebURL == "" {
+		if _, codeup := domain.CodeupRepositoryPath(remote); codeup || v.WebURL == "" {
 			v.WebURL = strings.TrimSuffix(remote, ".git")
 		}
 		if v.Name == "" {

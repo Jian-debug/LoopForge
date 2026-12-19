@@ -94,3 +94,103 @@ func TestMarkIssueDeliveredPollKeepsOwnMRAgainstLeftover(t *testing.T) {
 		t.Fatalf("leftover MR leaked into delivery MRs: %+v", got.DeliveryMRList())
 	}
 }
+
+func TestCodeupConcurrentRegistrationHasOneOwner(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	const project = domain.MRProjectCodeup + "org/team/repo"
+	start := make(chan struct{})
+	results := make(chan string, 2)
+	for _, id := range []string{"one", "two"} {
+		go func(id string) {
+			<-start
+			if err := s.EnsureMRDeliveryState(project, 17, domain.GongfengMRURL(project, 17), id); err != nil {
+				results <- ""
+				return
+			}
+			results <- id
+		}(id)
+	}
+	close(start)
+	owner := <-results + <-results
+	key := domain.MRDeliveryKey{Project: project, IID: 17}
+	if (owner != "one" && owner != "two") || s.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})[key].IssueID != owner {
+		t.Fatalf("expected a single successful claim, got %q", owner)
+	}
+}
+
+func TestCodeupRegistrationPreservesPolledMerge(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	const project = domain.MRProjectCodeup + "org/team/repo"
+	mr := domain.DeliveryMR{Project: project, IID: 18, URL: domain.GongfengMRURL(project, 18), TargetBranch: "release", GongfengState: "opened"}
+	at := time.Now().UTC().Truncate(time.Second)
+	if err := s.EnsureMRDeliveryState(project, 18, mr.URL, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateMRDeliveryState(project, 18, "merged", "release", at, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.registerDeliveryMR("one", mr, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	key := domain.MRDeliveryKey{Project: project, IID: 18}
+	row := s.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})[key]
+	if row.State != "merged" || !row.MergedAt.Equal(at) {
+		t.Fatal(row)
+	}
+}
+
+func TestCodeupDeliveryRejectsSupersededTaskAtWrite(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	issue := domain.Issue{ID: "issue", ProjectID: "p", LatestTaskID: "old", Status: "in_progress"}
+	run := domain.Run{ID: "before", CreatedAt: time.Now(), ExecutionContext: domain.TelemetryContext{IssueID: issue.ID}}
+	if err := s.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	for id, runID := range map[string]string{"old": "before", "new": "after"} {
+		if err := s.PutTask(domain.Task{ID: id, IssueID: issue.ID, RunID: runID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !s.CodeupDeliveryCurrent(run) {
+		t.Fatal("expected old task to be current")
+	}
+	// A new dispatch wins while Codeup is being queried.
+	if _, err := s.PatchIssue(issue.ID, func(i *domain.Issue) error { i.LatestTaskID = "new"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	project := domain.MRProjectCodeup + "org/group/repo"
+	mr := domain.DeliveryMR{Project: project, IID: 4, URL: domain.GongfengMRURL(project, 4), GongfengState: "opened"}
+	if applied, err := s.RegisterCodeupDelivery(run, []domain.DeliveryMR{mr}, time.Now()); err != nil || applied {
+		t.Fatal(applied, err)
+	}
+	got, _ := s.Issue(issue.ID)
+	if got.LatestTaskID != "new" || got.Status != "in_progress" || len(got.DeliveryMRList()) != 0 {
+		t.Fatal(got)
+	}
+	if _, ok := s.mrDeliveryState(project, 4); ok {
+		t.Fatal("stale task claimed an MR")
+	}
+	if _, err := s.PatchIssue(issue.ID, func(i *domain.Issue) error {
+		i.LatestTaskID = "old"
+		i.DeliveryState = "reopened"
+		i.DeliveryUpdatedAt = run.CreatedAt.Add(time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := s.RegisterCodeupDelivery(run, []domain.DeliveryMR{mr}, time.Now()); err != nil || applied {
+		t.Fatal("overwrote later human reopen", applied, err)
+	}
+}

@@ -160,6 +160,9 @@ const RunOutputPreviewChars = 2500
 const RunFailureTailChars = 600
 
 type NodeRun struct {
+	// Only the engine's MR gate writes these identities, never the repository scripts.
+	VerifiedCodeupMRs []CodeupGateProof `json:"verifiedCodeupMRs,omitempty"`
+
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`

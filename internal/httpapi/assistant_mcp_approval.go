@@ -14,6 +14,13 @@ import (
 var errMCPApprovalExpired = errors.New("本次外部 MCP 调用已结束，审批已失效，操作未执行")
 
 func (h *agentToolGateway) waitForMCPWriteApproval(ctx context.Context, session *AgentToolSession, name string, call assistantMCPCall) error {
+	if _, ok := h.lookupServer(session, call.Server); !ok {
+		return errors.New("当前会话没有可调用的外部 MCP 服务")
+	}
+	return h.waitForExternalWriteApproval(ctx, session, name, call)
+}
+
+func (h *agentToolGateway) waitForExternalWriteApproval(ctx context.Context, session *AgentToolSession, name string, call assistantMCPCall) error {
 	if ctx.Value(legacyRunnerToolRequestKey{}) != nil {
 		return errors.New("请先升级执行机器的 Runner，再使用外部 MCP 人工审批")
 	}
@@ -23,9 +30,6 @@ func (h *agentToolGateway) waitForMCPWriteApproval(ctx context.Context, session 
 	generation := assistantControlScopeFrom(session.ctx).GenerationID
 	if generation == "" || !session.nativeToolPhaseActive(ctx) {
 		return errMCPApprovalExpired
-	}
-	if _, ok := h.lookupServer(session, call.Server); !ok {
-		return errors.New("当前会话没有可调用的外部 MCP 服务")
 	}
 
 	// Only this waiting request can execute the call. Every transport retry
