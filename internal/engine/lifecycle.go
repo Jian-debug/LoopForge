@@ -225,34 +225,27 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) ([]domain.DeliveryMR, bool) 
 	return mrs, verified
 }
 
-func (e *Engine) registerRunDelivery(run domain.Run, at time.Time, retry bool) {
+func (e *Engine) registerRunDelivery(run domain.Run, at time.Time) {
 	mrs, verified := e.deliveryMRsFromRun(run)
 	if !verified {
 		log.Printf("run %s awaiting Codeup delivery verification", run.ID)
 		return
 	}
-	if retry && !e.currentCodeupDelivery(run) {
+	if run.RequiresCodeupVerification() {
+		registered, err := e.repo.RegisterCodeupDelivery(run, mrs, at)
+		if err != nil {
+			log.Printf("register Codeup delivery for run %s: %v", run.ID, err)
+		}
+		if registered {
+			e.updateRun(run.ID, func(r *domain.Run) {
+				e.event(r, "", "codeup.delivery.registered", "Codeup 交付核验完成")
+			})
+		}
 		return
 	}
 	if err := e.repo.MarkIssueDeliveredFromSOPMRs(run.ExecutionContext.IssueID, mrs, at); err != nil {
 		log.Printf("register delivery for run %s: %v", run.ID, err)
-		return
 	}
-	if run.RequiresCodeupVerification() {
-		e.updateRun(run.ID, func(r *domain.Run) {
-			e.event(r, "", "codeup.delivery.registered", "Codeup 交付核验完成")
-		})
-	}
-}
-
-// Recheck after host I/O as well: an old run must not replace newer work or a human decision.
-func (e *Engine) currentCodeupDelivery(run domain.Run) bool {
-	issue, ok := e.repo.Issue(run.ExecutionContext.IssueID)
-	if !ok || issue.DeliveryLocked() || issue.DeliveryState == "reopened" || issue.Completed() || issue.Status == "cancelled" {
-		return false
-	}
-	task, ok := e.repo.Task(issue.LatestTaskID)
-	return ok && task.RunID == run.ID && task.IssueID == issue.ID
 }
 
 func (e *Engine) RetryCodeupDeliveries() {
@@ -263,8 +256,8 @@ func (e *Engine) RetryCodeupDeliveries() {
 	}
 	for _, id := range ids {
 		run, ok := e.repo.RunState(id)
-		if ok && run.Status == "succeeded" && run.RequiresCodeupVerification() && e.currentCodeupDelivery(run) {
-			e.registerRunDelivery(run, time.Now().UTC(), true)
+		if ok && run.Status == "succeeded" && run.RequiresCodeupVerification() && e.repo.CodeupDeliveryCurrent(run) {
+			e.registerRunDelivery(run, time.Now().UTC())
 		}
 	}
 }

@@ -185,6 +185,50 @@ func (r *DeliveryRepo) MarkIssueDelivered(issueID, mrURL string, deliveredAt tim
 	return r.markIssueDelivered(issueID, singleDeliveryMR(mrURL), deliveredAt, false)
 }
 
+// CodeupDeliveryCurrent is a cheap preflight before retrying remote queries.
+// A reopen preceding this run permits a fresh delivery. A later one wins.
+func (r *DeliveryRepo) CodeupDeliveryCurrent(run domain.Run) bool {
+	issue, ok := r.issues.Issue(run.ExecutionContext.IssueID)
+	if !ok || issue.DeliveryLocked() || issue.Completed() || issue.Status == "cancelled" ||
+		(issue.DeliveryState == "reopened" && !run.CreatedAt.After(issue.DeliveryUpdatedAt)) {
+		return false
+	}
+	task, ok := r.tasks.Task(issue.LatestTaskID)
+	return ok && task.RunID == run.ID && task.IssueID == issue.ID
+}
+
+// RegisterCodeupDelivery serializes the final task check with dispatch and
+// rolls back the entire MR batch if one of its claims fails.
+func (r *DeliveryRepo) RegisterCodeupDelivery(run domain.Run, mrs []domain.DeliveryMR, at time.Time) (bool, error) {
+	r.issues.mu.Lock()
+	defer r.issues.mu.Unlock()
+	registered := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row issueRow
+		if err := r.locking(tx).Where("id = ?", run.ExecutionContext.IssueID).Take(&row).Error; err != nil {
+			return err
+		}
+		var issue domain.Issue
+		if err := jsonUnmarshal(row.Payload, &issue); err != nil {
+			return err
+		}
+		var task taskRow
+		if err := r.locking(tx).Where("id = ?", issue.LatestTaskID).Take(&task).Error; err != nil {
+			return err
+		}
+		store := newStore(tx)
+		if !store.CodeupDeliveryCurrent(run) {
+			return nil
+		}
+		if err := store.MarkIssueDeliveredFromSOPMRs(issue.ID, mrs, at); err != nil {
+			return err
+		}
+		registered = true
+		return nil
+	})
+	return registered && err == nil, err
+}
+
 // MarkIssueDeliveredFromSOP locks a work item after a new LOOP run succeeds.
 // Unlike MarkIssueDelivered, it may lock a human-reopened item again.
 func (r *DeliveryRepo) MarkIssueDeliveredFromSOP(issueID, mrURL string, deliveredAt time.Time) error {
@@ -279,7 +323,16 @@ func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryM
 	for _, mr := range issue.DeliveryMRList() {
 		if strings.HasPrefix(mr.Project, domain.MRProjectCodeup) && issue.DeliveryMRState != "merged" {
 			if fromSOP {
-				issue.DeliveryState = ""
+				// A new delivery explicitly supersedes a prior reopen. Ordinary
+				// PutIssue preserves the old marker when the field is empty.
+				issue.Status = "in_review"
+				next, err := r.issues.prepareIssueForSave(issue, false, true)
+				if err != nil {
+					return err
+				}
+				next.DeliveryState = ""
+				next.DeliveryUpdatedAt = deliveredAt.UTC()
+				return r.issues.writeIssue(next)
 			}
 			if !issue.DeliveryLocked() {
 				issue.Status = "in_review"

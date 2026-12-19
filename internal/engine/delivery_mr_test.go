@@ -43,10 +43,21 @@ func TestCodeupDeliveryRetryAfterTransientFailure(t *testing.T) {
 	if err := s.PutIssue(issue); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutTask(domain.Task{ID: "t", IssueID: issue.ID, RunID: "run", Status: "completed"}); err != nil {
+	if err := s.MarkIssueDeliveredFromSOP(issue.ID, "", time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	run := domain.Run{ID: "run", Status: "succeeded", ExecutionContext: domain.TelemetryContext{IssueID: issue.ID, ResponsibleUserID: 7},
+	reopened, err := s.ReopenDeliveredIssue(issue.ID)
+	if err != nil || reopened.DeliveryState != "reopened" {
+		t.Fatal(reopened.DeliveryState, err)
+	}
+	reopened.LatestTaskID = "next"
+	if err := s.PutIssue(reopened); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTask(domain.Task{ID: "next", IssueID: issue.ID, RunID: "run", Status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run", CreatedAt: reopened.DeliveryUpdatedAt.Add(time.Second), Status: "succeeded", ExecutionContext: domain.TelemetryContext{IssueID: issue.ID, ResponsibleUserID: 7},
 		Events: []domain.RunEvent{{ID: "ev", RunID: "run", Type: "codeup.delivery.pending", Timestamp: time.Now().Add(-time.Hour)}}}
 	for _, id := range issue.RepositoryIDs {
 		run.Repositories = append(run.Repositories, domain.RepositoryContext{RepositoryID: id, CloneURL: "https://codeup.aliyun.com/org/team/" + id + ".git", WorkBranch: "feature", BaseBranch: "release"})
@@ -62,13 +73,13 @@ func TestCodeupDeliveryRetryAfterTransientFailure(t *testing.T) {
 		}
 		return []domain.DeliveryMR{{Project: q.RemoteProject, IID: 1, GongfengState: "opened", SourceBranch: "feature", TargetBranch: "release", HeadSHA: "tip"}}, nil
 	}
-	e.registerRunDelivery(run, time.Now(), false)
+	e.registerRunDelivery(run, time.Now())
 	if got, _ := s.Issue(issue.ID); len(got.DeliveryMRList()) != 0 || got.DeliveryLocked() {
 		t.Fatal("partial delivery")
 	}
 	unavailable = false
 	e.RetryCodeupDeliveries()
-	if got, _ := s.Issue(issue.ID); len(got.DeliveryMRList()) != 2 || got.Status != "in_review" {
+	if got, _ := s.Issue(issue.ID); len(got.DeliveryMRList()) != 2 || got.Status != "in_review" || got.DeliveryState != "" {
 		t.Fatalf("missing recovered MRs: %+v", got.DeliveryMRList())
 	}
 	if ids, err := s.PendingCodeupDeliveries(time.Now()); err != nil || len(ids) != 0 {
