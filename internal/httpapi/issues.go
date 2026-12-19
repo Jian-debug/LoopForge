@@ -523,6 +523,8 @@ var issueRoutes = map[string]issueRoute{
 	"/api/issues/:id/chat-clarify/cancel":       {handle: issuesHandlers.cancelChatClarifyIssue, methods: []string{http.MethodPost}},
 	"/api/issues/:id/reopen":                    {handle: issuesHandlers.reopenIssue, methods: []string{http.MethodPost}},
 	"/api/issues/:id/close":                     {handle: issuesHandlers.closeIssue, methods: []string{http.MethodPost}},
+	"/api/issues/:id/codeup-mrs":                {handle: issuesHandlers.createCodeupMR, methods: []string{http.MethodPost}},
+	"/api/issues/:id/codeup-mrs/refresh":        {handle: issuesHandlers.refreshCodeupMR, methods: []string{http.MethodPost}},
 	"/api/issues/:id/resync-tapd":               {handle: issuesHandlers.resyncTAPDIssue, methods: []string{http.MethodPost}},
 	"/api/issues/:id/requirement":               {handle: issuesHandlers.issueRequirement, methods: []string{http.MethodGet}},
 	"/api/issues/:id/sops":                      {handle: issuesHandlers.issueSOPs, methods: []string{http.MethodGet, http.MethodPut}},

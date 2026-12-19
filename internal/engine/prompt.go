@@ -192,18 +192,25 @@ func upstreamNodeOutputs(wf domain.WorkflowDefinition, node domain.WorkflowNode,
 func sshDeliveryHint(run domain.Run) string {
 	lang := locale.Language(run.ExecutionContext.Language)
 	var sshRepos []string
+	var codeupHint string
 	for _, repository := range run.RepositoryContexts() {
 		if domain.GitOnlyRepositoryProvider(repository.Provider) {
+			if path, ok := domain.CodeupRepositoryPath(repository.CloneURL); ok {
+				if !repository.AlignOnly && !repository.ReadOnly {
+					codeupHint += fmt.Sprintf(lang.Text("Codeup %s：仅推送工作分支，报告分支及 SHA。要求交付 MR 时运行 agentflow-helper codeup-mr %s %s %s <标题> [描述]（逐个参数按 shell 规则引用），将返回链接写入 mr-body。不要打印令牌。\n", "Codeup %s: push only the work branch and report its SHA. When asked to deliver an MR, run agentflow-helper codeup-mr %s %s %s <title> [description] with shell-quoted arguments. Include the URL in mr-body. Never print tokens.\n"), repository.Name, path, repository.WorkBranch, repositoryBaseBranch(repository))
+				}
+				continue
+			}
 			sshRepos = append(sshRepos, repository.Name)
 		}
 	}
 	if len(sshRepos) == 0 {
-		return ""
+		return codeupHint
 	}
 	if lang == locale.English {
-		return "Git repositories (" + strings.Join(sshRepos, ", ") + "): push only the work branch and report its name and commit SHA. Use SSH keys or the HTTPS credential helper for transport. To open a PR or MR, use the host CLI, MCP, or documented API with the host credential. Never print or store that credential."
+		return codeupHint + "Git repositories (" + strings.Join(sshRepos, ", ") + "): push only the work branch and report its name and commit SHA. Use SSH keys or the HTTPS credential helper for transport. To open a PR or MR, use the host CLI, MCP, or documented API with the host credential. Never print or store that credential."
 	}
-	return "Git 仓库（" + strings.Join(sshRepos, "、") + "）：只推本轮工作分支，并报告分支名和提交 SHA。SSH 密钥用于 Git 传输，HTTPS 凭据通过标准 credential helper 获取。需要 PR/MR 时，由负责交付的 Agent 自行查询托管平台官方 API，使用该主机访问令牌在内存中调用，不打印或保存令牌；也可使用已配置的托管平台 MCP。"
+	return codeupHint + "Git 仓库（" + strings.Join(sshRepos, "、") + "）：只推本轮工作分支，并报告分支名和提交 SHA。SSH 密钥用于 Git 传输，HTTPS 凭据通过标准 credential helper 获取。需要 PR/MR 时，由负责交付的 Agent 自行查询托管平台官方 API，使用该主机访问令牌在内存中调用，不打印或保存令牌；也可使用已配置的托管平台 MCP。"
 }
 
 func existingMRBlurb(st *repo.Store, run domain.Run) string {

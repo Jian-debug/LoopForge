@@ -178,7 +178,8 @@ func orphanSettleStatus(reason string) string {
 
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng
 // lookup by work branch first, MR-bearing artifacts of the same project next.
-func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
+func (e *Engine) deliveryMRsFromRun(run domain.Run) ([]domain.DeliveryMR, bool) {
+	verified := true
 	run.Artifacts = append([]domain.Artifact(nil), run.Artifacts...)
 	for i, artifact := range run.Artifacts {
 		if artifact.Content != "" || domain.MRArtifactPriority(artifact.Name, artifact.Path, artifact.NodeID) <= 0 {
@@ -189,8 +190,29 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 		}
 	}
 	var byBranch func(domain.RepositoryContext) (domain.DeliveryMR, bool)
-	if e.FindBranchMR != nil {
+	if e.FindBranchMR != nil || e.FindBranchMRsInto != nil || run.RequiresCodeupVerification() {
 		byBranch = func(rc domain.RepositoryContext) (domain.DeliveryMR, bool) {
+			if project := rc.DeliveryProject(); strings.HasPrefix(project, domain.MRProjectCodeup) {
+				if e.FindBranchMRsInto == nil {
+					verified = false
+					return domain.DeliveryMR{}, false
+				}
+				target := repositoryBaseBranch(rc)
+				proof := run.CodeupProof(rc, target)
+				mrs, err := e.FindBranchMRsInto(domain.BranchMRQuery{RemoteProject: project, ProjectID: run.ExecutionContext.ProjectID, ResponsibleUserID: run.ExecutionContext.ResponsibleUserID, SourceBranch: rc.WorkBranch, TargetBranch: target, CodeupProof: proof})
+				if err != nil {
+					log.Printf("resolve Codeup delivery MR run=%s: %v", run.ID, err)
+					verified = false
+				} else if len(mrs) == 1 && (proof == nil || proof.IID == mrs[0].IID && proof.Tip == mrs[0].HeadSHA) {
+					return mrs[0], true
+				} else if proof == nil || proof.IID != 0 || len(mrs) != 0 {
+					verified = false
+				}
+				return domain.DeliveryMR{}, false
+			}
+			if e.FindBranchMR == nil {
+				return domain.DeliveryMR{}, false
+			}
 			mr, ok, err := e.FindBranchMR(rc.GongfengProjectID, rc.WorkBranch)
 			if err != nil {
 				log.Printf("resolve delivery MR run=%s project=%s branch=%s: %v", run.ID, rc.GongfengProjectID, rc.WorkBranch, err)
@@ -199,5 +221,43 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 			return mr, ok
 		}
 	}
-	return domain.ResolveRunDeliveryMRs(run, byBranch)
+	mrs := domain.ResolveRunDeliveryMRs(run, byBranch)
+	return mrs, verified
+}
+
+func (e *Engine) registerRunDelivery(run domain.Run, at time.Time) {
+	mrs, verified := e.deliveryMRsFromRun(run)
+	if !verified {
+		log.Printf("run %s awaiting Codeup delivery verification", run.ID)
+		return
+	}
+	if run.RequiresCodeupVerification() {
+		registered, err := e.repo.RegisterCodeupDelivery(run, mrs, at)
+		if err != nil {
+			log.Printf("register Codeup delivery for run %s: %v", run.ID, err)
+		}
+		if registered {
+			e.updateRun(run.ID, func(r *domain.Run) {
+				e.event(r, "", "codeup.delivery.registered", "Codeup 交付核验完成")
+			})
+		}
+		return
+	}
+	if err := e.repo.MarkIssueDeliveredFromSOPMRs(run.ExecutionContext.IssueID, mrs, at); err != nil {
+		log.Printf("register delivery for run %s: %v", run.ID, err)
+	}
+}
+
+func (e *Engine) RetryCodeupDeliveries() {
+	ids, err := e.repo.PendingCodeupDeliveries(time.Now().Add(-time.Minute))
+	if err != nil {
+		log.Printf("pending Codeup deliveries: %v", err)
+		return
+	}
+	for _, id := range ids {
+		run, ok := e.repo.RunState(id)
+		if ok && run.Status == "succeeded" && run.RequiresCodeupVerification() && e.repo.CodeupDeliveryCurrent(run) {
+			e.registerRunDelivery(run, time.Now().UTC())
+		}
+	}
 }

@@ -234,6 +234,18 @@ Runner conversation workspace preparation follows the conversation request's lif
 
 A clone that is stopped this way is not retried, since a retry would wait on the same network. When the execution host reaches GitHub or Debian mirrors slowly, point git at a proxy (`git config --global http.proxy`) and use a nearby package mirror in the Dockerfile rather than raising these limits.
 
+### Codeup repositories and merge requests
+
+Use the central site at `codeup.aliyun.com`. Register an HTTPS or SSH clone URL including the organization and all subgroups. Set the project's intended delivery branch explicitly. An MR link ending in `/change/12` belongs in the delivery report.
+
+In **Personal settings → Git access tokens**, select **Codeup** for `codeup.aliyun.com`. Users with an existing **Other** entry can edit it in place. Use a [Yunxiao personal access token](https://help.aliyun.com/zh/yunxiao/developer-reference/obtain-personal-access-token/) with repository read access and merge request read/write access. Git pushes also require write permission. SSH still uses the user's SSH key for Git. **Check repository access** reads the repository and MR list without testing writes. Both the platform and updated runners need HTTPS access to `openapi-rdc.aliyuncs.com`.
+
+After pushing the work branch, a project conversation can call `workbench_codeup_mr`. The tool follows the conversation's write approval mode and registers the result on the issue. In a LOOP node with Git credentials, use `agentflow-helper codeup-mr org/group/repo work-branch target-branch "Title"` and include the returned URL in `mr-body`. Both paths reuse an open MR with the same repository and branch pair. The MR gate checks the latest source patch against the pushed commit. Merge in Codeup after review. LoopForge polls with the registering user's credential and distinguishes integration from delivery to the configured default branch.
+
+For manual delivery, open the issue overview and choose **Codeup merge requests → Create or reuse MR**. Select a repository bound to the issue, verify its displayed default branch and enter a pushed source branch. The action uses the signed-in writer's credential. Use **Sync status** to refresh a linked MR immediately. The scheduled tracker uses the original registrant's credential and checks for stale records every five minutes. An MR merged into another branch stays integrated until delivery to the configured mainline.
+
+If Git works but API verification returns 401, check that you supplied a Yunxiao personal access token with API permissions. For HTTP 403, check organization IP restrictions and repository permissions on both the platform and Runner networks.
+
 ### Self-hosted Git repositories over HTTPS
 
 In **Platform administration → Git Host Trust**, add an HTTPS host, including its port if it differs from 443. Resolve the hostname or enter approved IP addresses manually, then review and confirm the list. For an IPv4 server, enter its hostname in the host field and include its IPv4 addresses in the authorization. For a direct IPv6 connection, enter `fd00::2` for port 443 or `[fd00::2]:8443` for a custom port. The authorization covers that IP, and the Git server's TLS certificate must include the IP in its subject alternative names. A clone URL uses the bracketed form, for example `https://[fd00::2]:8443/team/repo.git`.

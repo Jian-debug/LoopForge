@@ -129,13 +129,17 @@ func (h *agentToolGateway) recordConversationMRs(issueID string, delivered []del
 	if strings.TrimSpace(issueID) == "" {
 		return nil
 	}
+	return h.deps.registerIssueMRs(issueID, delivered, repos)
+}
+
+func (h *deps) registerIssueMRs(issueID string, delivered []deliveredMR, repos []domain.Repository) error {
 	mrs := []domain.DeliveryMR{}
 	for _, r := range delivered {
 		project, iid, url, ok := domain.ParseDeliveryMRURL(r.URL)
 		if !ok {
 			continue
 		}
-		mr := domain.DeliveryMR{Repository: r.Repository, Project: project, IID: iid, URL: url, State: "opened", TargetBranch: r.TargetBranch}
+		mr := domain.DeliveryMR{Repository: r.Repository, Project: project, IID: iid, URL: url, State: "opened", SourceBranch: r.SourceBranch, TargetBranch: r.TargetBranch}
 		if repo, ok := repositoryForMRProject(repos, project); ok {
 			mr.RepositoryID = repo.ID
 			if mr.Repository == "" {
@@ -184,6 +188,9 @@ func (h *agentToolGateway) recordConversationMRs(issueID string, delivered []del
 // (team/repo, github:owner/repo) belongs to.
 func repositoryForMRProject(repos []domain.Repository, project string) (domain.Repository, bool) {
 	for _, r := range repos {
+		if strings.HasPrefix(project, domain.MRProjectCodeup) && r.DeliveryProject() == project {
+			return r, true
+		}
 		for _, raw := range []string{r.CloneURL, r.WebURL} {
 			if info, ok := domain.ParseRepositoryURL(raw); ok && strings.EqualFold(info.Project, project) {
 				return r, true

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/codeup"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitegress"
 )
@@ -21,7 +22,9 @@ type GitHTTPCredentialStore interface {
 	GitHTTPCredentialForHost(ctx context.Context, userID int64, host string) (domain.GitHTTPCredentialSecret, bool)
 }
 
-// refreshExternalDelivery refreshes a GitHub Enterprise PR or GitLab MR with
+var codeupHTTPClient = gitegress.Client
+
+// refreshExternalDelivery refreshes an external PR or MR with
 // the Git HTTP credential of the user who registered it. Without one the row
 // is left as is: ok is false and there is no error.
 func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDeliveryState) (ok bool, err error) {
@@ -47,7 +50,18 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 	}
 	var state, target string
 	var mergedAt time.Time
-	if platform == domain.GitPlatformGitLab {
+	if platform == domain.GitPlatformCodeup {
+		client, err := codeup.New(codeupHTTPClient(store.PlatformGitHTTPSAddresses), cred, path)
+		if err != nil {
+			return false, err
+		}
+		mr, err := client.Get(ctx, row.MRIID)
+		if err != nil {
+			return false, err
+		}
+		state, target = mr.State, mr.TargetBranch
+		// The API has no merge timestamp. Do not substitute the last edit time.
+	} else if platform == domain.GitPlatformGitLab {
 		var mr struct {
 			State        string     `json:"state"`
 			TargetBranch string     `json:"target_branch"`

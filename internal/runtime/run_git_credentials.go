@@ -58,7 +58,7 @@ func prepareRunGitBinding(ctx context.Context, sandbox Sandbox, command CommandS
 		if len(raw) <= 4096 && json.Unmarshal(raw, &request) == nil && request.Method == gitCredentialMethod {
 			if host, ok := gitwork.GitCredentialScope(request.Params.Protocol, request.Params.Host); ok && ctx.Err() == nil {
 				if credential, ok := secrets[host]; ok {
-					result = gitCredentialReply{Username: credential.GitUsername(), Password: credential.Token, Platform: credential.Platform}
+					result = gitCredentialReply{RunCodeup: host == domain.CodeupHost && credential.Platform == domain.GitPlatformCodeup, Username: credential.GitUsername(), Password: credential.Token, Platform: credential.Platform}
 					if !credential.ExpiresAt.IsZero() {
 						result.PasswordExpiryUTC = credential.ExpiresAt.Unix()
 					}

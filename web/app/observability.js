@@ -1532,7 +1532,7 @@ function obsMRIsPR(mr) {
   }
 }
 function obsMRRefText(mr){
-  const repo=String(mr?.project||'').replace(/^github:/,''),iid=Number(mr?.iid)||0;
+  const repo=String(mr?.project||'').replace(/^(github:|codeup:codeup\.aliyun\.com\/)/,''),iid=Number(mr?.iid)||0;
   return [repo,iid?`${obsMRIsPR(mr)?'#':'!'}${iid}`:''].filter(Boolean).join(' ')||lfT('打开','Open');
 }
 function obsDeliveryMRHTML(it){return obsDeliveryMRs(it).map(mr=>`<a href="${escapeHTML(safeURL(mr.url))}" target="_blank" rel="noopener noreferrer">${escapeHTML(obsMRRefText(mr))}</a> · ${obsMrLabel(mr.state)}`).join('<br>')||'—'}

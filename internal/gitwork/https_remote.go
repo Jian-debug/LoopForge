@@ -21,6 +21,13 @@ func GitHTTPRepositoryURL(raw string) (remote, name string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	if strings.EqualFold(u.Hostname(), domain.CodeupHost) {
+		path, ok := domain.CodeupRepositoryPath(raw)
+		if !ok {
+			return "", "", fmt.Errorf("请使用 Codeup HTTPS 仓库地址，不能使用合并请求或文件链接")
+		}
+		u.Path = "/" + path + ".git"
+	}
 	path := strings.Trim(u.Path, "/")
 	if path == "" {
 		return "", "", fmt.Errorf("Git 地址缺少仓库路径")

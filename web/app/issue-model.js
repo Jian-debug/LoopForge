@@ -282,6 +282,7 @@ function issueRunHealth(i){
   const {task,run}=issueExecution(i);
   if(issueExecutionBlocked(i))return'closed';
   if(issueTrackerClosed(i))return'closed';
+  if(codeupDeliveryStage(i,run))return 'active';
   if(conversationWorkspaceIssue(i,run))return deliveryLocked(i)||conversationIssueStage(i).key==='closed'?'closed':'active';
   if(run&&['queued','running','waiting'].includes(run.status))return'active';
   if(isGhostRun(run))return'active';
@@ -348,6 +349,7 @@ function issueOutcome(i){
   if(clarificationNeedsConfirm(i)){
     return{key:'confirm',short:'待确认',title:'请确认澄清结论并写回原单',body:'结论已追加到平台说明。确认写回原单（追加评论）后，即可开始触发需求执行 LOOP。'};
   }
+  if(stage.codeup)return{key:stage.key,short:stage.short,title:stage.label,body:stage.hint};
   if(conversationWorkspaceIssue(i)){const c=conversationIssueStage(i);return{key:c.ended?'idle':c.key==='closed'?'closed':'active',short:c.short,title:`对话交付 · ${c.label}`,body:c.hint};}
   if(normalizeRunStatus(latestIssueRun(i)?.status)==='cancelled')return{key:'idle',short:'已取消',title:'运行已取消',body:'这次运行已结束且工作区已清理，不能接着原记录重试。可以重新触发整条 LOOP。'};
   if(health==='attention')return{key:'attention',short:'失败',title:'运行失败',body:`停在「${stage.label}」。可从失败节点重试，或整条重新触发。`};
@@ -385,7 +387,7 @@ function deliveryMRLinked(i){return deliveryMRList(i).length>0}
 function pendingDeliveryMRCount(i){return deliveryMRList(i).filter(m=>['opened','reopened'].includes(String(m.state||'').toLowerCase())).length}
 // 多仓库交付每个仓库一个 MR；旧数据只有 deliveryMrUrl。
 function deliveryMRList(i){
-  const withRef=m=>{const hit=String(m.url).match(/^https?:\/\/[^/]+\/(.+?)(?:\/-)?\/merge_requests\/(\d+)/);return{...m,project:m.project||hit?.[1]||'',iid:m.iid||Number(hit?.[2])||0}};
+  const withRef=m=>{const hit=String(m.url).match(/^https?:\/\/[^/]+\/(.+?)(?:\/-)?\/merge_requests\/(\d+)/)||String(m.url).match(/^https:\/\/codeup\.aliyun\.com\/(.+)\/change\/(\d+)/);return{...m,project:m.project||hit?.[1]||'',iid:m.iid||Number(hit?.[2])||0}};
   const list=(i?.deliveryMrs||[]).filter(m=>String(m?.url||'').trim());
   if(list.length)return list.map(withRef);
   const url=String(i?.deliveryMrUrl||'').trim();
@@ -441,6 +443,13 @@ function conversationIssueStage(i){
   if(status==='done')return{key:'closed',label:'已完成',short:'已完成',width:100,hint:'需求已完成'};
   if(status==='in_review')return{key:'active',label:'已直推 · 待验收',short:'待验收',width:60,hint:'改动已直接推送到共享分支，没有 MR，验收后可关闭需求'};
   return{key:'active',label:'对话开发中',short:'开发中',width:15,hint:'在对话工作区里直接改代码，提交 MR 后进入待合入'};
+}
+function codeupDeliveryStage(i,run){
+  if(i?.status!=='in_review'||deliveryLocked(i)||(run&&run.status!=='succeeded')||!deliveryMRList(i).some(m=>m.url.startsWith('https://codeup.aliyun.com/')))return null;
+  const stage={codeup:true,key:'active',label:'MR 待合入',short:'待合入',width:60,hint:'请在 Codeup 审核并合并。关联的交付 MR 合入默认分支后，需求自动完成。'};
+  if(i.deliveryMrState==='closed')return {...stage,key:'idle',label:'MR 已关闭',short:'已关闭',width:0,hint:'合并请求已关闭，需求尚未交付。可重新提交 MR。'};
+  if(i.deliveryMrState==='integrated')return {...stage,label:'已合入基线',short:'待交付',width:80,hint:'尚未合入默认交付分支。'};
+  return stage;
 }
 // 对话需求没有 LOOP 节点，进度列按交付阶段显示文字；合入或关闭后沿用原来的显示。
 // MR 没合入就关闭（ended）不算交付完成，进度条置灰而不是绿色。
@@ -720,6 +729,8 @@ function issueCurrentStage(i){
   if(issueTrackerClosed(i)&&!issueMergedDelivery(i))return{key:'closed',label:gongfengIssueClosed(i)?'工蜂已关闭':'已关闭',hint:'外部工作项已关闭'};
   if(deliveryLocked(i))return{key:'closed',label:deliveryLockedLabel(i),hint:'重新打开后才可再次触发 LOOP'};
   if(conversationWorkspaceIssue(i,run))return conversationIssueStage(i);
+  const codeup=codeupDeliveryStage(i,run);
+  if(codeup&&!['queued','dispatched','running'].includes(task?.status))return codeup;
   if(!run){
     if(issueClarifying(i.id))return{key:'active',label:'澄清分析中',hint:'关闭网页也不会中断，完成后可回来查看'};
     if(clarificationNeedsConfirm(i)){

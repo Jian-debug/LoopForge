@@ -12,6 +12,19 @@ import (
 	"testing"
 )
 
+func TestCodeupHelperRejectsWorkspaceToken(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": gitCredentialReply{Platform: "codeup", Password: "mock-token"}})
+	}))
+	defer gateway.Close()
+	t.Setenv(SessionGatewayEnv, gateway.URL)
+	var buf bytes.Buffer
+	err := runCodeupMR([]string{"org/repo", "work", "main", "Title"}, &buf)
+	if err == nil || !strings.Contains(err.Error(), "workbench_codeup_mr") || buf.Len() != 0 {
+		t.Fatal("workspace must use the approved tool", err)
+	}
+}
+
 func TestGitCredentialHelperAsksTheSessionGateway(t *testing.T) {
 	var asked []map[string]string
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

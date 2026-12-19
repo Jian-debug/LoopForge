@@ -34,6 +34,7 @@ const (
 // gitCredentialReply is the gateway's answer; an empty password means the
 // platform has no credential for the host.
 type gitCredentialReply struct {
+	RunCodeup         bool   `json:"runCodeup,omitempty"`
 	Username          string `json:"username"`
 	Password          string `json:"password"`
 	PasswordExpiryUTC int64  `json:"password_expiry_utc"`
@@ -42,6 +43,7 @@ type gitCredentialReply struct {
 
 // RunGitHelperCLI handles the hidden workspace helper commands:
 //
+//	codeup-mr <path> <source> <target> <title> [description]   open or reuse a LOOP MR
 //	git-credential <get|store|erase>   Git credential helper protocol
 //	cli-shim <gh|glab> [args...]       run gh/glab with the host's token
 //	git-workspace [args...]            run Git with a scoped HTTP transport
@@ -52,6 +54,11 @@ func RunGitHelperCLI(args []string) bool {
 		return false
 	}
 	switch args[0] {
+	case "codeup-mr":
+		if err := runCodeupMR(args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "git-credential":
 		os.Exit(gitCredentialMain(args[1:], os.Stdin, os.Stdout, os.Stderr))
 	case "cli-shim":

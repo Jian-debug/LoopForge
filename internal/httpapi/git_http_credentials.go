@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"agentflow/internal/codeup"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitegress"
 	"agentflow/internal/gitwork"
@@ -121,8 +122,11 @@ func (h *usersHandlers) gitHTTPCredentialFromInput(ctx context.Context, userID i
 	if endpoint.Scheme != "http" && strings.TrimSpace(input.Platform) != "" {
 		var ok bool
 		if platform, ok = domain.NormalizeGitPlatform(input.Platform); !ok {
-			return domain.GitHTTPCredentialSecret{}, errors.New("平台只能是 github、gitlab 或 other")
+			return domain.GitHTTPCredentialSecret{}, errors.New("平台只能是 github、gitlab、codeup 或 other")
 		}
+	}
+	if platform == domain.GitPlatformCodeup && host != domain.CodeupHost {
+		return domain.GitHTTPCredentialSecret{}, errors.New("Codeup 仅支持 codeup.aliyun.com")
 	}
 	username := strings.TrimSpace(input.Username)
 	if len(username) > 128 || strings.ContainsRune(username, ':') || strings.IndexFunc(username, unicode.IsControl) >= 0 {
@@ -153,11 +157,32 @@ func (h *usersHandlers) verifyGitHTTPCredential(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	if strings.HasPrefix(cred.Host, "http://") {
+	if strings.HasPrefix(cred.Host, "http://") || cred.Platform == domain.GitPlatformCodeup {
 		var input struct {
 			RepoURL string `json:"repoUrl"`
 		}
 		if !decodeLimit(c, &input, 8<<10) {
+			return
+		}
+		if cred.Platform == domain.GitPlatformCodeup {
+			path, ok := domain.CodeupRepositoryPath(input.RepoURL)
+			if !ok {
+				c.JSON(http.StatusBadRequest, gitTokenVerifyResult{Error: "请输入 Codeup 仓库地址"})
+				return
+			}
+			client, err := codeup.New(gitHTTPVerifyClient(h.repo.PlatformGitHTTPSAddresses), cred, path)
+			if err == nil {
+				var id int64
+				id, err = client.RepositoryID(ctx)
+				if err == nil {
+					err = client.CheckMRRead(ctx, id)
+				}
+			}
+			if err != nil {
+				c.JSON(http.StatusOK, gitTokenVerifyResult{Error: err.Error()})
+				return
+			}
+			c.JSON(http.StatusOK, gitTokenVerifyResult{Valid: true, RepositoryReadable: true})
 			return
 		}
 		c.JSON(http.StatusOK, h.verifyPlainGitRepository(ctx, cred, input.RepoURL))

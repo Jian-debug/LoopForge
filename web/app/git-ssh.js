@@ -9,6 +9,11 @@ globalThis.LoopForgeGitSSHHost = function normalizeSSHHost(endpoint) {
   return `${host}:${Number(match[2])}`;
 };
 
+function validCodeupRepository(parts) {
+  return parts.length >= 2 && parts.every(p => /^[a-z0-9_.-]+$/i.test(p) && p !== '.' && p !== '..')
+    && !parts.slice(1).some(p => /^(change|changes|tree|blob|commits|commit|compare|branches|tags|settings|merge_requests|pull)$/.test(p.replace(/\.git$/, '')));
+}
+
 // Address preview only. The repository API validates and pins the SSH host.
 globalThis.LoopForgeGitSSH = function parseSSHRepository(raw) {
   const address = String(raw || '').trim().replace(/^['"]|['"]$/g, '').replace(/^git clone /, '').replace(/^['"]|['"]$/g, '');
@@ -31,6 +36,7 @@ globalThis.LoopForgeGitSSH = function parseSSHRepository(raw) {
   if (segments.some(segment => !/^[a-z0-9_.~-]+$/i.test(segment) || segment === '.' || segment === '..')) return null;
   const name = segments[segments.length - 1].replace(/\.git$/, '');
   if (!name) return null;
+  if (host.toLowerCase() === 'codeup.aliyun.com' && (user !== 'git' || port !== '22' || !validCodeupRepository(segments))) return null;
   const endpoint = globalThis.LoopForgeGitSSHHost(`${host}:${port}`);
   if (!endpoint) return null;
   // git@github.com: stays a GitHub repository (HTTPS + token, automatic PRs),
@@ -68,6 +74,7 @@ globalThis.LoopForgeExplicitHTTPClone = function isHTTPCloneCommand(raw) {
 // Keep the stored transport when displaying a repository in an editable field.
 globalThis.LoopForgeGitRepositoryReference = function gitRepositoryReference(repository) {
   if (repository?.provider === 'http' && repository.cloneUrl) return `git clone ${repository.cloneUrl}`;
+  if (repository?.provider === 'https' && /^https:\/\/codeup\.aliyun\.com\//i.test(repository.cloneUrl)) return repository.cloneUrl;
   if (repository?.provider === 'ssh') return repository.cloneUrl || '';
   return repository?.webUrl || repository?.cloneUrl || repository?.gongfengProjectId || '';
 };
@@ -89,6 +96,10 @@ globalThis.LoopForgeGitHTTPRepository = function parseHTTPRepository(raw) {
     const parts=u.pathname.replace(/^\/+|\/+$/g,'').split('/');
     if(parts.some(part=>!part||decodeURIComponent(part)==='.'||decodeURIComponent(part)==='..'))return null;
     const name=parts[parts.length-1].replace(/\.git$/,'');if(!name)return null;
+    if(u.hostname==='codeup.aliyun.com'){
+      if(plain||u.port||!validCodeupRepository(parts))return null;
+      parts[parts.length-1]=name+'.git';
+    }
     const cloneUrl=u.origin+'/'+parts.join('/');
     const host=plain?u.origin:u.host;
     return {provider:plain?'http':'https',host,project:host+'/'+parts.join('/').replace(/\.git$/,''),name,cloneUrl,webUrl:cloneUrl.replace(/\.git$/,'')};

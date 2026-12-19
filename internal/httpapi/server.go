@@ -477,6 +477,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/api/issues/:id/reopen", api.issues.issue)
 	g.Any("/api/issues/:id/close", api.issues.issue)
 	g.Any("/api/issues/:id/resync-tapd", api.issues.issue)
+	g.POST("/api/issues/:id/codeup-mrs", api.issues.issue)
+	g.POST("/api/issues/:id/codeup-mrs/refresh", api.issues.issue)
 	g.Any("/api/issues/:id/requirement", api.issues.issue)
 	g.Any("/api/issues/:id/sops", api.issues.issue)
 	g.Any("/api/issues/:id/dispatch", api.issues.issue)

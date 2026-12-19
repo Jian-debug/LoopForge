@@ -248,6 +248,13 @@ function renderIssueDetailTab(){
   bindUserSearches(host);
   host.querySelectorAll('[data-sop-assignee] input[type="hidden"]').forEach(input=>input.onchange=()=>setIssueSOPOwner(issue.id, input.closest('[data-sop-assignee]').dataset.sopAssignee, Number(input.value)||0));
   host.querySelectorAll('[data-push-tapd]').forEach(b=>b.onclick=()=>pushIssueToTAPDFromDetail(b.dataset.pushTapd));
+  host.querySelectorAll('[data-codeup-new]').forEach(b=>b.onclick=()=>openCodeupMRDialog(issue));
+  host.querySelectorAll('[data-codeup-credentials]').forEach(b=>b.onclick=()=>openGitHTTPCredentials({platform:'codeup',add:true}));
+  host.querySelectorAll('[data-codeup-refresh]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{await saveCodeupMR(issue.id,{url:b.dataset.codeupRefresh},true)}
+    catch(err){toast(err.message,'err')}finally{b.disabled=false}
+  });
   host.querySelectorAll('[data-resync-tapd]').forEach(b=>b.onclick=()=>resyncTAPDIssueById(b.dataset.resyncTapd));
   host.querySelectorAll('[data-reopen-issue]').forEach(b=>b.onclick=()=>reopenDeliveredIssue(b.dataset.reopenIssue));
   host.querySelectorAll('[data-delete-issue]').forEach(b=>b.onclick=()=>deleteIssueById(b.dataset.deleteIssue||issue.id));
@@ -681,6 +688,75 @@ function bindIssueOverviewAssets(issue,data,host){
     openHtmlPrototypeComposer(file=>void uploadFiles([file]));
   });
 }
+function issueCodeupRepos(issue){
+  const ids=new Set([...(issue.repositoryIds||[]),issue.repositoryId].filter(Boolean));
+  if(!ids.size)ids.add((state.data.projects||[]).find(p=>p.id===issue.projectId)?.defaultRepositoryId);
+  return (state.data.repositories||[]).filter(r=>r.projectId===issue.projectId&&ids.has(r.id)&&/^(?:https:\/\/codeup\.aliyun\.com(?::443)?\/|git@codeup\.aliyun\.com:|ssh:\/\/git@codeup\.aliyun\.com(?::22)?\/)/i.test(r.cloneUrl));
+}
+function issueCodeupPanel(issue){
+  const repos=issueCodeupRepos(issue),mrs=deliveryMRList(issue).filter(m=>/^https:\/\/codeup\.aliyun\.com\//i.test(m.url));
+  if(!repos.length&&!mrs.length)return '';
+  const writable=issueProjectWritable(issue.projectId)&&state.currentUser?.id&&!state.currentUser.isGuest;
+  const canOpen=writable&&repos.length&&!deliveryLocked(issue)&&!['cancelled','closed','done','completed'].includes(issue.status);
+  const rows=mrs.map(m=>{
+    const name=m.repository||String(m.project).split('/').pop();
+    const label=deliveryMRStateText[m.state]||lfT('待同步','Pending sync');
+    return `<div class="conv-repo"><div class="conv-repo-head"><a class="conv-repo-name" href="${escapeHTML(safeURL(m.url))}" target="_blank" rel="noopener noreferrer"><b>${escapeHTML(name)} · MR !${escapeHTML(String(m.iid))} ↗</b></a><span class="hui-badge" data-size="sm" data-tone="${conversationMRBadgeTone[m.state]||'neutral'}"><span class="hui-badge-label">${escapeHTML(label)}</span></span></div>
+      <div class="conv-repo-actions">${m.targetBranch?`<span class="conv-branch is-base">${escapeHTML(m.sourceBranch||"")} → ${escapeHTML(m.targetBranch)}</span>`:''}${writable?`<button type="button" class="button small ghost" data-codeup-refresh="${escapeHTML(m.url)}">${lfT('同步状态','Sync status')}</button>`:''}</div></div>`;
+  }).join('');
+  if(!rows&&!canOpen)return '';
+  return `<section class="detail-section"><h3>${lfT('Codeup 合并请求','Codeup merge requests')}</h3><div class="conv-repos">${rows}</div>${canOpen?`<div class="issue-outcome-actions"><button type="button" class="button small ghost" data-codeup-new>${lfT('创建或复用 MR','Create or reuse MR')}</button><button type="button" class="button small ghost" data-codeup-credentials>${lfT('检查凭据','Check access')}</button></div>`:''}</section>`;
+}
+async function saveCodeupMR(issueId,body,refresh=false){
+  const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/codeup-mrs${refresh?'/refresh':''}`,{method:'POST',body:JSON.stringify(body),silent:true});
+  const i=(state.data.issues||[]).findIndex(item=>item.id===issueId);
+  if(i>=0)state.data.issues[i]=updated;
+  invalidateIssueSnapshots();
+  if(state.issueDetailData?.issue?.id===issueId){
+    state.issueDetailData.issue=updated;
+    renderIssueDetailTab();
+  }
+  renderIssues();
+  toast(refresh?lfT('已同步 Codeup 状态','Codeup status synced'):lfT('已关联 Codeup 合并请求','Codeup MR linked'),'ok');
+}
+function openCodeupMRDialog(issue){
+  const repos=issueCodeupRepos(issue);
+  if(!repos.length)return;
+  const dialog=document.createElement('dialog');
+  dialog.className='git-ssh-dialog';
+  dialog.setAttribute('aria-labelledby','codeupMRTitle');
+  dialog.innerHTML=`<header class="git-ssh-dialog-head"><h2 id="codeupMRTitle">${lfT('创建或复用 Codeup MR','Create or reuse Codeup MR')}</h2></header>
+    <p class="git-ssh-description">${lfT('请先推送工作分支。相同分支已有待合入的 MR 时将直接关联，审核和合并在 Codeup 完成。','Push the work branch first. An existing open MR for the same branches will be linked. Review and merge in Codeup.')}</p>
+    <form class="git-ssh-key-form">
+      <label class="credential-field"><span>${lfT('仓库与目标分支','Repository and target branch')}</span><div class="credential-input is-plain"><select name="repositoryId" class="git-http-select">${repos.map(r=>`<option data-i18n-skip value="${escapeHTML(r.id)}">${escapeHTML(r.name)} → ${escapeHTML(r.defaultBranch||'—')}</option>`).join('')}</select></div></label>
+      ${credentialFieldHTML({label:lfT('已推送的源分支','Pushed source branch'),name:'source',type:'text',required:true,hint:null})}
+      ${credentialFieldHTML({label:lfT('标题','Title'),name:'title',type:'text',required:true,value:issue.title,hint:null})}
+      ${credentialFieldHTML({label:lfT('描述（可选）','Description (optional)'),name:'description',multiline:true})}
+      <p class="git-ssh-status" role="alert"></p>
+      <footer class="git-ssh-form-actions"><button type="button" class="credential-btn secondary">${lfT('取消','Cancel')}</button><button type="submit" class="credential-btn primary">${lfT('创建或复用并关联','Create or reuse and link')}</button></footer>
+    </form>`;
+  const form=dialog.querySelector('form'),select=form.elements.repositoryId,submit=form.querySelector('[type="submit"]'),cancel=form.querySelector('[type="button"]');
+  select.onchange=()=>{form.elements.source.value=issue.repositoryBranches?.[select.value]||(!issue.repositoryBranches&&repos.length===1?issue.baseBranch||'':'')};
+  select.onchange();
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=e=>{if(submit.disabled)e.preventDefault()};
+  dialog.onclose=()=>dialog.remove();
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(submit.disabled)return;
+    submit.disabled=cancel.disabled=true;
+    const body=Object.fromEntries(new FormData(form));
+    body.source=body.source.trim();
+    body.target=repos.find(r=>r.id===body.repositoryId).defaultBranch;
+    const status=dialog.querySelector('[role="alert"]');
+    status.textContent=lfT('正在核对远端分支和合并请求…','Checking branches and merge requests…');
+    try{await saveCodeupMR(issue.id,body);dialog.close()}
+    catch(err){status.textContent=err.message;submit.disabled=cancel.disabled=false}
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  form.elements.source.focus();
+}
 function overviewPane(issue,data){
   const project=(state.data.projects||[]).find(p=>p.id===issue.projectId),workflow=(state.data.workflows||[]).find(w=>w.id===(issue.workflowId||project?.workflowId)),repo=(state.data.repositories||[]).find(r=>r.id===(issue.repositoryId||project?.defaultRepositoryId));
   // 对话工作区不是 LOOP 运行：不提供运行、日志和 LOOP 操作入口。
@@ -691,6 +767,7 @@ function overviewPane(issue,data){
   let actions='';
   if(convo)actions=conversationSessionButton(issue,data)+deliveryMRButtons(issue)+reopenDeliveredButton(issue,{cls:'button ghost small'});
   else if(issueManuallyClosed(issue)||deliveryLocked(issue))actions=reopenDeliveredButton(issue)+deliveryMRButtons(issue);
+  else if(stage.codeup)actions=deliveryMRList(issue).some(m=>!m.url.startsWith('https://codeup.aliyun.com/'))?deliveryMRButtons(issue):'';
   else if(out.key==='waiting'&&run&&waitingId&&!gongfengIssueClosed(issue))actions=run.pauseRequested?pausedRunPanelHTML(run):humanDecisionPanelHTML(run.id,waitingId,run.nodes?.[waitingId],run.workflowSnapshot?.nodes?.find(n=>n.id===waitingId),run.workflowSnapshot?.nodes||[]);
   else if(run?.status==='failed')actions=issueExecutionBlocked(issue)?triggerSOPButton(issue):failedResumePanelHTML(run);
   else if(normalizeRunStatus(run?.status)==='cancelled')actions=triggerSOPButton(issue);
@@ -787,7 +864,7 @@ function overviewPane(issue,data){
   </section>`;
 
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
-  return `<div class="detail-section">${banner}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
+  return `<div class="detail-section">${banner}${issueCodeupPanel(issue)}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
 }
 // The parent, children and prerequisites of a requirement, each one click
 // away, with what still blocks it.
@@ -958,11 +1035,12 @@ function conversationWorkBranchNames(issue,data){
 // 分支名保留斜杠（与 GitHub、工蜂自己的链接一致），其他字符照常编码。
 function gongfengRefPath(ref){return encodeURIComponent(String(ref||'')).replace(/%2F/gi,'/')}
 function conversationRepoIsGitHub(webUrl){try{return new URL(String(webUrl||'')).hostname.toLowerCase()==='github.com'}catch{return false}}
-function conversationRepoPlatform(webUrl){return conversationRepoIsGitHub(webUrl)?'GitHub':'工蜂'}
+function conversationRepoPlatform(webUrl){return /^https:\/\/codeup\.aliyun\.com\//i.test(webUrl)?'Codeup':conversationRepoIsGitHub(webUrl)?'GitHub':'工蜂'}
 // 仓库网页地址 + 分支 → 分支页；有基线分支时链到对比页，直接看这次改了什么。
 function gongfengBranchLinks(webUrl,work,base){
   const root=String(webUrl||'').trim().replace(/\.git$/,'').replace(/\/+$/,'');
   if(!root||!work||safeURL(root)==='#')return{tree:'',compare:''};
+  if(/^https:\/\/codeup\.aliyun\.com\//i.test(root))return{tree:'',compare:''};
   const sep=conversationRepoIsGitHub(root)?'':'/-';
   return{tree:`${root}${sep}/tree/${gongfengRefPath(work)}`,compare:base&&base!==work?`${root}${sep}/compare/${gongfengRefPath(base)}...${gongfengRefPath(work)}`:''};
 }

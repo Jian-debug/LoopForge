@@ -273,6 +273,14 @@ func tapdInnerToolAllowed(mode AgentToolMode, name string) bool {
 func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolSession) []agentToolDescriptor {
 	if session != nil && session.RuntimeMode == domain.AssistantModeWorkspace {
 		out := append(workspaceIntegrationCatalog(session), h.knowledgeReferenceCatalog(ctx, session)...)
+		if h.deps != nil && h.repo != nil && session.ProjectID != "" && !session.ExecMode.ReadOnly && session.workspaceRun() != "" && len(mainBotWorkspaceTools(session)) > 0 {
+			for _, r := range projectRepositories(h.repo.Repositories(), session.ProjectID) {
+				if _, ok := domain.CodeupRepositoryPath(r.CloneURL); ok {
+					out = append(out, workspaceCodeupTool)
+					break
+				}
+			}
+		}
 		if h.memoryToolOffered(session) {
 			out = append(out, memoryToolDescriptor())
 		}
