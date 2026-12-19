@@ -214,25 +214,13 @@ func (s *Service) FindBranchMRsInto(q domain.BranchMRQuery) ([]domain.DeliveryMR
 		if err != nil {
 			return nil, err
 		}
-		tip := q.SourceSHA
-		// At settlement, revalidate even an unchanged repository. A later
-		// node may have pushed after the last successful MR gate.
 		if proof := q.CodeupProof; proof != nil {
-			tip, err = client.BranchHead(ctx, src)
-			if errors.Is(err, codeup.ErrNotFound) && proof.IID == 0 && proof.Tip == "-" {
-				return nil, nil
+			if proof.Project != project || proof.Source != src || proof.Target != target {
+				return nil, errors.New("Codeup 门禁记录与交付仓库或分支不一致")
 			}
-			if err != nil {
-				return nil, err
-			}
-			if tip != proof.Tip {
-				return nil, errors.New("Codeup 工作分支在门禁后已变化，请重新核验")
-			}
-			if proof.IID == 0 {
-				return nil, nil
-			}
+			return client.VerifyGate(ctx, id, *proof)
 		}
-		mr, found, err := client.FindReviewed(ctx, id, src, target, tip)
+		mr, found, err := client.FindReviewed(ctx, id, src, target, q.SourceSHA)
 		if err != nil || !found {
 			return nil, err
 		}

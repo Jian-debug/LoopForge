@@ -166,6 +166,46 @@ func (c *Client) Get(ctx context.Context, id int) (domain.DeliveryMR, error) {
 	return m.delivery(c.path)
 }
 
+// VerifyGate rechecks the exact review, including a merge that deleted the source ref.
+func (c *Client) VerifyGate(ctx context.Context, repo int64, proof domain.CodeupGateProof) ([]domain.DeliveryMR, error) {
+	tip, err := c.BranchHead(ctx, proof.Source)
+	missing := errors.Is(err, ErrNotFound)
+	if err != nil && !missing {
+		return nil, err
+	}
+	if !missing && tip != proof.Tip {
+		return nil, errors.New("Codeup 工作分支在门禁后已变化，请重新核验")
+	}
+	if proof.IID == 0 {
+		if missing && proof.Tip != "-" {
+			return nil, errors.New("Codeup 无法确认门禁时的工作分支")
+		}
+		return nil, nil
+	}
+	var m change
+	if _, err := c.request(ctx, c.repoURL+"/changeRequests/"+strconv.Itoa(proof.IID), nil, &m); err != nil {
+		return nil, err
+	}
+	if m.LocalID != proof.IID || m.SourceProjectID != repo || m.TargetProjectID != repo || m.SourceBranch != proof.Source || m.TargetBranch != proof.Target {
+		return nil, errors.New("Codeup 合并请求与门禁记录的仓库或分支不一致")
+	}
+	mr, err := m.delivery(c.path)
+	if err != nil {
+		return nil, err
+	}
+	if mr.State != "merged" && (missing || mr.State != "opened") {
+		return nil, errors.New("Codeup 源分支缺失或合并请求已关闭")
+	}
+	mr.HeadSHA, err = c.ReviewHead(ctx, mr.IID)
+	if err != nil {
+		return nil, err
+	}
+	if mr.HeadSHA != proof.Tip {
+		return nil, errors.New("Codeup 合并请求的源提交与门禁记录不一致")
+	}
+	return []domain.DeliveryMR{mr}, nil
+}
+
 func (c *Client) CheckMRRead(ctx context.Context, id int64) error {
 	var list []change
 	_, err := c.request(ctx, fmt.Sprintf("%s/changeRequests?projectIds=%d&perPage=1", c.orgURL, id), nil, &list)

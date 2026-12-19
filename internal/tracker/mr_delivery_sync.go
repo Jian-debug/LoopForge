@@ -34,7 +34,7 @@ type MRDeliveryStore interface {
 
 // StartMRStateSync launches a background loop that discovers MR links and
 // refreshes merge states from Gongfeng MCP into MySQL.
-func (s *Service) StartMRStateSync(store MRDeliveryStore) {
+func (s *Service) StartMRStateSync(store MRDeliveryStore, retryCodeup ...func()) {
 	if s == nil || store == nil {
 		return
 	}
@@ -48,14 +48,20 @@ func (s *Service) StartMRStateSync(store MRDeliveryStore) {
 	ticker, stopCh := s.mrTicker, s.mrStopCh
 	s.autoMu.Unlock()
 
-	go func() {
+	sync := func() {
 		s.syncMRDeliveryStates(store)
+		for _, retry := range retryCodeup {
+			retry()
+		}
+	}
+	go func() {
+		sync()
 		for {
 			select {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				s.syncMRDeliveryStates(store)
+				sync()
 			}
 		}
 	}()

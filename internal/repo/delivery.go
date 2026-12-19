@@ -410,6 +410,16 @@ func (r *DeliveryRepo) ReconcileUnlinkedDeliveryMRs() error {
 	return nil
 }
 
+// PendingCodeupDeliveries survives a restart between settling a run and registering its MRs.
+func (r *DeliveryRepo) PendingCodeupDeliveries(before time.Time) ([]string, error) {
+	var ids []string
+	err := r.DB.Table("run_events AS p").
+		Where("p.type = ? AND p.ts < ?", "codeup.delivery.pending", before.UTC()).
+		Where("NOT EXISTS (SELECT 1 FROM run_events d WHERE d.run_id = p.run_id AND d.seq > p.seq AND d.type = ?)", "codeup.delivery.registered").
+		Distinct("p.run_id").Pluck("p.run_id", &ids).Error
+	return ids, err
+}
+
 // ReconcileCompletedDeliveries locks issues whose latest LOOP already succeeded
 // but were created before delivery locking shipped.
 func (r *DeliveryRepo) ReconcileCompletedDeliveries() error {

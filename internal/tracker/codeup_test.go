@@ -50,6 +50,7 @@ func TestCodeupDeliveryLifecycle(t *testing.T) {
 	old := codeupHTTPClient
 	t.Cleanup(func() { codeupHTTPClient = old })
 	state, target := "UNDER_REVIEW", "release"
+	deleted := false
 	codeupHTTPClient = func(gitegress.HTTPSHostLookup) *http.Client {
 		return &http.Client{Transport: codeupTransport(func(req *http.Request) (*http.Response, error) {
 			if req.Header.Get("x-yunxiao-token") != "test-token" || req.Method != "GET" {
@@ -58,9 +59,12 @@ func TestCodeupDeliveryLifecycle(t *testing.T) {
 			body := ""
 			switch {
 			case strings.HasSuffix(req.URL.Path, "/branches/work"):
+				if deleted {
+					return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(""))}, nil
+				}
 				body = `{"name":"work","commit":{"id":"abc"}}`
 			case strings.HasSuffix(req.URL.Path, "/changeRequests/7"):
-				body = fmt.Sprintf(`{"localId":7,"status":%q,"targetBranch":%q}`, state, target)
+				body = fmt.Sprintf(`{"localId":7,"sourceProjectId":3,"targetProjectId":3,"sourceBranch":"work","status":%q,"targetBranch":%q}`, state, target)
 			case strings.HasSuffix(req.URL.Path, "/changeRequests"):
 				body = `[{"sourceProjectId":3,"targetProjectId":3,"sourceBranch":"work","targetBranch":"release","localId":7,"state":"TO_BE_MERGED"}]`
 			case strings.HasSuffix(req.URL.Path, "/changeRequests/7/diffs/patches"):
@@ -80,7 +84,7 @@ func TestCodeupDeliveryLifecycle(t *testing.T) {
 	if err != nil || len(mrs) != 1 || mrs[0].HeadSHA != "abc" {
 		t.Fatal(mrs, err)
 	}
-	q.CodeupProof = &domain.CodeupGateProof{Tip: "abc"}
+	q.CodeupProof = &domain.CodeupGateProof{Project: project, Source: "work", Target: "release", Tip: "abc"}
 	if got, err := s.FindBranchMRsInto(q); err != nil || len(got) != 0 {
 		t.Fatal("unchanged repository", got, err)
 	}
@@ -91,6 +95,19 @@ func TestCodeupDeliveryLifecycle(t *testing.T) {
 			t.Fatalf("accepted a push after gate, iid=%d", iid)
 		}
 	}
+	deleted, state = true, "MERGED"
+	if _, err := s.FindBranchMRsInto(q); err == nil {
+		t.Fatal("accepted a deleted ref with a stale review")
+	}
+	q.CodeupProof.Tip = "abc"
+	if got, err := s.FindBranchMRsInto(q); err != nil || len(got) != 1 || got[0].State != "merged" {
+		t.Fatal(got, err)
+	}
+	state = "UNDER_REVIEW"
+	if _, err := s.FindBranchMRsInto(q); err == nil {
+		t.Fatal("accepted an unmerged review with a deleted ref")
+	}
+	deleted = false
 	mrs[0].RegisteredBy = user.ID
 	if err := st.MarkIssueDeliveredFromSOPMRs("i1", mrs, time.Now()); err != nil {
 		t.Fatal(err)
