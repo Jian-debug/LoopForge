@@ -94,7 +94,7 @@ func TestClientEndpointsAndErrors(t *testing.T) {
 	for _, call := range []func() error{
 		func() error { _, err := c.RenewLease(ctx, "x"); return err },
 		func() error { _, err := c.TaskControl(ctx, "x"); return err },
-		func() error { return c.SendEvents(ctx, "x", nil) },
+		func() error { return c.SendEvents(ctx, "x", 1, nil) },
 		func() error { return c.Complete(ctx, "x", CompleteRequest{}) },
 		func() error { return c.CompletePreview(ctx, "p") },
 	} {
@@ -356,13 +356,17 @@ func TestDetectionProviderAndDaemonBasics(t *testing.T) {
 func TestEventBatcherAndExecHelpers(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/events") {
+			var batch struct{ Attempt int }
+			if err := json.NewDecoder(r.Body).Decode(&batch); err != nil || batch.Attempt != 2 {
+				t.Errorf("event attempt=%d, err=%v", batch.Attempt, err)
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-	b := newEventBatcher(domain.RunnerTask{ID: "task"}, NewClient(server.URL))
+	b := newEventBatcher(domain.RunnerTask{ID: "task", Attempt: 2}, NewClient(server.URL))
 	b.addLine("stdout", "line")
 	b.addLine("stderr", "error")
 	b.addObservation(domain.TelemetryEvent{Name: "custom", Message: "obs"})

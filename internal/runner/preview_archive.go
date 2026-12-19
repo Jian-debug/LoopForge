@@ -58,6 +58,6 @@ func (d *Daemon) executePreviewArchive(ctx context.Context, task domain.RunnerTa
 		return execResult{status: domain.RunnerTaskFailed, errMsg: uploadErr.Error()}
 	}
 	_ = d.client.CompletePreview(ctx, spec.PreviewID)
-	_ = d.client.SendEvents(ctx, task.ID, []domain.RunnerTaskEvent{{Seq: 1, Type: "system", Data: "preview archive uploaded", Ts: time.Now().UTC()}})
+	_ = d.client.SendEvents(ctx, task.ID, task.Attempt, []domain.RunnerTaskEvent{{Seq: 1, Type: "system", Data: "preview archive uploaded", Ts: time.Now().UTC()}})
 	return execResult{status: domain.RunnerTaskSuccess, exitCode: 0, result: "preview archived"}
 }

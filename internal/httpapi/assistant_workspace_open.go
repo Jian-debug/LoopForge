@@ -600,7 +600,7 @@ func (h *agentToolGateway) startConversationWorkspace(s *AgentToolSession, conv 
 		direct = &sandbox
 	}
 	return h.engine.StartConversationWorkspace(title, domain.TelemetryContext{DispatchSandbox: direct,
-		ProjectID: s.ProjectID, ResponsibleUserID: s.UserID,
+		ProjectID: s.ProjectID, ResponsibleUserID: s.UserID, TriggerUserID: s.UserID,
 		ExecutionPinned: true, ExecutionMode: target.Pool, ExecutionRunnerID: target.RunnerID,
 	}, sandbox.ID)
 }
