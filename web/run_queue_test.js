@@ -214,13 +214,18 @@ async function main() {
   assert.equal(drawerState.issueDetailData.run.nodes.verify.output,'approved');
   full.workflowSnapshot.nodes[1].codeupMergeTarget='target';
   live.refreshLiveIssue({id:'r',status:'succeeded'});
-  live.refreshLiveIssue({id:'other',status:'failed'});
   await flush();
   assert.equal(synced,2);
+  // Reopening A or receiving the success of B on an older stream must
+  // neither duplicate A's probes nor cancel them while A is visible.
+  void live.followCodeupDelivery('i',full);
+  live.refreshLiveIssue({id:'other',status:'succeeded',executionContext:{issueId:'j'},workflowSnapshot:full.workflowSnapshot});
+  await flush();
+  assert.equal(delays.length,1);
   // The first registration failed. Recovery can take more than one five-minute scan.
   for(let step=0;step<15;step++){delays.shift()();await flush()}
   assert.ok(elapsed>300000);
-  assert.equal(synced,2);
+  assert.equal(synced,3);
   assert.equal(drawerState.issueDetailData.issue.status,'in_progress');
   registered=true;summary.revision=5;
   delays.shift()();await flush();
@@ -228,14 +233,24 @@ async function main() {
   assert.equal(drawerState.issueDetailData.run.revision,5);
   assert.equal(drawerState.issueDetailData.run.nodes.verify.output,'approved');
   assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
-  delays.shift()();await flush();
   assert.equal(delays.length,0);
+  assert.equal(drawerState.codeupDeliveryWatches.size,0);
+  drawerState.drawerOpen=false;
+  drawerState.currentView='issues';
+  drawerState.data.issues=[{id:'i'},{id:'j'}];
+  void live.followCodeupDelivery('i',full);
+  void live.followCodeupDelivery('j',{id:'other'});
+  assert.equal(delays.length,2);
+  drawerState.currentView='runs';
+  delays.shift()();delays.shift()();await flush();
+  assert.equal(delays.length,0);
+  assert.equal(drawerState.codeupDeliveryWatches.size,0);
 
   const liveState={selectedRun:'r',data:{runs:[]}},intervals=new Map();let timer=0,status='queued',applied=[];
   const polling={state:liveState,api:async()=>({id:'r',status,executionContext:{issueId:'i'}}),refreshIssues:()=>synced++,setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
   load(polling,['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
-  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,4);
+  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,5);
 
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,

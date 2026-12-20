@@ -112,22 +112,26 @@ function refreshLiveIssue(run){
 // A successful run can precede delivery registration by several tracker cycles.
 // Follow just the visible requirement, not all runs on a fixed timeout budget.
 async function followCodeupDelivery(issueId,run){
-  const watch=state.codeupDeliveryWatch={};
-  for(let delay=2000;state.codeupDeliveryWatch===watch;delay=Math.min(30000,delay*3)){
-    await new Promise(resolve=>setTimeout(resolve,delay));
-    if(state.codeupDeliveryWatch!==watch)return;
-    const detail=state.drawerOpen?state.issueDetailData:null;
-    if(state.drawerOpen?detail?.run?.id!==run.id:state.currentView!=='issues')return;
-    const issue=detail?.issue||state.data?.issues?.find(i=>i.id===issueId);
-    if(!issue||issue.id!==issueId||deliveryLocked(issue)||['closed','cancelled'].includes(issue.status)||
-      (run.executionContext?.taskId&&issue.latestTaskId!==run.executionContext.taskId))return;
-    if(document.hidden)continue;
-    try{
-      const {issue:latest}=await api(`/api/issues/${encodeURIComponent(issueId)}`,{silent:true});
-      if(state.codeupDeliveryWatch!==watch)return;
-      if(['status','latestTaskId','deliveryState','deliveryMrState','deliveryMrUrl','deliveryUpdatedAt'].some(k=>latest[k]!==issue[k]))await refreshIssues();
-    }catch{}
-  }
+  const watches=state.codeupDeliveryWatches??=new Set();
+  if(watches.has(run.id))return;
+  const current=()=>{
+    if(state.drawerOpen)return state.issueDetailData?.run?.id===run.id?state.issueDetailData.issue:null;
+    if(state.currentView==='issues')return state.data?.issues?.find(i=>i.id===issueId);
+  };
+  watches.add(run.id);
+  try{
+    for(let delay=2000;;delay=Math.min(30000,delay*3)){
+      const issue=current();
+      if(!issue||issue.id!==issueId||deliveryLocked(issue)||['closed','cancelled'].includes(issue.status)||
+        (run.executionContext?.taskId&&issue.latestTaskId!==run.executionContext.taskId))return;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      if(document.hidden||!current())continue;
+      try{
+        const {issue:latest}=await api(`/api/issues/${encodeURIComponent(issueId)}`,{silent:true});
+        if(current()&&['status','latestTaskId','deliveryState','deliveryMrState','deliveryMrUrl','deliveryUpdatedAt'].some(k=>latest[k]!==issue[k]))await refreshIssues();
+      }catch{}
+    }
+  }finally{watches.delete(run.id)}
 }
 function startLiveRun(id){
   stopLiveRun();
