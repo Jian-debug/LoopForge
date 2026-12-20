@@ -1874,6 +1874,7 @@ Object.assign(window.LF_I18N_EN, {
   "不是你创建的对话以只读方式打开": "Conversations you didn't create open read-only",
   "对话提交的 MR 已合入默认分支": "The MR submitted in the chat was merged into the default branch",
   "对话提交的 MR 已合入集成分支，尚未进默认分支": "The MR submitted in the chat was merged into the integration branch but isn't in the default branch yet",
+  "关联 MR 已合入目标分支。如需继续修改，请用重新触发再开一条 LOOP。": "Linked MR merged into the target branch. To keep changing it, retrigger to start a new LOOP run.",
   "关联 MR 已合入默认分支。如需继续修改，请用重新触发再开一条 LOOP。": "Linked MR merged into the default branch. To keep changing it, retrigger to start a new LOOP run.",
   "关联 MR 已合入集成分支，尚未进默认分支。如需继续修改，请用重新触发再开一条 LOOP。": "Linked MR merged into the integration branch, not yet the default branch. To keep changing it, retrigger to start a new LOOP run.",
   "MR 没有合入就关闭了，需要继续时在对话里重新提交": "The MR was closed without merging; submit a new one in the chat to continue",
