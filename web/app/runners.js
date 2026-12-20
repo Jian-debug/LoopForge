@@ -434,8 +434,7 @@ function runnerActivityRow(item){
   const missing=terminal?'—':lfT('未上报','Not reported');
   const model=item.model||(item.requestedModel?lfT(`${item.requestedModel}（配置）`,`${item.requestedModel} (configured)`):missing);
   const changed=item.model&&item.requestedModel&&item.model!==item.requestedModel;
-  const auth=item.selectionSource==='platform_shared'?executionCredentialLabel({credentialSource:'platform_shared'}):
-    item.credentialSource==='personal'?runnerPersonalAuthLabel(item.provider):runnerAuthLabel[item.credentialSource];
+  const auth=executionCredentialLabel({kind:item.provider,credentialSource:item.selectionSource==='platform_shared'?'platform_shared':item.credentialSource});
   const effort=item.effort||(item.selectionSource?lfT('模型默认','Model default'):lfT('未记录','Not recorded'));
   return `<tr data-i18n-data>
     <td><b>${escapeHTML(title)}</b><small>${escapeHTML(formatTimestamp(item.createdAt))}</small><small>${escapeHTML(item.id)}</small></td>
