@@ -652,14 +652,18 @@ async function refreshOpenIssue(issues,runs,opt){
   const keepClarifyStream=state.issueDetailTab==='clarify'&&detail.issue.clarification?.status==='analyzing'&&issue.clarification?.status==='analyzing';
   detail.issue=issue;
   detail.task=task;
-  if(run){
-    const previous=detail.run;
-    detail.run=previous?.id===run.id&&previous.workflowSnapshot?.nodes?.length?{...previous,...run,workflowSnapshot:previous.workflowSnapshot}:run;
-  }
-  try{
-    const snapshot=await api(`/api/issues/${encodeURIComponent(id)}/requirement`,opt);
-    if(snapshot&&detail.issue===issue)detail.requirement=snapshot;
-  }catch{}
+  // List summaries strip node output, artifacts and the workflow graph.
+  // Keep the live detail at the same revision, otherwise load its full successor.
+  if(runId&&detail.run?.id!==runId)detail.run=null;
+  const previous=detail.run;
+  const needRun=runId&&(!previous?.revision||run?.revision>previous.revision);
+  const [snapshot,full]=await Promise.all([
+    api(`/api/issues/${encodeURIComponent(id)}/requirement`,opt).catch(()=>null),
+    needRun?api(`/api/runs/${encodeURIComponent(runId)}`,opt).catch(()=>null):null
+  ]);
+  if(detail.issue!==issue)return;
+  if(snapshot)detail.requirement=snapshot;
+  if(full&&full.id===runId&&detail.run===previous)detail.run=full;
   if(!keepClarifyStream&&state.drawerOpen&&state.issueDetailData===detail&&detail.issue===issue)renderIssueDetailTab();
 }
 function fillIssueRepositories(projectId,selected){
@@ -1428,6 +1432,11 @@ async function resumeRun(runId,fromEl){
     if(state.drawerOpen&&issueId)openIssueDetail(issueId,'sop');
   }catch(err){toast(err.message)}
 }
+function issueTaskActive(task,run){
+  if(!task||!['queued','dispatched','running'].includes(task.status))return false;
+  return !['succeeded','failed','cancelled'].includes(normalizeRunStatus(run?.status))||
+    Object.values(run?.nodes||{}).some(n=>['running','pending_input'].includes(n?.status));
+}
 async function triggerIssue(issueId,workflowId){
   const issue=(state.data.issues||[]).find(i=>i.id===issueId);
   if(!issue)return toast('未找到工作项');
@@ -1438,8 +1447,7 @@ async function triggerIssue(issueId,workflowId){
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
   const laneRun=laneTask?.runId&&(state.data.runs||[]).find(r=>r.id===laneTask.runId);
-  const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status)&&
-    !['succeeded','failed','cancelled'].includes(normalizeRunStatus(laneRun?.status));
+  const active=issueTaskActive(laneTask,laneRun);
   const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
     laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
   if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;

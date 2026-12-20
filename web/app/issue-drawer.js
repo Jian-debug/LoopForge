@@ -703,9 +703,15 @@ function issueCodeupRepos(issue){
   if(!ids.size)ids.add((state.data.projects||[]).find(p=>p.id===issue.projectId)?.defaultRepositoryId);
   return (state.data.repositories||[]).filter(r=>r.projectId===issue.projectId&&ids.has(r.id)&&/^(?:https:\/\/codeup\.aliyun\.com(?::443)?\/|git@codeup\.aliyun\.com:|ssh:\/\/git@codeup\.aliyun\.com(?::22)?\/)/i.test(r.cloneUrl));
 }
-function codeupReviewProgress(run){
+function codeupReviewStep(run){
   const steps=run?.workflowSnapshot?.nodes||[];
-  const last=steps.find(n=>n.codeupMergeTarget)||steps.find(n=>n.id==='merge-pr'&&steps.some(x=>x.id==='intake'&&x.script?.includes('codeup-mr')));
+  // Public run snapshots omit scripts but retain the intake artifact contract.
+  const intake=steps.find(n=>n.id==='intake');
+  const codeup=intake?.script?.includes('codeup-mr')||intake?.artifactOutputs?.some(a=>a.path==='.agentflow/codeup/candidate.json');
+  return steps.find(n=>n.codeupMergeTarget)||(codeup&&steps.find(n=>n.id==='merge-pr'));
+}
+function codeupReviewProgress(run){
+  const last=codeupReviewStep(run);
   if(!last)return '';
   const stages=[['verify',lfT('审查','Review')],['quick',lfT('快检','Checks')]];
   if(last.codeupMergeTarget)stages.push([last.id,lfT('合并','Merge')]);

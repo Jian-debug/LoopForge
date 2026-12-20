@@ -13,7 +13,7 @@ const ctx = vm.createContext({
   escapeHTML:s=>String(s).replaceAll('<','&lt;'), flowFold:(id,title,hint,body)=>body
 });
 vm.runInContext(flows.slice(flows.indexOf('function codeupReviewSteps('),flows.indexOf('function renderProperties(')),ctx);
-vm.runInContext(issues.slice(issues.indexOf('function codeupReviewProgress('),issues.indexOf('function issueCodeupPanel(')),ctx);
+vm.runInContext(issues.slice(issues.indexOf('function codeupReviewStep('),issues.indexOf('function issueCodeupPanel(')),ctx);
 const parent = {id:'push',type:'script',position:{x:0,y:0}};
 assert.equal(ctx.codeupReviewPane(parent),'');
 state.data.repositories.push({projectId:'p',cloneUrl:'https://codeup.aliyun.com/org/repo.git'});
@@ -38,6 +38,8 @@ assert.ok(!nodes[3].codeupTrustProtection);
 assert.match(ctx.codeupReviewPane(nodes[3]),/可能合入未审查的提交.*留空目标分支，仅启用审查/);
 const run={id:'run-1',workflowSnapshot:state.workflow,nodes:{verify:{status:'succeeded'},quick:{status:'failed',error:'<unsafe>'}}};
 assert.match(ctx.codeupReviewProgress(run),/仅审查/);
+const slim={...run,workflowSnapshot:{nodes:nodes.map(n=>({...n,script:undefined}))}};
+assert.match(ctx.codeupReviewProgress(slim),/仅审查/);
 nodes[3].codeupMergeTarget='accept/test';
 const html=ctx.codeupReviewProgress(run);
 assert.match(html,/accept\/test/);

@@ -183,20 +183,54 @@ async function main() {
   await drawer.openIssueDetail('i','overview');
   assert.equal(drawerState.issueDetailData.run.id,'r');
 
-  let synced=0;
-  const live=load({state:drawerState,refreshIssues:()=>synced++},['normalizeRunStatus','refreshLiveIssue']);
-  drawerState.issueDetailData.run.workflowSnapshot={nodes:[{codeupMergeTarget:'target'}]};
+  const full=drawerState.issueDetailData.run;
+  full.revision=4;
+  full.nodes={verify:{status:'succeeded',output:'approved'}};
+  full.workflowSnapshot={nodes:[{id:'intake',artifactOutputs:[{path:'.agentflow/codeup/candidate.json'}]},{id:'merge-pr'}]};
+  const summary={...full,nodes:{verify:{status:'succeeded'}},workflowSnapshot:{id:'wf'},artifacts:undefined};
+  const task={id:'new',issueId:'i',runId:'r',status:'running'};
+  drawerState.data.tasks=[task];
+  drawerState.data.issues=[{id:'i',latestTaskId:'new',status:'in_progress'}];
+  let synced=0,registered=false;
+  const delays=[];
+  const live=load({state:drawerState,renderIssueDetailTab:()=>{},setTimeout:fn=>delays.push(fn),
+    api:async path=>path==='/api/runs/r'?{...full,revision:5}:{},
+    refreshIssues:async()=>{
+      synced++;
+      if(registered)drawerState.data.issues[0]={id:'i',latestTaskId:'new',deliveryState:'merged'};
+      await live.refreshOpenIssue(drawerState.data.issues,[summary],{});
+    }},['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','followCodeupDelivery','deliveryLocked',
+         'latestIssueTask','latestIssueRun','refreshOpenIssue','issueTaskActive']);
+  for(const status of ['failed','cancelled']){
+    assert.equal(live.issueTaskActive(task,{status,nodes:{}}),false);
+    for(const active of ['running','pending_input'])
+      assert.equal(live.issueTaskActive(task,{status,nodes:{parallel:{status:active}}}),true);
+  }
   live.refreshLiveIssue({id:'r',status:'running',nodes:{intake:{status:'succeeded'}}});
-  assert.equal(synced,1);
+  await flush();
+  assert.equal(synced,1); // review only, no script in the public run
+  assert.equal(drawerState.issueDetailData.run.nodes.verify.output,'approved');
+  full.workflowSnapshot.nodes[1].codeupMergeTarget='target';
   live.refreshLiveIssue({id:'r',status:'succeeded'});
   live.refreshLiveIssue({id:'other',status:'failed'});
+  await flush();
   assert.equal(synced,2);
+  delays.shift()();await flush();
+  assert.equal(drawerState.issueDetailData.issue.status,'in_progress');
+  registered=true;summary.revision=5;
+  delays.shift()();await flush();
+  assert.equal(drawerState.issueDetailData.issue.deliveryState,'merged');
+  assert.equal(drawerState.issueDetailData.run.revision,5);
+  assert.equal(drawerState.issueDetailData.run.nodes.verify.output,'approved');
+  assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
+  delays.shift()();await flush();
+  assert.equal(delays.length,0);
 
   const liveState={selectedRun:'r',data:{runs:[]}},intervals=new Map();let timer=0,status='queued',applied=[];
   const polling={state:liveState,api:async()=>({id:'r',status,executionContext:{issueId:'i'}}),refreshIssues:()=>synced++,setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(polling,['normalizeRunStatus','refreshLiveIssue','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
+  load(polling,['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
-  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,3);
+  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,5);
 
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,

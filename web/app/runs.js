@@ -99,14 +99,25 @@ function applyRunPayload(run,{list=true}={}){
 }
 function refreshLiveIssue(run){
   const previous=state.drawerOpen&&state.issueDetailData?.run;
+  const issueId=run.executionContext?.issueId||(previous?.id===run.id&&state.issueDetailData.issue?.id);
+  if(!issueId)return;
+  const review=codeupReviewStep(run)||(previous?.id===run.id&&codeupReviewStep(previous));
   if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){
-    if(previous?.id===run.id||run.executionContext?.issueId)void refreshIssues();
-    return;
+    void refreshIssues();
+    if(review&&run.status==='succeeded')void followCodeupDelivery(issueId,run);
+  }else if(review&&previous?.id===run.id&&previous.nodes?.intake?.status!=='succeeded'&&run.nodes?.intake?.status==='succeeded'){
+    void refreshIssues();
   }
-  if(previous?.id!==run.id)return;
-  // The Codeup intake publishes the MR before the review and checks finish.
-  if(previous.nodes?.intake?.status!=='succeeded'&&run.nodes?.intake?.status==='succeeded'&&
-    previous.workflowSnapshot?.nodes?.some(n=>n.codeupMergeTarget))void refreshIssues();
+}
+// The terminal event precedes remote MR resolution and the delivery transaction.
+// Stop once delivery is visible or this task has been superseded.
+async function followCodeupDelivery(issueId,run){
+  for(const delay of [2000,6000,20000,60000]){
+    await new Promise(resolve=>setTimeout(resolve,delay));
+    const issue=(state.data.issues||[]).find(i=>i.id===issueId);
+    if(!issue||deliveryLocked(issue)||(run.executionContext?.taskId&&issue.latestTaskId!==run.executionContext.taskId))return;
+    await refreshIssues();
+  }
 }
 function startLiveRun(id){
   stopLiveRun();
