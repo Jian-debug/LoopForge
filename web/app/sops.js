@@ -115,16 +115,23 @@ function sopResourceRequirements(w){
   else if(driver==='docker')rows.push({key:'run-docker',label:'Docker',ok:state.data?.capabilities?.docker!==false,hint:state.data?.capabilities?.docker===false?'平台连不上 Docker，这个 LOOP 现在跑不了。重新运行 scripts/install.sh 会自动安装并挂载 Docker。':'在隔离的 Docker 沙箱里运行，首次运行会构建镜像，需要几分钟。'});
   return rows;
 }
+function sopAgentSteps(check){
+  return [...(check.steps||[]),...(check.childSteps||[])].filter(step=>step.type==='agent');
+}
+function pendingCredentialChip(){
+  return sopBadge(lfT('认证方式待核验','Authentication to verify'),'neutral','circle');
+}
 function sopCredentialChips(check){
-  const steps=[...(check.steps||[]),...(check.childSteps||[])];
   const badges=new Set();
-  for(const ex of [...(check.executors||[]),...steps.map(step=>step.executor)]){
-    if(!ex?.kind)continue;
-    const missing=ex.configured===false;
-    const auth=missing?lfT('未配置','Missing'):executionCredentialLabel(ex);
-    const label=`${ex.name||ex.kind} · ${auth||lfT('待核验','To verify')}`;
+  for(const ex of [...(check.executors||[]),...sopAgentSteps(check).map(step=>step.executor)]){
+    if(!ex){
+      badges.add(pendingCredentialChip());
+      continue;
+    }
+    const auth=executionCredentialStatus(ex);
+    const label=`${ex.name||ex.kind||lfT('认证方式','Authentication')} · ${auth.label}`;
     const hint=check.machine?lfT(`本次核验 ${check.machine} · ${label}`,`Checked on ${check.machine} · ${label}`):label;
-    badges.add(sopBadge(label,missing?'warn':auth?'success':'neutral',missing?'alert':auth?'check':'circle',hint));
+    badges.add(sopBadge(label,auth.tone,auth.icon,hint));
   }
   return [...badges].join('');
 }
@@ -132,7 +139,7 @@ function sopRunRequirementChips(w){
   const resources=sopResourceRequirements(w).map(r=>sopBadge((r.ok?'':'需要 ')+r.label,r.ok?'success':'warn',r.ok?'check':'alert',r.hint)).join('');
   const needsAuth=w.status!=='archived'&&(w.preview?.enabled||w.nodes?.some(n=>n.type==='agent'||n.type==='sop'));
   if(!needsAuth&&!resources)return '';
-  const auth=needsAuth?`<span data-sop-auth="${escapeHTML(w.id)}">${sopBadge(lfT('认证方式待核验','Authentication to verify'),'neutral','circle')}</span>`:'';
+  const auth=needsAuth?`<span data-sop-auth="${escapeHTML(w.id)}">${pendingCredentialChip()}</span>`:'';
   return `<div class="sop-requirements" aria-label="运行条件">${auth}${resources}</div>`;
 }
 // The catalog also renders in the background. Only check cards that come into view.
@@ -275,6 +282,12 @@ function executionCredentialLabel(ex){
     default:return '';
   }
 }
+function executionCredentialStatus(ex){
+  const label=executionCredentialLabel(ex);
+  if(label)return {label,tone:'success',icon:'check'};
+  if(ex?.configured===false)return {label:lfT('当前不可用','Unavailable'),tone:'warn',icon:'alert'};
+  return {label:lfT('待核验','To verify'),tone:'neutral',icon:'circle'};
+}
 function executionChoiceHTML(ex){
   const pending=lfT('待核验','To verify'),missing=lfT('未配置','Missing');
   const known=ex?.selectionSource&&ex.kind;
@@ -282,13 +295,13 @@ function executionChoiceHTML(ex){
     [lfT('执行器','Executor'),ex?.name||ex?.kind||(ex?missing:pending)],
     [lfT('模型','Model'),ex?.model||(known?lfT('CLI 默认','CLI default'):pending)],
     [lfT('思考强度','Reasoning effort'),ex?.effort||(known?lfT('模型默认','Model default'):pending)],
-    [lfT('认证方式','Authentication'),executionCredentialLabel(ex)||(ex?.configured===false?lfT('当前不可用','Unavailable'):pending)],
+    [lfT('认证方式','Authentication'),executionCredentialStatus(ex).label],
     [lfT('选择来源','Selection source'),ex?.selectionSource?executionSourceLabel(ex.selectionSource):pending]
   ];
   return `<dl class="execution-choice" data-i18n-data>${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>`;
 }
 function workflowExecutionPreview(check){
-  const steps=[...(check.steps||[]),...(check.childSteps||[])].filter(step=>step.type==='agent');
+  const steps=sopAgentSteps(check);
   if(!steps.length)return '';
   const hint=['automatic','cloud_pool'].includes(check.target)
     ?lfT('按本次核验的机器预估，实际分配后可能变化。','Estimated for the checked machine. Assignment may change the selection.')
@@ -320,7 +333,7 @@ function workflowReadinessDetails(workflow,check){
   const settingsButton=(key,label)=>`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(key)}">${escapeHTML(label)}</button>`;
   const executors=(check.executors||[]).map(ex=>{
     const name=ex.name||ex.kind||lfT('责任人的默认执行器','Responsible user’s default executor');
-    return `<li class="req-row"><div><b>${escapeHTML(lfT(`执行器 · ${name}`,`Executor · ${name}`))}</b>${credentialLabel(ex)?`<p>${credentialLabel(ex)}</p>`:''}</div><span>${ex.configured?configuredText:missingText}</span> ${ex.configured?'':settingsButton('run-executor',lfT('配置执行器','Configure executor'))}</li>`;
+    return `<li class="req-row"><div><b>${escapeHTML(lfT(`执行器 · ${name}`,`Executor · ${name}`))}</b>${credentialLabel(ex)?`<p>${credentialLabel(ex)}</p>`:''}</div><span>${ex.configured?configuredText:executionCredentialStatus(ex).label}</span> ${ex.configured?'':settingsButton('run-executor',lfT('配置执行器','Configure executor'))}</li>`;
   });
   const declared=requirements.map(row=>{
     const step=row.nodeId&&workflowNodeName(workflow,row.nodeId);

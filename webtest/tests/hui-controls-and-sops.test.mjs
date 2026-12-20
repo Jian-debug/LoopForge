@@ -337,7 +337,26 @@ test('card authentication distinguishes personal, unavailable and unverified cre
   const badges = (ex) => app.evaluate(`sopCredentialChips({executors:[${JSON.stringify(ex)}]})`);
   assert.match(badges({kind:'codex',configured:true,credentialSource:'personal'}),/个人凭据 · API Key/);
   assert.doesNotMatch(badges({kind:'claude-code',configured:true,credentialSource:'personal'}),/API Key/);
-  assert.match(badges({kind:'codex',configured:false}),/未配置/);
+  assert.match(badges({kind:'codex',configured:false}),/当前不可用/);
   assert.match(badges({kind:'codex',configured:true}),/待核验/);
   assert.doesNotMatch(badges({kind:'codex',name:'<b>Codex',configured:false}),/<b>|API Key/);
+});
+
+test('partial preflight keeps unresolved agent steps next to known credentials', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const [chips,details] = app.evaluate(`(() => {
+    const check={
+      steps:[{type:'agent',executor:{kind:'codex',configured:true,credentialSource:'runner_login'}},{type:'script'}],
+      childSteps:[{type:'agent'},{type:'agent',executor:{kind:'codebuddy',configured:false}}]
+    };
+    return [sopCredentialChips(check),workflowExecutionPreview(check)];
+  })()`);
+  for(const html of [chips,details]){
+    assert.match(html,/Runner 本机登录/);
+    assert.match(html,/待核验/);
+    assert.match(html,/当前不可用/);
+    assert.doesNotMatch(html,/未配置|API Key/);
+  }
+  assert.equal(app.evaluate("sopCredentialChips({steps:[{type:'script'},{type:'approval'}]})"),'');
 });
