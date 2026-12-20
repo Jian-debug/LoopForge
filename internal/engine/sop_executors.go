@@ -16,6 +16,9 @@ type SOPExecutorRequirement struct {
 	Name             string `json:"name"`
 	Configured       bool   `json:"configured"`
 	CredentialSource string `json:"credentialSource,omitempty"`
+	Model            string `json:"model,omitempty"`
+	Effort           string `json:"effort,omitempty"`
+	SelectionSource  string `json:"selectionSource,omitempty"`
 }
 
 var errSOPExecutorUnconfigured = errors.New("请在个人配置中添加当前执行环境可用的执行器，再重试此节点")
@@ -26,6 +29,7 @@ type sopExecutorAccess struct {
 	usesRunner      bool
 	execution       domain.TelemetryContext
 	sharedCodeBuddy bool
+	sponsoredModels []string
 }
 
 func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess {
@@ -35,9 +39,10 @@ func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
 	user, _ := s.User(ec.ResponsibleUserID)
 	runner, _ := s.Runner(ec.ExecutionRunnerID)
+	cb := resolveCodeBuddyCredential(s, user.ID)
 	return sopExecutorAccess{
 		user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec,
-		sharedCodeBuddy: resolveCodeBuddyCredential(s, user.ID).Sponsored,
+		sharedCodeBuddy: cb.Sponsored, sponsoredModels: cb.SponsoredModels,
 	}
 }
 
@@ -304,14 +309,22 @@ func (e *Engine) planSOPExecutorSteps(wf domain.WorkflowDefinition, ec domain.Te
 				Kind: ex.Kind, Name: ex.Name, Configured: ex.Kind != "" && access.configured(ex.Kind),
 			}
 			if steps != nil {
-				if requirement.Configured {
-					requirement.CredentialSource = access.credentialSource(ex.Kind)
+				// Keep the aggregate requirements provider-only. Two steps using
+				// one CLI may select different models or reasoning efforts.
+				choice := requirement
+				if d, inherited := selected[node.ID]; inherited {
+					choice = access.defaultPreview(d)
+				} else {
+					choice.Model, choice.Effort = ex.Model, ex.Effort
+					choice.SelectionSource = fixedSelectionSource(node, role)
+					access.describeCredential(&choice)
 				}
+				requirement.CredentialSource = choice.CredentialSource
 				roleName := role.Name
 				if lang == locale.English && (wf.Generic || wf.ID == BaselineAlignWorkflowID || roleIDs[role.ID]) {
 					roleName = role.LocalizedTemplateRole(lang).Name
 				}
-				steps[index].Role, steps[index].Executor = roleName, &requirement
+				steps[index].Role, steps[index].Executor = roleName, &choice
 			}
 			if !seen[ex.Kind] {
 				seen[ex.Kind] = true

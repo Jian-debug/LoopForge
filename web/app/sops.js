@@ -233,6 +233,48 @@ function workflowStepsHTML(workflow){
   if(!groups.length)return `<p>${lfT('还没有步骤','No steps yet')}</p>`;
   return `<ol class="sop-readiness-steps">${groups.map(group=>`<li>${escapeHTML(group.map(workflowStepLabel).join(lfT('、',', ')))}${group.length>1?` <small>${lfT('同一阶段','same stage')}</small>`:''}</li>`).join('')}</ol>`;
 }
+function executionSourceLabel(source){
+  const labels={
+    role:lfT('角色指定','Role setting'),node:lfT('节点指定','Step setting'),
+    preview:lfT('预览构建配置','Preview build'),builtin:lfT('平台内置默认','Built-in default'),
+    responsible:lfT('责任人默认','Run owner default'),personal:lfT('责任人个人偏好','Run owner preference'),
+    personal_catalog:lfT('个人模型目录首项','First personal model'),
+    runner_login:lfT('执行机器账号默认','Runner login default'),
+    credential_fallback:lfT('可用个人凭据回退','Available credential fallback'),
+    platform_shared:lfT('平台共享模型策略','Platform model policy')
+  };
+  return Object.hasOwn(labels,source)?labels[source]:lfT('未记录','Not recorded');
+}
+function executionCredentialLabel(ex){
+  switch(ex?.credentialSource){
+    case 'personal':return lfT('个人凭据 · API Key','Personal API key');
+    case 'platform_shared':return lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key');
+    case 'runner_login':return lfT('Runner 本机登录','Runner account sign-in');
+    default:return '';
+  }
+}
+function executionChoiceHTML(ex){
+  const pending=lfT('待核验','To verify'),missing=lfT('未配置','Missing');
+  const known=ex?.selectionSource&&ex.kind;
+  const fields=[
+    [lfT('执行器','Executor'),ex?.name||ex?.kind||(ex?missing:pending)],
+    [lfT('模型','Model'),ex?.model||(known?lfT('CLI 默认','CLI default'):pending)],
+    [lfT('思考强度','Reasoning effort'),ex?.effort||(known?lfT('模型默认','Model default'):pending)],
+    [lfT('认证方式','Authentication'),executionCredentialLabel(ex)||(ex?.configured===false?lfT('当前不可用','Unavailable'):pending)],
+    [lfT('选择来源','Selection source'),ex?.selectionSource?executionSourceLabel(ex.selectionSource):pending]
+  ];
+  return `<dl class="execution-choice" data-i18n-data>${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>`;
+}
+function workflowExecutionPreview(check){
+  const steps=[...(check.steps||[]),...(check.childSteps||[])].filter(step=>step.type==='agent');
+  if(!steps.length)return '';
+  const hint=['automatic','cloud_pool'].includes(check.target)
+    ?lfT('按本次核验的机器预估，实际分配后可能变化。','Estimated for the checked machine. Assignment may change the selection.')
+    :lfT('按当前配置预估，实际模型以任务上报为准。','Estimated from current settings. See task reports for the actual model.');
+  return `<details class="sop-readiness-roles" open><summary>${lfT('各步骤的角色与执行器','Roles and executors by step')} · ${steps.length}</summary>
+    <small>${hint}</small>${steps.map(step=>`<section class="execution-step"><b data-i18n-data>${escapeHTML([step.workflowName,workflowStepLabel(step),step.role].filter(Boolean).join(' · '))}</b>
+    ${executionChoiceHTML(step.executor)}</section>`).join('')}</details>`;
+}
 function workflowReadinessDetails(workflow,check){
   const target={automatic:lfT('项目自动分配','Project automatic assignment'),runner:check.machine,cloud:lfT('平台端','Platform server'),cloud_pool:lfT('平台执行机器池','Platform execution machine pool')}[check.target];
   const location=check.machine&&['automatic','cloud_pool'].includes(check.target)
@@ -252,11 +294,7 @@ function workflowReadinessDetails(workflow,check){
   const statusByRequirement=new Map((check.requirementChecks||[]).map(row=>[requirementKey(row),row.status]));
   const requirements=genericRequirementRows(workflow).map(row=>({...row,status:statusByRequirement.get(requirementKey(row))||'pending'}));
   const configuredText=lfT('已配置','Configured'),missingText=lfT('未配置','Missing'),pendingText=lfT('待核验','To verify');
-  const credentialLabel=ex=>({
-    personal:lfT('个人凭据','Personal credentials'),
-    platform_shared:lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key'),
-    runner_login:lfT('Runner 本机登录','Runner account sign-in')
-  })[ex?.credentialSource]||'';
+  const credentialLabel=executionCredentialLabel;
   const settingsButton=(key,label)=>`<button type="button" class="button ghost small" data-fix-requirement="${escapeHTML(key)}">${escapeHTML(label)}</button>`;
   const executors=(check.executors||[]).map(ex=>{
     const name=ex.name||ex.kind||lfT('责任人的默认执行器','Responsible user’s default executor');
@@ -268,17 +306,12 @@ function workflowReadinessDetails(workflow,check){
     const status=row.status==='configured'?configuredText:row.status==='missing'?missingText:pendingText;
     return `<li class="req-row"><div><b>${escapeHTML(row.label)}${step?` · ${escapeHTML(step)}`:''}</b>${row.hint?`<p>${escapeHTML(row.hint)}</p>`:''}${effect?`<p>${escapeHTML(effect)}</p>`:''}</div><span>${status}</span>${row.status!=='configured'&&row.fix?settingsButton(row.key,row.fixLabel):''}</li>`;
   });
-  const stepDetails=(check.steps||[]).filter(step=>step.type==='agent').map(step=>{
-    const executor=step.executor?.name||step.executor?.kind||lfT('责任人的默认执行器','Responsible user’s default executor');
-    const status=step.executor?(step.executor.configured?configuredText:missingText):pendingText;
-    return `<li>${escapeHTML([workflowStepLabel(step),step.role,executor,status,credentialLabel(step.executor)].filter(Boolean).join(' · '))}</li>`;
-  });
   const pending=warnings.length||requirements.some(row=>row.status!=='configured')||!check.responsibleUser;
   return `${check.blocker?`<p class="sop-readiness-blocker"><b>${lfT('无法启动','Cannot start')}</b> ${escapeHTML(check.blocker)}</p>`:`<p><b>${pending?lfT('可以发起，仍有条件待核对','Can start with conditions to verify'):lfT('已通过运行前配置检查','Pre-run configuration check passed')}</b></p>`}
     <dl>${rows.map(([label,value])=>`<div><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>
     ${[...executors,...declared].length?`<ul class="sop-readiness-dependencies">${[...executors,...declared].join('')}</ul>`:''}
     ${warnings.length?`<ul>${warnings.map(warning=>`<li>${escapeHTML(warning)}</li>`).join('')}</ul>`:''}
-    ${stepDetails.length?`<details class="sop-readiness-roles"><summary>${lfT('各步骤的角色与执行器','Roles and executors by step')}</summary><ul>${stepDetails.join('')}</ul></details>`:''}`;
+    ${workflowExecutionPreview(check)}`;
 }
 async function renderWorkflowStartPreflight(host,workflow,options={}){
   if(!host)return;
