@@ -55,14 +55,20 @@ function bindIssueDeletionContext(root){
 const issueStatuses=[['backlog','Backlog'],['todo','Todo'],['in_progress','In progress'],['in_review','In review'],['done','Done'],['closed','Closed'],['blocked','Blocked'],['cancelled','Cancelled']];
 function latestIssueTask(i){
   const tasks=(state.data.tasks||[]).filter(t=>t.issueId===i.id);
+  if(i.latestTaskId)return tasks.find(t=>t.id===i.latestTaskId)||null;
   if(tasks.length){
     tasks.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)||String(b.id).localeCompare(String(a.id)));
     return tasks[0];
   }
-  return (state.data.tasks||[]).find(x=>x.id===i.latestTaskId)||null;
+  return null;
 }
 function latestIssueRun(i, task){
   const runs=state.data.runs||[];
+  if(i.latestTaskId){
+    const current=task?.id===i.latestTaskId?task:latestIssueTask(i);
+    return runs.find(r=>current?.runId?r.id===current.runId:
+      r.executionContext?.issueId===i.id&&r.executionContext.taskId===i.latestTaskId&&!r.executionContext.parentRunId)||null;
+  }
   if(task){
     const hit=runs.find(x=>x.id===task.runId);
     if(hit)return hit;
@@ -75,7 +81,7 @@ function latestIssueRun(i, task){
   return linked[0];
 }
 function issueExecution(i){
-  const p=(state.data.projects||[]).find(x=>x.id===i.projectId),task=latestIssueTask(i),run=latestIssueRun(i,task)||(state.issueDetailData?.run?.id&&state.issueDetailData.issue?.id===i.id?state.issueDetailData.run:null),workflowId=i.workflowId||defaultSOPForIssue(i),w=(state.data.workflows||[]).find(x=>x.id===workflowId);
+  const p=(state.data.projects||[]).find(x=>x.id===i.projectId),task=latestIssueTask(i),run=latestIssueRun(i,task)||(state.issueDetailData?.run?.id&&state.issueDetailData.issue?.id===i.id&&state.issueDetailData.issue.latestTaskId===i.latestTaskId?state.issueDetailData.run:null),workflowId=i.workflowId||defaultSOPForIssue(i),w=(state.data.workflows||[]).find(x=>x.id===workflowId);
   return {project:p,task,run,workflow:w}
 }
 const SOP_LANES=[{id:'product',label:'产品'},{id:'frontend',label:'前端'},{id:'backend',label:'后端'},{id:'design',label:'设计'},{id:'repair',label:'修复'}];
@@ -344,7 +350,17 @@ function issueOutcome(i){
   const health=issueRunHealth(i),stage=issueCurrentStage(i);
   if(issueManuallyClosed(i))return{key:'closed',short:'已关闭',title:'需求已关闭',body:'该需求已在招商路检·AI开发协作平台中手动关闭。如需继续修改或执行，请先重新打开。'};
   if(issueTrackerClosed(i)&&!issueMergedDelivery(i))return{key:'closed',short:'已关闭',title:gongfengIssueClosed(i)?'工蜂已关闭':'外部工作项已关闭',body:'请先在外部系统重新打开工作项，等待状态同步后再执行。'};
-  if(deliveryLocked(i)){const label=deliveryLockedLabel(i);const short=label==='MR 已合入'?'已合入':label==='已合入基线'?'已合入基线':label==='关闭'?'关闭':'已交付';return{key:'closed',short,title:label,body:label==='MR 已合入'?'关联 MR 已合入默认分支。如需继续修改，请用重新触发再开一条 LOOP。':label==='已合入基线'?'关联 MR 已合入集成分支，尚未进默认分支。如需继续修改，请用重新触发再开一条 LOOP。':label==='关闭'?'需求已关闭。如需继续修改或执行，请用重新触发再开一条 LOOP。':'LOOP 已全部通过。如需继续修改，请用重新触发再开一条 LOOP。'};}
+  if(deliveryLocked(i)){
+    const label=deliveryLockedLabel(i);
+    const short=label==='MR 已合入'?'已合入':label==='已合入基线'?'已合入基线':label==='关闭'?'关闭':'已交付';
+    if(label==='MR 已合入'){
+      const body=deliveryMRList(i).some(m=>m.url.startsWith('https://codeup.aliyun.com/'))?
+        '关联 MR 已合入目标分支。如需继续修改，请用重新触发再开一条 LOOP。':
+        '关联 MR 已合入默认分支。如需继续修改，请用重新触发再开一条 LOOP。';
+      return{key:'closed',short,title:label,body};
+    }
+    return{key:'closed',short,title:label,body:label==='已合入基线'?'关联 MR 已合入集成分支，尚未进默认分支。如需继续修改，请用重新触发再开一条 LOOP。':label==='关闭'?'需求已关闭。如需继续修改或执行，请用重新触发再开一条 LOOP。':'LOOP 已全部通过。如需继续修改，请用重新触发再开一条 LOOP。'};
+  }
   if((i.status||'')==='done')return{key:'closed',short:stage.label==='交付闭环'?'已交付':'已完成',title:stage.label==='交付闭环'?'交付闭环':'需求已完成',body:stage.label==='交付闭环'?'LOOP 已全部通过。如需继续修改，请先重新打开后再触发新的 LOOP。':'需求已完成。'};
   if(clarificationNeedsConfirm(i)){
     return{key:'confirm',short:'待确认',title:'请确认澄清结论并写回原单',body:'结论已追加到平台说明。确认写回原单（追加评论）后，即可开始触发需求执行 LOOP。'};

@@ -32,7 +32,11 @@ async function startRun(){
     if($('#runModal').classList.contains('open'))syncRunModalPreflight();
   }
 }
-function stopLiveRun(){if(state.runStream){state.runStream.close();state.runStream=null}clearInterval(state.poll);state.poll=null}
+function stopLiveRun(live=state){
+  live.liveRunId=null;
+  if(live.runStream){live.runStream.close();live.runStream=null}
+  clearInterval(live.poll);live.poll=null;
+}
 function mergeSeqItems(prev, incoming, seqOf){
   const bySeq=new Map();
   for(const item of prev||[]){const seq=Number(seqOf(item)||0);if(seq)bySeq.set(seq,item)}
@@ -71,7 +75,7 @@ function mergeLiveRun(id,incoming,payload){
       recoveryState:n.recoveryState||(n.status===prev.status?priorResult.recoveryState:undefined),
       failureKind:n.recoveryState?n.failureKind:n.failureKind||(!n.error||n.error===prev.error?priorResult.failureKind:undefined),feedback:n.feedback||prev.feedback};
   }
-  return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
+  return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.nodes?.length?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
 function applyRunPayload(run,{list=true}={}){
   if(typeof syncChildRunCache==='function')syncChildRunCache(run);
@@ -97,16 +101,57 @@ function applyRunPayload(run,{list=true}={}){
     });
   }
 }
+function refreshLiveIssue(run){
+  const previous=state.drawerOpen&&state.issueDetailData?.run;
+  const issueId=run.executionContext?.issueId||(previous?.id===run.id&&state.issueDetailData.issue?.id);
+  if(!issueId)return;
+  const review=codeupReviewStep(run)||(previous?.id===run.id&&codeupReviewStep(previous));
+  if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){
+    void refreshIssues();
+    if(review&&run.status==='succeeded')void followCodeupDelivery(issueId,run);
+  }else if(review&&previous?.id===run.id&&previous.nodes?.intake?.status!=='succeeded'&&run.nodes?.intake?.status==='succeeded'){
+    void refreshIssues();
+  }
+}
+// A successful run can precede delivery registration by several tracker cycles.
+// Follow just the visible requirement, not all runs on a fixed timeout budget.
+async function followCodeupDelivery(issueId,run){
+  const watches=state.codeupDeliveryWatches??=new Set();
+  if(watches.has(run.id))return;
+  const current=()=>{
+    if(state.drawerOpen)return state.issueDetailData?.run?.id===run.id?state.issueDetailData.issue:null;
+    if(state.currentView==='issues')return state.data?.issues?.find(i=>i.id===issueId);
+  };
+  watches.add(run.id);
+  try{
+    for(let delay=2000;;delay=Math.min(30000,delay*3)){
+      const issue=current();
+      if(!issue||issue.id!==issueId||deliveryLocked(issue)||['closed','cancelled'].includes(issue.status)||
+        (run.executionContext?.taskId&&issue.latestTaskId!==run.executionContext.taskId))return;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      if(state.drawerOpen&&state.issueDetailData?.run?.status!=='succeeded')return;
+      if(document.hidden||!current())continue;
+      try{
+        const {issue:latest}=await api(`/api/issues/${encodeURIComponent(issueId)}`,{silent:true});
+        if(current()&&['status','latestTaskId','deliveryState','deliveryMrState','deliveryMrUrl','deliveryUpdatedAt'].some(k=>latest[k]!==issue[k]))await refreshIssues();
+      }catch{}
+    }
+  }finally{watches.delete(run.id)}
+}
 function startLiveRun(id){
-  stopLiveRun();
+  // An issue drawer can overlay a different run detail. Keep their transports
+  // separate, but use the same event and fallback handling for both.
+  const live=state.drawerOpen&&state.selectedRun&&state.selectedRun!==id?(state.drawerLive??={}):state;
+  stopLiveRun(live);
   const previous=state.activeRun?.id===id?state.activeRun:null;
   const after=previous?.telemetrySequence||state.runTelemetry?.maxSeq||0;
   const logsAfter=state.runLogs?.runId===id?(state.runLogs.maxSeq||0):0;
   const stream=new EventSource(`/api/runs/${encodeURIComponent(id)}/stream?after=${after}&logsAfter=${logsAfter}`);
-  state.runStream=stream;
+  live.runStream=stream;live.liveRunId=id;
   stream.addEventListener('run',event=>{
-    if(state.runStream!==stream)return;
+    if(live.runStream!==stream)return;
     const payload=JSON.parse(event.data),run=mergeLiveRun(id,payload.run,payload);
+    refreshLiveIssue(run);
     patchCachedRun(id,run);
     if(state.selectedRun===id){
       applyRunPayload(run,{list:false});
@@ -124,9 +169,9 @@ function startLiveRun(id){
       state.issueDetailData.run=run;
       if(state.issueDetailTab!=='clarify'||!issueClarifying(state.issueDetailData.issue?.id))renderIssueDetailTab();
     }
-    if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
+    if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stopLiveRun(live);refreshWorkflowMetrics();renderRuns()}
   });
-  stream.onerror=()=>{stream.close();if(state.runStream!==stream)return;state.runStream=null;startPollingFallback(id)}
+  stream.onerror=()=>{stream.close();if(live.runStream!==stream)return;live.runStream=null;startPollingFallback(id,live)}
 }
 async function refreshRunPagesDelta(id){
   const pg=state.activeRun?.id===id?runPageTarget(state.activeRun,state.selectedRunNode):{runId:id,nodeId:state.selectedRunNode||''};
@@ -143,25 +188,26 @@ async function refreshRunPagesDelta(id){
   }
   if(jobs.length){await Promise.all(jobs);if(state.activeRun&&runPageTarget(state.activeRun,state.selectedRunNode).runId===id)patchRunLive(state.activeRun)}
 }
-function startPollingFallback(id){
-  clearInterval(state.poll);
+function startPollingFallback(id,live=state){
+  clearInterval(live.poll);
   let busy=false;
   const relevant=()=>state.selectedRun===id||(state.drawerOpen&&state.issueDetailData?.run?.id===id);
-  const stop=()=>{clearInterval(timer);if(state.poll===timer)state.poll=null};
+  const stop=()=>{clearInterval(timer);if(live.poll===timer){live.poll=null;live.liveRunId=null}};
   const tick=async()=>{
-    if(state.poll!==timer||busy)return;
+    if(live.poll!==timer||busy)return;
     if(!relevant()){stop();return}
     busy=true;
     try{
       const run=await api(`/api/runs/${encodeURIComponent(id)}`,{silent:true});
-      if(state.poll!==timer||!relevant())return;
+      if(live.poll!==timer||!relevant())return;
+      refreshLiveIssue(run);
       patchCachedRun(id,run);
       if(state.selectedRun===id){applyRunPayload(run,{list:false});await refreshRunPagesDelta(id)}
       if(state.drawerOpen&&state.issueDetailData?.run?.id===id)renderIssueDetailTab();
       if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){stop();renderRuns()}
     }catch{}finally{busy=false}
   };
-  const timer=setInterval(tick,4000);state.poll=timer;tick();
+  const timer=setInterval(tick,4000);live.poll=timer;tick();
 }
 function sortRunsDescending(runs){
   if(!Array.isArray(runs))return [];
@@ -512,7 +558,11 @@ async function syncRunControlState(runId){
   patchCachedRun(runId,run);
   if(!(state.data.runs||[]).some(r=>r.id===runId))state.data.runs=sortRunsDescending([run,...(state.data.runs||[])]);
   const relevant=state.selectedRun===runId||(state.drawerOpen&&state.issueDetailData?.run?.id===runId);
-  if(relevant){if(['queued','running','waiting'].includes(run.status))startLiveRun(runId);else stopLiveRun()}
+  if(relevant&&['queued','running','waiting'].includes(run.status))startLiveRun(runId);
+  else if(relevant){
+    if(state.liveRunId===runId)stopLiveRun();
+    if(state.drawerLive?.liveRunId===runId)stopLiveRun(state.drawerLive);
+  }
   paintRunControl(runId);
   return run;
 }

@@ -160,11 +160,221 @@ async function main() {
     assert.equal(evaluationClosed,true,name);
     assert.equal(context.runEvalStream,null,name);
   }
+  // Open a direct link before bootstrap loads tasks. A stale row must not
+  // override a completed issue, or bind its artifacts to an older attempt.
+  const drawerState={data:{issues:[{id:'i',status:'queued'}],tasks:[{id:'old',issueId:'i',runId:'old'}]}};
+  const drawerElement={classList:{add(){}},setAttribute(){}};
+  const responses={
+    '/api/issues/i':{issue:{id:'i',status:'done',latestTaskId:'new',deliveryMrState:'merged'}},
+    '/api/issues/i/requirement':{lanes:[{latestTaskId:'new',latestRunId:'r'}]},
+    '/api/tasks/new':{id:'new',issueId:'i',runId:'r'},
+    '/api/runs/r':{id:'r',status:'succeeded',artifacts:[{name:'verify-report'}]},
+  };
+  const drawer=load({state:drawerState,document:{},$:()=>drawerElement,$$:()=>[],issueDetailRequest:0,
+    api:async path=>responses[path],sortRunsDescending:runs=>runs,issueRunHealth:()=>'closed',
+    issueCurrentStage:()=>({}),clarificationNeedsConfirm:()=>false,issueClarifying:()=>false,
+    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','deliveryLocked','codeupReviewStep','issueDetailExecution','followIssueExecution','openIssueDetail']);
+  await drawer.openIssueDetail('i','artifacts');
+  assert.equal(drawerState.issueDetailData.issue.status,'done');
+  assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
+  assert.equal(drawerState.data.issues[0].deliveryMrState,'merged');
+  drawerState.data.tasks=[];
+  delete responses['/api/tasks/new'];
+  await drawer.openIssueDetail('i','overview');
+  assert.equal(drawerState.issueDetailData.run.id,'r');
+
+  // The three list endpoints may lag the detail independently. Neither
+  // stale tasks nor stale runs may replace the current attempt's evidence.
+  const stale={id:'old',issueId:'i',runId:'old-run'};
+  drawerState.data.tasks=[stale];
+  drawerState.data.runs=[{id:'old-run',executionContext:{issueId:'i',taskId:'old'}}];
+  responses['/api/runs/old-run']={id:'old-run',artifacts:[{name:'obsolete'}]};
+  load(drawer,['refreshOpenIssue']);
+  await drawer.refreshOpenIssue(drawerState.data.issues,drawerState.data.runs);
+  assert.equal(drawerState.issueDetailData.run?.id,'r');
+  assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
+  assert.notEqual(drawerState.issueDetailData.task?.id,'old');
+
+  const currentIssue=drawerState.data.issues[0];
+  assert.equal(drawer.latestIssueTask(currentIssue),null);
+  assert.equal(drawer.latestIssueRun(currentIssue),null);
+  const matching={id:'new',issueId:'i',runId:'r'};
+  responses['/api/tasks/new']=matching;
+  await drawer.refreshOpenIssue([currentIssue],drawerState.data.runs);
+  assert.equal(drawerState.issueDetailData.task.id,'new');
+  assert.equal(drawerState.issueDetailData.run.id,'r');
+  drawerState.data.tasks=[matching,stale];
+  assert.equal(drawer.latestIssueRun(currentIssue,matching),null);
+  // An earlier list request finishing after the latest one cannot replace it.
+  let resolveOld;
+  const oldResponse=responses['/api/issues/i/requirement'];
+  responses['/api/issues/i/requirement']=new Promise(resolve=>{resolveOld=resolve});
+  const late=drawer.refreshOpenIssue([{id:'i',latestTaskId:'old'}],drawerState.data.runs);
+  responses['/api/issues/i/requirement']=oldResponse;
+  await drawer.refreshOpenIssue([currentIssue],drawerState.data.runs);
+  resolveOld({lanes:[]});await late;
+  assert.equal(drawerState.issueDetailData.run.id,'r');
+  const next=await drawer.issueDetailExecution({id:'i',latestTaskId:'future'},drawerState.issueDetailData);
+  assert.equal(next.run,null);
+  assert.equal(next.task,null);
+
+  // Another session dispatches a new attempt. Follow the new stream once,
+  // and use delivery checks if the first snapshot is already terminal.
+  const changes=[],register=[];
+  drawer.startLiveRun=id=>{drawerState.liveRunId=id;changes.push(id)};
+  drawer.stopLiveRun=()=>{drawerState.liveRunId=null};
+  drawer.followCodeupDelivery=(id,r)=>register.push([id,r.id]);
+  const reloaded={...drawerState.issueDetailData};
+  const rerun={id:'i',latestTaskId:'retry'};
+  const exec={issueId:'i',taskId:'retry'};
+  responses['/api/tasks/retry']={id:'retry',issueId:'i',runId:'retry-run'};
+  responses['/api/runs/retry-run']={id:'retry-run',status:'running',revision:1,executionContext:exec};
+  await drawer.refreshOpenIssue([rerun],[]);
+  await drawer.refreshOpenIssue([rerun],[]);
+  assert.deepEqual(changes,['retry-run']);
+  responses['/api/runs/retry-run']={...responses['/api/runs/retry-run'],status:'succeeded',revision:2,
+    workflowSnapshot:{nodes:[{codeupMergeTarget:'accept'}]}};
+  await drawer.refreshOpenIssue([rerun],[{id:'retry-run',revision:2}]);
+  assert.deepEqual(register,[['i','retry-run']]);
+  assert.equal(drawerState.liveRunId,null);
+  const done={id:'i',latestTaskId:'done'};
+  responses['/api/tasks/done']={id:'done',issueId:'i',runId:'finished'};
+  responses['/api/runs/finished']={id:'finished',status:'succeeded',revision:1,executionContext:{issueId:'i',taskId:'done'},
+    workflowSnapshot:{nodes:[{codeupMergeTarget:'accept'}]}};
+  await drawer.refreshOpenIssue([done],[]);
+  assert.deepEqual(register,[['i','retry-run'],['i','finished']]);
+  assert.equal(drawerState.issueDetailData.run.id,'finished');
+  assert.equal(drawerState.liveRunId,null);
+  drawerState.issueDetailData=reloaded;
+
+  const full=drawerState.issueDetailData.run;
+  full.revision=4;
+  full.nodes={verify:{status:'succeeded',output:'approved'}};
+  full.workflowSnapshot={nodes:[{id:'intake',artifactOutputs:[{path:'.agentflow/codeup/candidate.json'}]},{id:'merge-pr'}]};
+  const summary={...full,nodes:{verify:{status:'succeeded'}},workflowSnapshot:{id:'wf'},artifacts:undefined};
+  const task={id:'new',issueId:'i',runId:'r',status:'running'};
+  drawerState.data.tasks=[task];
+  drawerState.data.issues=[{id:'i',latestTaskId:'new',status:'in_progress'}];
+  let synced=0,registered=false,elapsed=0;
+  const delays=[];
+  const live=load({state:drawerState,document:{hidden:false},renderIssueDetailTab:()=>{},
+    setTimeout:(fn,delay)=>delays.push(()=>{elapsed+=delay;fn()}),
+    api:async path=>path==='/api/runs/r'?{...full,revision:5}:
+      {issue:registered?{id:'i',latestTaskId:'new',deliveryState:'merged'}:drawerState.data.issues[0]},
+    refreshIssues:async()=>{
+      synced++;
+      if(registered)drawerState.data.issues[0]={id:'i',latestTaskId:'new',deliveryState:'merged'};
+      await live.refreshOpenIssue(drawerState.data.issues,[summary]);
+    }},['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','followCodeupDelivery','deliveryLocked',
+         'latestIssueTask','latestIssueRun','issueDetailExecution','followIssueExecution','refreshOpenIssue','issueTaskActive']);
+  for(const status of ['failed','cancelled']){
+    assert.equal(live.issueTaskActive(task,{status,nodes:{}}),false);
+    for(const active of ['running','pending_input'])
+      assert.equal(live.issueTaskActive(task,{status,nodes:{parallel:{status:active}}}),true);
+  }
+  live.refreshLiveIssue({id:'r',status:'running',nodes:{intake:{status:'succeeded'}}});
+  await flush();
+  assert.equal(synced,1); // review only, no script in the public run
+  assert.equal(drawerState.issueDetailData.run.nodes.verify.output,'approved');
+  full.workflowSnapshot.nodes[1].codeupMergeTarget='target';
+  live.refreshLiveIssue({id:'r',status:'succeeded'});
+  await flush();
+  assert.equal(synced,2);
+  // Reopening A or receiving the success of B on an older stream must
+  // neither duplicate A's probes nor cancel them while A is visible.
+  void live.followCodeupDelivery('i',full);
+  live.refreshLiveIssue({id:'other',status:'succeeded',executionContext:{issueId:'j'},workflowSnapshot:full.workflowSnapshot});
+  await flush();
+  assert.equal(delays.length,1);
+  // The first registration failed. Recovery can take more than one five-minute scan.
+  for(let step=0;step<15;step++){delays.shift()();await flush()}
+  assert.ok(elapsed>300000);
+  assert.equal(synced,3);
+  assert.equal(drawerState.issueDetailData.issue.status,'in_progress');
+  registered=true;summary.revision=5;
+  delays.shift()();await new Promise(setImmediate);
+  assert.equal(drawerState.issueDetailData.issue.deliveryState,'merged');
+  assert.equal(drawerState.issueDetailData.run.revision,5);
+  assert.equal(drawerState.issueDetailData.run.nodes.verify.output,'approved');
+  assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
+  assert.equal(delays.length,0);
+  assert.equal(drawerState.codeupDeliveryWatches.size,0);
+  drawerState.drawerOpen=false;
+  drawerState.currentView='issues';
+  drawerState.data.issues=[{id:'i'},{id:'j'}];
+  void live.followCodeupDelivery('i',full);
+  void live.followCodeupDelivery('j',{id:'other'});
+  assert.equal(delays.length,2);
+  drawerState.currentView='runs';
+  delays.shift()();delays.shift()();await flush();
+  assert.equal(delays.length,0);
+  assert.equal(drawerState.codeupDeliveryWatches.size,0);
+
   const liveState={selectedRun:'r',data:{runs:[]}},intervals=new Map();let timer=0,status='queued',applied=[];
-  const polling={state:liveState,api:async()=>({id:'r',status}),setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(polling,['normalizeRunStatus','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
+  const polling={state:liveState,api:async()=>({id:'r',status,executionContext:{issueId:'i'}}),refreshIssues:()=>synced++,setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
+  load(polling,['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
-  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);
+  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,5);
+
+  // An issue can open over a different live run. Exercise real stream
+  // ownership, including fallback polling, with local event sources.
+  const streams=[],timersById=new Map(),updates=[];
+  class Stream{
+    constructor(url){this.url=url;streams.push(this)}
+    addEventListener(_,cb){this.onrun=cb}
+    close(){this.closed=true}
+    emit(id,status){this.onrun({data:JSON.stringify({run:{id,status,nodes:{}}})})}
+  }
+  const overlayState={selectedRun:'a',data:{runs:[]},drawerOpen:false};
+  const overlay=load({state:overlayState,EventSource:Stream,URL,location:{href:'https://example.test/#/runs/a'},
+    issueDetailRequest:0,issueClarifying:()=>false,$:()=>null,renderIssueDetailTab:()=>{},renderRuns:()=>{},
+    patchCachedRun:()=>{},refreshLiveIssue:()=>{},mergeLiveRun:(_,r)=>r,applyRunPayload:r=>updates.push(r.id),
+    api:async()=>({id:'b',status:'running'}),clearInterval:id=>timersById.delete(id),
+    setInterval:fn=>{timersById.set(++timer,fn);return timer}},
+    ['normalizeRunStatus','startLiveRun','stopLiveRun','startPollingFallback','followIssueExecution','closeIssueDrawer']);
+  load(overlay,['syncRunControlState','patchCachedRun','paintRunControl','sortRunsDescending','pauseRun']);
+  Object.assign(overlay,{afConfirm:async()=>true,queuedRunActionBlocked:()=>false,toast:()=>{},
+    refreshIssues:async()=>{},refreshRuns:async()=>{},renderRunDetail:()=>{}});
+  overlay.startLiveRun('a');
+  overlayState.drawerOpen=true;
+  const overlayDetail=overlayState.issueDetailData={issue:{id:'i'},run:{id:'a',status:'running'}};
+  overlay.followIssueExecution(overlayDetail);
+  const a=overlayDetail.run;
+  overlayDetail.run={id:'b',status:'running'};
+  overlay.followIssueExecution(overlayDetail,a);
+  overlay.followIssueExecution(overlayDetail,overlayDetail.run);
+  assert.equal(streams.length,2);
+  assert.ok(!streams[0].closed);
+  streams[1].emit('b','running');
+  streams[1].onerror();await flush();
+  assert.equal(timersById.size,1);
+  streams[0].emit('a','running');
+  overlay.api=async()=>({id:'b',status:'paused'});
+  await overlay.syncRunControlState('b');
+  assert.equal(timersById.size,0);
+  assert.equal(overlayState.runStream,streams[0]);
+  overlay.api=async()=>({id:'b',status:'running'});
+  await overlay.syncRunControlState('b');
+  assert.equal(overlayState.drawerLive.runStream,streams[2]);
+  overlay.api=async()=>({id:'b',status:'cancelled'});
+  await overlay.syncRunControlState('b');
+  assert.ok(streams[2].closed);
+  assert.ok(!streams[0].closed);
+  overlay.api=async()=>({id:'b',status:'running'});
+  await overlay.syncRunControlState('b');
+  let completePause;
+  overlay.api=()=>new Promise(resolve=>completePause=resolve);
+  const pausing=overlay.pauseRun('b');
+  await flush();
+  overlay.closeIssueDrawer();
+  completePause();await pausing;
+  assert.ok(streams[3].closed);
+  assert.ok(!streams[0].closed);
+  assert.equal(timersById.size,0);
+  streams[0].emit('a','waiting');
+  assert.deepEqual(updates,['a','a']);
+  assert.equal(overlayState.runStream,streams[0]);
+  overlay.stopLiveRun();
 
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,

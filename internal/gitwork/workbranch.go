@@ -18,8 +18,9 @@ var ErrWorkBranchExists = errors.New("远端已存在分支")
 // RequireNewRemoteWorkBranch prevents checkout from attaching a new run to
 // work already published under the requested name.
 func RequireNewRemoteWorkBranch(ctx context.Context, workspace, branch string) error {
-	out, err := C(ctx, workspace, "ls-remote", "--heads", "origin", "refs/heads/"+branch)
-	return verifyNewRemoteWorkBranch(branch, out, err)
+	return checkRemoteWorkBranch(ctx, branch, func() (string, error) {
+		return C(ctx, workspace, "ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	})
 }
 
 // FetchWorkBranchHistoryIfExists resumes a published generated branch. An
@@ -41,8 +42,25 @@ func RequireNewWorkBranchOnRemote(ctx context.Context, remote, branch string) er
 		return err
 	}
 	defer os.RemoveAll(workspace)
-	out, err := Watch(ctx, workspace, procwatch.Options{Label: "检查远端工作分支"}, "ls-remote", "--heads", "--", remote, "refs/heads/"+branch)
-	return verifyNewRemoteWorkBranch(branch, out, err)
+	return checkRemoteWorkBranch(ctx, branch, func() (string, error) {
+		return Watch(ctx, workspace, procwatch.Options{Label: "检查远端工作分支"}, "ls-remote", "--heads", "--", remote, "refs/heads/"+branch)
+	})
+}
+
+// Only retry the read-only probe when Schannel lost the handshake. Never
+// treat an inconclusive lookup as an unused branch or replay a write.
+func checkRemoteWorkBranch(ctx context.Context, branch string, lookup func() (string, error)) error {
+	for attempt := 1; ; attempt++ {
+		out, err := lookup()
+		if err == nil || attempt >= 3 || !strings.Contains(strings.ToLower(err.Error()), "schannel: failed to receive handshake, ssl/tls connection failed") {
+			return verifyNewRemoteWorkBranch(branch, out, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * time.Second):
+		}
+	}
 }
 
 // DeleteRemoteWorkBranch removes a platform-created remote work branch if it

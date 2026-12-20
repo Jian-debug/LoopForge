@@ -18,9 +18,49 @@ function closeIssueDrawer(){
     url.searchParams.delete('issueId');
     history.replaceState(history.state,'',url);
   }
+  if(state.drawerLive)stopLiveRun(state.drawerLive);
   state.drawerOpen=false;
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
+}
+// The list endpoints are independent snapshots. Resolve both direct links and
+// background refreshes from the task named by the issue, never an older attempt.
+async function issueDetailExecution(issue,previous=null,runs=state.data.runs||[]){
+  const issueId=issue.id,taskId=issue.latestTaskId;
+  const prior=previous?.issue.id===issueId&&previous.issue.latestTaskId===taskId?previous:null;
+  let task=latestIssueTask(issue);
+  if(taskId&&!task?.runId){
+    const current=await api(`/api/tasks/${encodeURIComponent(taskId)}`,{silent:true}).catch(()=>null);
+    if(current?.id===taskId&&current.issueId===issueId)task=current;
+    else if(prior?.task?.id===taskId)task=prior.task;
+  }
+  const snapshot=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true}).catch(()=>null);
+  const requirement=snapshot||prior?.requirement||null;
+  const lanes=(requirement?.lanes||[]).filter(l=>l.latestRunId);
+  const lane=taskId?lanes.find(l=>l.latestTaskId===taskId):
+    lanes.find(l=>l.workflowId===issue.workflowId)||(lanes.length===1?lanes[0]:null);
+  const runId=task?.runId||lane?.latestRunId||latestIssueRun(issue,task)?.id||prior?.run?.id;
+  let run=runId&&prior?.run?.id===runId?prior.run:null;
+  // List summaries omit node outputs, artifacts and workflow nodes.
+  if(runId&&(!run?.revision||runs.find(r=>r.id===runId)?.revision>run.revision)){
+    const full=await api(`/api/runs/${encodeURIComponent(runId)}`,{silent:true}).catch(()=>null);
+    const context=full?.executionContext;
+    if(full?.id===runId&&(!context?.issueId||context.issueId===issueId)&&
+      (!taskId||!context?.taskId||context.taskId===taskId))run=full;
+  }
+  return {task,run,requirement};
+}
+function followIssueExecution({issue,run},previous){
+  const active=['queued','running','waiting'].includes(run?.status);
+  if(state.drawerLive?.liveRunId&&(!active||state.drawerLive.liveRunId!==run?.id))stopLiveRun(state.drawerLive);
+  if(previous?.id&&state.liveRunId===previous.id&&state.selectedRun!==previous.id&&
+    (!active||previous.id!==run?.id))stopLiveRun();
+  if(!run?.id)return;
+  if(active){
+    if(state.liveRunId!==run.id&&state.drawerLive?.liveRunId!==run.id)startLiveRun(run.id);
+  }else if(run.status==='succeeded'&&!deliveryLocked(issue)&&codeupReviewStep(run)){
+    void followCodeupDelivery(issue.id,run);
+  }
 }
 async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(!id)return;
@@ -44,32 +84,24 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
   try{
     const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
-    const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
-    // Keep local view state, but deletion feedback must come from this fresh detail response.
-    const permissions={deletionAllowed:issue.deletionAllowed,deletionRequiresForce:issue.deletionRequiresForce,deletionBlock:issue.deletionBlock,closureAllowed:issue.closureAllowed,operations:issue.operations};
-    if(localIssue){Object.assign(issue,localIssue,permissions);Object.assign(localIssue,permissions)}
-    const task=latestIssueTask(issue);
-    const runId=task?.runId||latestIssueRun(issue, task)?.id;
-    let requirement=null;
-    try{requirement=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true})}catch(e){}
-    let run=null;
-    if(runId){
-      try{run=await api(`/api/runs/${runId}`)}catch(e){}
-      if(run?.id){
-        if(!state.data.runs)state.data.runs=[];
-        const rIdx=state.data.runs.findIndex(r=>r.id===run.id);
-        if(rIdx>=0)state.data.runs[rIdx]={...state.data.runs[rIdx],...run};
-        else state.data.runs=sortRunsDescending([run,...state.data.runs]);
-        if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
-      }
-    }
+    const {task,run,requirement}=await issueDetailExecution(issue);
     let deletionTask=null;
     if(issue.deletionBlock?.taskId&&!issue.deletionBlock.runId){
       try{deletionTask=await api(`/api/tasks/${encodeURIComponent(issue.deletionBlock.taskId)}`,{silent:true})}catch(e){}
       if(deletionTask?.issueId!==issueId)deletionTask=null;
     }
     if(request!==issueDetailRequest)return;
+    const index=(state.data.issues||[]).findIndex(i=>i.id===issueId);
+    if(index>=0)state.data.issues[index]=issue;
+    if(task&&!state.data.tasks?.some(t=>t.id===task.id))(state.data.tasks??=[]).unshift(task);
+    if(run?.id){
+      const runs=state.data.runs??=[];
+      const rIdx=runs.findIndex(r=>r.id===run.id);
+      if(rIdx>=0)runs[rIdx]={...runs[rIdx],...run};
+      else state.data.runs=sortRunsDescending([run,...runs]);
+    }
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
+    followIssueExecution(state.issueDetailData);
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');
     $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));
@@ -693,9 +725,15 @@ function issueCodeupRepos(issue){
   if(!ids.size)ids.add((state.data.projects||[]).find(p=>p.id===issue.projectId)?.defaultRepositoryId);
   return (state.data.repositories||[]).filter(r=>r.projectId===issue.projectId&&ids.has(r.id)&&/^(?:https:\/\/codeup\.aliyun\.com(?::443)?\/|git@codeup\.aliyun\.com:|ssh:\/\/git@codeup\.aliyun\.com(?::22)?\/)/i.test(r.cloneUrl));
 }
-function codeupReviewProgress(run){
+function codeupReviewStep(run){
   const steps=run?.workflowSnapshot?.nodes||[];
-  const last=steps.find(n=>n.codeupMergeTarget)||steps.find(n=>n.id==='merge-pr'&&steps.some(x=>x.id==='intake'&&x.script?.includes('codeup-mr')));
+  // Public run snapshots omit scripts but retain the intake artifact contract.
+  const intake=steps.find(n=>n.id==='intake');
+  const codeup=intake?.script?.includes('codeup-mr')||intake?.artifactOutputs?.some(a=>a.path==='.agentflow/codeup/candidate.json');
+  return steps.find(n=>n.codeupMergeTarget)||(codeup&&steps.find(n=>n.id==='merge-pr'));
+}
+function codeupReviewProgress(run){
+  const last=codeupReviewStep(run);
   if(!last)return '';
   const stages=[['verify',lfT('审查','Review')],['quick',lfT('快检','Checks')]];
   if(last.codeupMergeTarget)stages.push([last.id,lfT('合并','Merge')]);

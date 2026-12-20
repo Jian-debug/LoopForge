@@ -115,12 +115,17 @@ test('English MR outcome card translates as a whole sentence', async (t) => {
   const bodies = app.evaluate(`(() => {
     const base=${JSON.stringify({ id: 'conv-mr', projectId: 'p1', number: 8, source: 'local', title: 'MR delivery', status: 'in_review', conversationSessionId: 'chat-8' })};
     const mk=(state)=>({...base,deliveryState:'merged',deliveryMrState:state,deliveryMrs:[{url:'https://git.example.com/team/svc/-/merge_requests/3',state}]});
-    return {merged:issueOutcome(mk('merged')).body,integrated:issueOutcome(mk('integrated')).body};
+    const codeup=mk('merged');
+    codeup.deliveryMrs[0].url='https://codeup.aliyun.com/org/team/svc/change/3';
+    return {merged:issueOutcome(mk('merged')).body,integrated:issueOutcome(mk('integrated')).body,codeup:issueOutcome(codeup).body};
   })()`);
-  const { dom, host } = await translatedInEnglish(bodies.merged + bodies.integrated);
+  assert.match(bodies.codeup, /已合入目标分支/);
+  assert.match(bodies.merged, /已合入默认分支/);
+  const { dom, host } = await translatedInEnglish(bodies.merged + bodies.integrated + bodies.codeup);
   t.after(() => dom.window.close());
   const text = squash(host.textContent);
   assert.match(text, /Linked MR merged into the default branch\. To keep changing it, retrigger to start a new LOOP run\./);
+  assert.match(text, /Linked MR merged into the target branch\. To keep changing it, retrigger to start a new LOOP run\./);
   assert.match(text, /Linked MR merged into the integration branch, not yet the default branch\./);
   assert.ok(!/mergedDefault|mergedIntegration/.test(text), `Glued MR outcome copy: ${text}`);
   assert.ok(!HAN.test(text), `Chinese left in the English MR outcome card: ${text.match(/.{0,30}[㐀-鿿].{0,30}/)?.[0]}`);
