@@ -21,6 +21,13 @@ assert.match(ctx.codeupReviewPane(parent),/data-add-codeup/);
 const {nodes,edges} = ctx.codeupReviewSteps(parent,'reviewer');
 assert.equal(nodes.map(n=>n.id).join(','),'intake,verify,quick,merge-pr');
 assert.equal(nodes[1].agentId,'reviewer');
+// Runner patch inventory intent-adds untracked sources before quick checks HEAD.
+assert.ok(nodes[0].script.includes('test ! -L .agentflow\nmkdir -p .agentflow\nmkdir .agentflow/codeup\n'));
+for (const [name,path] of [['candidate','candidate.json'],['review-diff','review.diff']]) {
+  const output=nodes[0].artifactOutputs.find(a=>a.name===name);
+  assert.equal(output.path,'.agentflow/codeup/'+path);
+  assert.ok(nodes[0].script.includes('> '+output.path));
+}
 assert.ok(nodes[2].artifactOutputs.some(a=>a.name==='quick-tests' && a.path==='codeup-junit.xml'));
 assert.equal(edges.filter(e=>e.target==='merge-pr'&&e.when==='success').length,2);
 assert.equal(nodes[3].codeupMergeTarget,undefined);
