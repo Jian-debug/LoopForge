@@ -42,13 +42,20 @@ func New(client *http.Client, cred domain.GitHTTPCredentialSecret, path string) 
 // All destinations are constructed above. Never include the response body or credentials in errors.
 func (c *Client) request(ctx context.Context, endpoint string, input, out any) (http.Header, error) {
 	method := http.MethodGet
+	if input != nil {
+		method = http.MethodPost
+	}
+	return c.do(ctx, method, endpoint, input, out)
+}
+
+func (c *Client) do(ctx context.Context, method, endpoint string, input, out any) (http.Header, error) {
 	var body io.Reader
 	if input != nil {
 		data, err := json.Marshal(input)
 		if err != nil {
 			return nil, err
 		}
-		method, body = http.MethodPost, bytes.NewReader(data)
+		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
@@ -71,6 +78,9 @@ func (c *Client) request(ctx context.Context, endpoint string, input, out any) (
 			return nil, errors.New("Codeup HTTP 403，请检查云效组织 IP 白名单、仓库与令牌权限")
 		}
 		return nil, fmt.Errorf("Codeup HTTP %d，请检查仓库、分支及令牌权限", res.StatusCode)
+	}
+	if out == nil {
+		return res.Header, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out); err != nil {
 		return nil, errors.New("Codeup 响应格式无效")
@@ -98,23 +108,32 @@ func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) 
 // MR gates compare the pushed SHA with the reviewed source version, not the
 // branch tip (which can advance before Codeup has updated the review).
 func (c *Client) ReviewHead(ctx context.Context, id int) (string, error) {
+	source, _, err := c.reviewRefs(ctx, id)
+	return source, err
+}
+
+func (c *Client) reviewRefs(ctx context.Context, id int) (string, string, error) {
 	var patches []struct {
 		RelatedMergeItemType, CommitID string
 		VersionNo                      int
 	}
 	if _, err := c.request(ctx, c.repoURL+"/changeRequests/"+strconv.Itoa(id)+"/diffs/patches", nil, &patches); err != nil {
-		return "", err
+		return "", "", err
 	}
 	version, head := -1, ""
+	targetVersion, target := -1, ""
 	for _, p := range patches {
+		if p.RelatedMergeItemType == "MERGE_TARGET" && p.VersionNo > targetVersion {
+			targetVersion, target = p.VersionNo, p.CommitID
+		}
 		if p.RelatedMergeItemType == "MERGE_SOURCE" && p.VersionNo > version {
 			version, head = p.VersionNo, p.CommitID
 		}
 	}
 	if head == "" {
-		return "", errors.New("Codeup 尚未返回 MR 源版本，请稍后核验")
+		return "", "", errors.New("Codeup 尚未返回 MR 源版本，请稍后核验")
 	}
-	return head, nil
+	return head, target, nil
 }
 
 func (c *Client) RepositoryID(ctx context.Context) (int64, error) {

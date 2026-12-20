@@ -65,7 +65,12 @@ type WorkflowNode struct {
 	// SOPWorkflowID is the referenced workflow when Type is "sop".
 	SOPWorkflowID string `json:"sopWorkflowId,omitempty"`
 	// RunOnWorkspaceRebuild replays this script when restoring an already-used environment.
-	RunOnWorkspaceRebuild bool   `json:"runOnWorkspaceRebuild,omitempty"`
+	RunOnWorkspaceRebuild bool `json:"runOnWorkspaceRebuild,omitempty"`
+	// CodeupMergeTarget explicitly opts the final script into a reviewed fast-forward.
+	CodeupMergeTarget string `json:"codeupMergeTarget,omitempty"`
+	// CodeupTrustProtection acknowledges the provider's lack of SHA preconditions.
+	CodeupTrustProtection bool   `json:"codeupTrustProtection,omitempty"`
+	CodeupQuickCheck      string `json:"codeupQuickCheck,omitempty"`
 	ScriptLanguage        string `json:"scriptLanguage,omitempty"` // shell, python
 	Script                string `json:"script,omitempty"`
 	// CredentialEnv requests platform-managed credentials as environment
