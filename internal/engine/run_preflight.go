@@ -20,6 +20,7 @@ type SOPRunPreflight struct {
 	WorkflowID        string                   `json:"workflowId"`
 	ResponsibleUser   string                   `json:"responsibleUser,omitempty"`
 	Steps             []SOPPreflightStep       `json:"steps,omitempty"`
+	ChildSteps        []SOPPreflightStep       `json:"childSteps,omitempty"`
 	Edges             []SOPPreflightEdge       `json:"edges,omitempty"`
 	Target            string                   `json:"target,omitempty"`
 	Machine           string                   `json:"machine,omitempty"`
@@ -33,11 +34,12 @@ type SOPRunPreflight struct {
 }
 
 type SOPPreflightStep struct {
-	ID       string                  `json:"id"`
-	Name     string                  `json:"name"`
-	Type     string                  `json:"type"`
-	Role     string                  `json:"role,omitempty"`
-	Executor *SOPExecutorRequirement `json:"executor,omitempty"`
+	WorkflowName string                  `json:"workflowName,omitempty"`
+	ID           string                  `json:"id"`
+	Name         string                  `json:"name"`
+	Type         string                  `json:"type"`
+	Role         string                  `json:"role,omitempty"`
+	Executor     *SOPExecutorRequirement `json:"executor,omitempty"`
 }
 
 type SOPPreflightEdge struct {
@@ -295,10 +297,15 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 			}
 		}
 	}
-	if err := e.requireRunnerExecutors(wf, ec); err != nil {
-		return out, err
-	}
+	// Keep the original blocker while showing which role requested an unavailable CLI.
+	runnerErr := e.requireRunnerExecutors(wf, ec)
 	_, out.Executors, err = e.planSOPExecutorSteps(wf, ec, true, out.Steps, lang)
+	if slices.ContainsFunc(wf.Nodes, func(n domain.WorkflowNode) bool { return n.Type == "sop" }) {
+		out.ChildSteps = e.previewChildSteps(wf, ec, lang)
+	}
+	if runnerErr != nil {
+		return out, runnerErr
+	}
 	if err != nil {
 		return out, err
 	}

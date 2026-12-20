@@ -100,6 +100,7 @@ test('generic LOOP requirements reflect credentials and installed MCPs, then clo
   let executors = [{ kind: 'codex', name: 'Codex', configured: true }];
   app.router.post('/api/runs/preflight', () => ({
     workflowId: generic.id, responsibleUser: 'owner', repositories: [], executors,
+    childSteps: [{type:'agent',name:'开发',workflowName:'子流程',role:'工程师',executor:{...executors[0],model:'<b>model',effort:'medium',selectionSource:'role',credentialSource:'runner_login'}}],
     requirementChecks: [
       { key: 'gongfeng-git-token', nodeId: 'mr', status: 'pending' },
       { key: 'tapd-mcp', nodeId: 'mr', status: 'missing' },
@@ -116,6 +117,10 @@ test('generic LOOP requirements reflect credentials and installed MCPs, then clo
     openGenericTemplateModal('generic-delivery');
   `);
   const rows = app.document.querySelector('#genericTemplateRequirements').textContent;
+  const preview = app.document.querySelector('#genericTemplateRequirements .sop-readiness-roles');
+  assert.ok(preview.open);
+  assert.match(preview.textContent,/子流程 · 开发 · 工程师.*Codex.*<b>model.*medium.*Runner 本机登录.*角色指定/s);
+  assert.equal(preview.querySelector('dd b'),null);
   assert.match(rows, /执行器 · Codex.*已配置/s);
   assert.doesNotMatch(rows, /CodeBuddy/);
   assert.match(rows, /Git 访问令牌.*待核验/s);
@@ -299,7 +304,8 @@ test('execution machine cards control privileged sandboxes and require a compati
     { id: 'old', name: 'Old', ownerUserId: 1, runnerVersion: '0.13.1', allowPrivilegedSandbox: false },
   ];
   app.router.get('/api/runners', machines);
-  app.router.get('/api/runners/default', () => ({ platformRunner: platform, minPrivilegedSandboxRunnerVersion: '0.13.2' }));
+  app.router.get('/api/runners/default', () => ({ platformRunner: platform, minPrivilegedSandboxRunnerVersion: '0.13.2',
+    platformSopDefault:{kind:'dsh',name:'DeepSeek Harness',model:'deepseek/flash',effort:'low',credentialSource:'personal',selectionSource:'personal',configured:true} }));
   app.router.put('/api/runners/platform/privileged-sandbox', ({ body }) => {
     platform.allowPrivilegedSandbox = body.allowed;
     return {};
@@ -318,6 +324,7 @@ test('execution machine cards control privileged sandboxes and require a compati
   const changes = () => app.router.calls.filter(call => call.method === 'PUT' && call.path.endsWith('/privileged-sandbox'));
   assert.equal(app.document.querySelectorAll(selector).length, 2);
   assert.equal(control('platform').checked, false);
+  assert.match(app.document.querySelector('#platformRunnerHost .runner-sop-default').textContent,/DeepSeek Harness.*deepseek\/flash.*low.*API Key.*责任人个人偏好/s);
   assert.equal(control('own').checked, false);
   assert.match(app.document.querySelector('#runnersList').children[2].textContent, /需升级 Runner/);
   control('platform').click();

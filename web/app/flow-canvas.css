@@ -328,6 +328,19 @@ html[data-theme="dark"] #flowView{
 [data-workflow-readiness] .sop-readiness-dependencies{display:grid;gap:6px;padding-inline-start:0;list-style:none}
 [data-workflow-readiness] .sop-readiness-dependencies .req-row{flex-wrap:wrap}
 [data-workflow-readiness] summary{cursor:pointer}
+.sop-readiness-roles{margin-top:12px}
+#confirmModal .confirm-modal-card:has([data-workflow-readiness]),#runModal .modal-card:has(.sop-readiness-roles){width:min(820px,calc(100vw - 32px))}
+#confirmModal .confirm-modal-card:has([data-workflow-readiness]){display:flex;flex-direction:column}
+#confirmModal [data-workflow-readiness]{overflow:auto;min-height:0}
+.sop-readiness-roles summary{font-weight:600;margin-bottom:4px}
+.execution-step{padding:10px 0 2px;margin-top:8px;border-top:1px solid var(--hui-border)}
+.runner-sop-default{margin-top:12px;border-top:1px solid var(--rv-line-soft);padding-top:12px;font-size:13px}
+.runner-sop-default>small{display:block;margin-top:3px;color:var(--hui-tertiary)}
+.runner-platform-card .runner-sop-default{flex-basis:100%;margin-top:0}
+.execution-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px 14px;margin:8px 0 0;font-size:13px;line-height:1.5}
+dl.execution-choice>div{display:block;min-width:0;overflow-wrap:anywhere}
+.execution-choice dt{color:var(--hui-tertiary);font-size:12px}
+.execution-choice dd{margin:1px 0 0;font-weight:500}
 
 /* empty state */
 #flowView .fd-empty{position:absolute;inset:0;z-index:4;display:grid;place-items:center;pointer-events:none}
