@@ -136,7 +136,8 @@ test('LOOP readiness checks each role executor rather than always requiring Code
     const expectRows=async configured=>{
       for(const [i,label] of ['CodeBuddy','Codex','Claude Code'].entries()){
         const requirements=page.locator(`[data-sop="${ids[i]}"] .sop-requirements`);
-        await requirements.scrollIntoViewIfNeeded();
+        // Hover brings lazy badges into view and retries if reload replaces the card.
+        await requirements.hover();
         const row=requirements.locator('.sop-badge').filter({hasText:/CodeBuddy|Codex|Claude Code/});
         const ready=configured&&label==='Codex';
         const expected=legacy?(ready?'':'需要 ')+label+' API Key':label+' · '+(ready?'个人凭据 · API Key':'当前不可用');
