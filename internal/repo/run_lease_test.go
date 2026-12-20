@@ -18,6 +18,46 @@ func putLeaseTestRun(t *testing.T, s *Store, id string) domain.Run {
 	return r
 }
 
+func TestCancelAuditPauseAndRetry(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := putLeaseTestRun(t, s, "cancel-pause")
+	cancel := func(actor string) {
+		t.Helper()
+		if _, err := s.RequestRunCancelWithAudit(run.ID, domain.RunCancellation{Actor: actor, Source: "api"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel("first")
+	if _, err := s.RequestRunPause(run.ID); err == nil {
+		t.Error("pause accepted while cancellation pending")
+	}
+	cancel("second")
+	got, _ := s.RunState(run.ID)
+	if !got.CancelRequested || got.PauseRequested || len(got.Events) != 1 || got.Events[0].Cancellation.Actor != "first" {
+		t.Fatalf("cancel was superseded: %+v", got.Events)
+	}
+	// Explicitly restarting the run clears the control flags, not its history.
+	got.Status = "cancelled"
+	if err := s.PutRun(got); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.RunState(run.ID)
+	got.Status = "running"
+	got.CancelRequested = false
+	if err := s.PutRunAtRevision(got, got.Revision); err != nil {
+		t.Fatal(err)
+	}
+	cancel("new-attempt")
+	got, _ = s.RunState(run.ID)
+	if len(got.Events) != 2 || got.Events[1].Cancellation.Actor != "new-attempt" {
+		t.Fatalf("new attempt: %+v", got.Events)
+	}
+}
+
 func TestCancelAuditSurvivesWorkerWrite(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {
@@ -39,6 +79,15 @@ func TestCancelAuditSurvivesWorkerWrite(t *testing.T) {
 	got, _ := s.RunState(worker.ID)
 	if !got.CancelRequested || len(got.Events) != 2 || got.Events[0].Cancellation == nil || got.Events[0].Cancellation.Actor != "first" || got.Events[1].ID != "in-flight" {
 		t.Fatalf("lost or duplicate events: %+v", got.Events)
+	}
+	// A second write from the same stale snapshot must append only unseen events.
+	worker.Events = append(worker.Events, domain.RunEvent{ID: "finished", RunID: worker.ID, Type: "node.finished", NodeID: "node", Timestamp: time.Now().UTC()})
+	if err := s.PutRun(worker); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.RunState(worker.ID)
+	if len(got.Events) != 3 || got.Events[0].Cancellation == nil || got.Events[1].ID != "in-flight" || got.Events[2].ID != "finished" {
+		t.Fatalf("replayed worker events: %+v", got.Events)
 	}
 }
 

@@ -618,6 +618,33 @@ func TestResumeSettlesCancelForRetiredWorkspaceBind(t *testing.T) {
 	}
 }
 
+func TestCancelAuditConcurrentTerminalRepair(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := leaseRun(t, s, "terminal-race", "failed", "running")
+	a, b := leaseEngine(t, s, "a"), leaseEngine(t, s, "b")
+	start, done := make(chan struct{}), make(chan struct{}, 2)
+	repair := func(e *Engine, actor string) {
+		<-start
+		e.forceTerminate(run.ID, "cancelled", "cancel", &domain.RunCancellation{Actor: actor, Source: "api", Stage: "during_execution"})
+		done <- struct{}{}
+	}
+	go repair(a, "a")
+	go repair(b, "b")
+	close(start)
+	<-done
+	<-done
+	// A late requester also passed its initial check before the winner committed.
+	a.forceTerminate(run.ID, "cancelled", "cancel", &domain.RunCancellation{Actor: "late", Source: "api", Stage: "during_execution"})
+	got, _ := s.RunState(run.ID)
+	if got.Status != "cancelled" || got.HasActiveNode() || len(got.Events) != 2 || got.Events[0].Cancellation == nil || got.Events[0].Cancellation.Actor == "late" || got.Events[1].Type != "run.cancelled" {
+		t.Fatalf("terminal repair: %s %+v", got.Status, got.Events)
+	}
+}
+
 func TestCancelAuditCascadesToChild(t *testing.T) {
 	s, err := repo.OpenTest()
 	if err != nil {

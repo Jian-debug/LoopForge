@@ -132,11 +132,18 @@ func (e *Engine) isRunSchedulerActive(runID string) bool {
 
 // forceTerminate settles a run whose aggregate status disagrees with in-flight
 // workers, for example after a partial failure or split-brain recovery.
-func (e *Engine) forceTerminate(runID, status, msg string, audit *domain.RunCancellation) {
-	e.stopRunScheduler(runID)
-	e.updateRun(runID, func(r *domain.Run) {
+func (e *Engine) forceTerminate(runID, status, msg string, audit *domain.RunCancellation) error {
+	// A terminal repair must still have an active node at the revision we settle.
+	// Only the winner may stop the worker, publish the audit and clean up.
+	repair := audit != nil
+	if !repair {
+		e.stopRunScheduler(runID)
+	}
+	updated, err := e.updateRunAfterCheck(runID, repair, func(r domain.Run) (bool, bool, error) {
+		return repair && (!domain.TerminalRunStatus(r.Status) || !r.HasActiveNode()), false, nil
+	}, func(r *domain.Run) {
 		now := time.Now().UTC()
-		if audit != nil {
+		if repair && !r.CancelRequested {
 			e.event(r, "", domain.RunEventCancelRequested, "执行中取消")
 			r.Events[len(r.Events)-1].Cancellation = audit
 		}
@@ -163,14 +170,21 @@ func (e *Engine) forceTerminate(runID, status, msg string, audit *domain.RunCanc
 			e.event(r, "", "run."+status, msg)
 		}
 	})
+	if err != nil || !updated {
+		return err
+	}
+	if repair {
+		e.stopRunScheduler(runID)
+	}
 	if status == "succeeded" || status == "cancelled" {
 		if status == "succeeded" && e.preview != nil {
 			if current, ok := e.repo.RunState(runID); ok && e.preview.BeginFinalization(current) {
-				return
+				return nil
 			}
 		}
 		e.cleanupRunWorkspace(runID)
 	}
+	return nil
 }
 
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng

@@ -1257,16 +1257,18 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, guard ...runWrit
 
 func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error {
 	var cur struct {
-		logs      int64
-		telemetry int64
-		Events    int64 // exported so GORM scans the append cursor
+		logs        int64
+		telemetry   int64
+		Events      int64
+		LastEventID string `gorm:"column:last_event_id"`
 	}
 	if current.ID != "" {
 		if err := tx.Raw(`SELECT
 		COALESCE((SELECT MAX(seq) FROM run_logs WHERE run_id=?), 0) AS logs,
 		COALESCE((SELECT MAX(seq) FROM run_telemetry WHERE run_id=?), 0) AS telemetry,
-		COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id=?), -1) + 1 AS events`,
-			run.ID, run.ID, run.ID).Scan(&cur).Error; err != nil {
+		COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id=?), -1) + 1 AS events,
+		COALESCE((SELECT event_id FROM run_events WHERE run_id=? ORDER BY seq DESC LIMIT 1), '') AS last_event_id`,
+			run.ID, run.ID, run.ID, run.ID).Scan(&cur).Error; err != nil {
 			return err
 		}
 	}
@@ -1318,30 +1320,38 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			return err
 		}
 	}
-	// A worker can read the run before the API locks it to append a cancellation.
-	// Preserve both the audit and the worker's first new event at that same index.
+	// A control request may have appended an audit since the worker read the run.
+	// Partial snapshots can also contain just a new notification event. Use the
+	// index for aligned histories and check event IDs only on a mismatch.
 	start := cur.Events
-	if current.CancelRequested && !run.CancelRequested && start > 0 && start <= int64(len(run.Events)) && run.Events[start-1].Type != domain.RunEventCancelRequested {
-		var count int64
-		if err := tx.Model(&runEventRow{}).Where("run_id = ? AND seq = ? AND type = ?", run.ID, start-1, domain.RunEventCancelRequested).Count(&count).Error; err != nil {
+	var seen map[string]bool
+	if len(run.Events) > 0 && start > 0 && (start > int64(len(run.Events)) || run.Events[start-1].ID != cur.LastEventID) {
+		var ids []string
+		if err := tx.Model(&runEventRow{}).Where("run_id = ?", run.ID).Pluck("event_id", &ids).Error; err != nil {
 			return err
 		}
-		start -= count
-	}
-	if int64(len(run.Events)) > start {
-		for j := start; j < int64(len(run.Events)); j++ {
-			i := cur.Events + j - start
-			ev := run.Events[j]
-			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
-				return err
-			}
-			if err := upsert(tx, "run_events", map[string]any{
-				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
-				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
-			}); err != nil {
-				return err
-			}
+		seen = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			seen[id] = true
 		}
+		start = 0
+	}
+	i := cur.Events
+	for j := start; j < int64(len(run.Events)); j++ {
+		ev := run.Events[j]
+		if seen[ev.ID] {
+			continue
+		}
+		if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
+			return err
+		}
+		if err := upsert(tx, "run_events", map[string]any{
+			"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
+			"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
+		}); err != nil {
+			return err
+		}
+		i++
 	}
 	if current.ID != "" && current.Status != "queued" && run.Status == "queued" && run.AdmissionState == "queued" {
 		if err := appendAdmissionRunEvent(tx, run.ID, "run.queued", queuedMessage(runAdmissionBucketKey(run)), run.QueueEnteredAt); err != nil {
@@ -2369,6 +2379,10 @@ func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
 func requestRunControl(db *gorm.DB, id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
 	now := time.Now().UTC()
 	allowed := "status IN ('running', 'waiting')"
+	// A pending cancellation wins over a later pause, even across API instances.
+	if pauseRequested {
+		allowed += " AND COALESCE(cancel_requested, FALSE) = FALSE"
+	}
 	res := db.Model(&runRow{}).Where("id = ? AND "+allowed, id).Updates(map[string]any{
 		"cancel_requested": cancelRequested,
 		"pause_requested":  pauseRequested,
@@ -2379,8 +2393,12 @@ func requestRunControl(db *gorm.DB, id string, cancelRequested, pauseRequested b
 		return domain.Run{}, fmt.Errorf("request run control: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		if _, ok := takeRun(db, id); !ok {
+		row, ok := takeRun(db, id)
+		if !ok {
 			return domain.Run{}, fmt.Errorf("run not found")
+		}
+		if pauseRequested && row.CancelRequested {
+			return domain.Run{}, fmt.Errorf("run cancellation already requested")
 		}
 		return domain.Run{}, fmt.Errorf("run is not active")
 	}
