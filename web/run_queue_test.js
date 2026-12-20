@@ -173,7 +173,7 @@ async function main() {
   const drawer=load({state:drawerState,document:{},$:()=>drawerElement,$$:()=>[],issueDetailRequest:0,
     api:async path=>responses[path],sortRunsDescending:runs=>runs,issueRunHealth:()=>'closed',
     issueCurrentStage:()=>({}),clarificationNeedsConfirm:()=>false,issueClarifying:()=>false,
-    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','deliveryLocked','codeupReviewStep','issueDetailExecution','openIssueDetail']);
+    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','deliveryLocked','codeupReviewStep','issueDetailExecution','followIssueExecution','openIssueDetail']);
   await drawer.openIssueDetail('i','artifacts');
   assert.equal(drawerState.issueDetailData.issue.status,'done');
   assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
@@ -218,6 +218,35 @@ async function main() {
   assert.equal(next.run,null);
   assert.equal(next.task,null);
 
+  // Another session dispatches a new attempt. Follow the new stream once,
+  // and use delivery checks if the first snapshot is already terminal.
+  const changes=[],register=[];
+  drawer.startLiveRun=id=>{drawerState.liveRunId=id;changes.push(id)};
+  drawer.stopLiveRun=()=>{drawerState.liveRunId=null};
+  drawer.followCodeupDelivery=(id,r)=>register.push([id,r.id]);
+  const reloaded={...drawerState.issueDetailData};
+  const rerun={id:'i',latestTaskId:'retry'};
+  const exec={issueId:'i',taskId:'retry'};
+  responses['/api/tasks/retry']={id:'retry',issueId:'i',runId:'retry-run'};
+  responses['/api/runs/retry-run']={id:'retry-run',status:'running',revision:1,executionContext:exec};
+  await drawer.refreshOpenIssue([rerun],[]);
+  await drawer.refreshOpenIssue([rerun],[]);
+  assert.deepEqual(changes,['retry-run']);
+  responses['/api/runs/retry-run']={...responses['/api/runs/retry-run'],status:'succeeded',revision:2,
+    workflowSnapshot:{nodes:[{codeupMergeTarget:'accept'}]}};
+  await drawer.refreshOpenIssue([rerun],[{id:'retry-run',revision:2}]);
+  assert.deepEqual(register,[['i','retry-run']]);
+  assert.equal(drawerState.liveRunId,null);
+  const done={id:'i',latestTaskId:'done'};
+  responses['/api/tasks/done']={id:'done',issueId:'i',runId:'finished'};
+  responses['/api/runs/finished']={id:'finished',status:'succeeded',revision:1,executionContext:{issueId:'i',taskId:'done'},
+    workflowSnapshot:{nodes:[{codeupMergeTarget:'accept'}]}};
+  await drawer.refreshOpenIssue([done],[]);
+  assert.deepEqual(register,[['i','retry-run'],['i','finished']]);
+  assert.equal(drawerState.issueDetailData.run.id,'finished');
+  assert.equal(drawerState.liveRunId,null);
+  drawerState.issueDetailData=reloaded;
+
   const full=drawerState.issueDetailData.run;
   full.revision=4;
   full.nodes={verify:{status:'succeeded',output:'approved'}};
@@ -237,7 +266,7 @@ async function main() {
       if(registered)drawerState.data.issues[0]={id:'i',latestTaskId:'new',deliveryState:'merged'};
       await live.refreshOpenIssue(drawerState.data.issues,[summary]);
     }},['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','followCodeupDelivery','deliveryLocked',
-         'latestIssueTask','latestIssueRun','issueDetailExecution','refreshOpenIssue','issueTaskActive']);
+         'latestIssueTask','latestIssueRun','issueDetailExecution','followIssueExecution','refreshOpenIssue','issueTaskActive']);
   for(const status of ['failed','cancelled']){
     assert.equal(live.issueTaskActive(task,{status,nodes:{}}),false);
     for(const active of ['running','pending_input'])

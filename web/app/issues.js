@@ -652,8 +652,10 @@ async function refreshOpenIssue(issues,runs){
   const execution=await issueDetailExecution(issue,detail,runs);
   if(!state.drawerOpen||state.issueDetailData!==detail||detail.refreshRequest!==request||detail.issue!==before)return;
   const keepClarifyStream=state.issueDetailTab==='clarify'&&before.clarification?.status==='analyzing'&&issue.clarification?.status==='analyzing';
-  if(detail.run!==previous&&detail.run?.id===execution.run?.id)execution.run=detail.run;
+  if(detail.run!==previous&&detail.run?.id===execution.run?.id&&
+    (detail.run?.revision||0)>=(execution.run?.revision||0))execution.run=detail.run;
   Object.assign(detail,{issue},execution);
+  followIssueExecution(detail,previous);
   if(!keepClarifyStream)renderIssueDetailTab();
 }
 function fillIssueRepositories(projectId,selected){

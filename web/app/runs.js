@@ -32,7 +32,7 @@ async function startRun(){
     if($('#runModal').classList.contains('open'))syncRunModalPreflight();
   }
 }
-function stopLiveRun(){if(state.runStream){state.runStream.close();state.runStream=null}clearInterval(state.poll);state.poll=null}
+function stopLiveRun(){state.liveRunId=null;if(state.runStream){state.runStream.close();state.runStream=null}clearInterval(state.poll);state.poll=null}
 function mergeSeqItems(prev, incoming, seqOf){
   const bySeq=new Map();
   for(const item of prev||[]){const seq=Number(seqOf(item)||0);if(seq)bySeq.set(seq,item)}
@@ -125,6 +125,7 @@ async function followCodeupDelivery(issueId,run){
       if(!issue||issue.id!==issueId||deliveryLocked(issue)||['closed','cancelled'].includes(issue.status)||
         (run.executionContext?.taskId&&issue.latestTaskId!==run.executionContext.taskId))return;
       await new Promise(resolve=>setTimeout(resolve,delay));
+      if(state.drawerOpen&&state.issueDetailData?.run?.status!=='succeeded')return;
       if(document.hidden||!current())continue;
       try{
         const {issue:latest}=await api(`/api/issues/${encodeURIComponent(issueId)}`,{silent:true});
@@ -139,7 +140,7 @@ function startLiveRun(id){
   const after=previous?.telemetrySequence||state.runTelemetry?.maxSeq||0;
   const logsAfter=state.runLogs?.runId===id?(state.runLogs.maxSeq||0):0;
   const stream=new EventSource(`/api/runs/${encodeURIComponent(id)}/stream?after=${after}&logsAfter=${logsAfter}`);
-  state.runStream=stream;
+  state.runStream=stream;state.liveRunId=id;
   stream.addEventListener('run',event=>{
     if(state.runStream!==stream)return;
     const payload=JSON.parse(event.data),run=mergeLiveRun(id,payload.run,payload);
@@ -184,7 +185,7 @@ function startPollingFallback(id){
   clearInterval(state.poll);
   let busy=false;
   const relevant=()=>state.selectedRun===id||(state.drawerOpen&&state.issueDetailData?.run?.id===id);
-  const stop=()=>{clearInterval(timer);if(state.poll===timer)state.poll=null};
+  const stop=()=>{clearInterval(timer);if(state.poll===timer){state.poll=null;state.liveRunId=null}};
   const tick=async()=>{
     if(state.poll!==timer||busy)return;
     if(!relevant()){stop();return}

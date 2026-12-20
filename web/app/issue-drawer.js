@@ -49,6 +49,17 @@ async function issueDetailExecution(issue,previous=null,runs=state.data.runs||[]
   }
   return {task,run,requirement};
 }
+function followIssueExecution({issue,run},previous){
+  const active=['queued','running','waiting'].includes(run?.status);
+  if(previous?.id&&state.liveRunId===previous.id&&state.selectedRun!==previous.id&&
+    (!active||previous.id!==run?.id))stopLiveRun();
+  if(!run?.id)return;
+  if(active){
+    if(state.liveRunId!==run.id)startLiveRun(run.id);
+  }else if(run.status==='succeeded'&&!deliveryLocked(issue)&&codeupReviewStep(run)){
+    void followCodeupDelivery(issue.id,run);
+  }
+}
 async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(!id)return;
   const issueId=String(id);
@@ -86,10 +97,9 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
       const rIdx=runs.findIndex(r=>r.id===run.id);
       if(rIdx>=0)runs[rIdx]={...runs[rIdx],...run};
       else state.data.runs=sortRunsDescending([run,...runs]);
-      if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
     }
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
-    if(run?.status==='succeeded'&&!deliveryLocked(issue)&&codeupReviewStep(run))void followCodeupDelivery(issueId,run);
+    followIssueExecution(state.issueDetailData);
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');
     $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));
