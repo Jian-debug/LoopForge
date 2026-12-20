@@ -71,8 +71,14 @@ func TestGenericSOPCopyUsesPersonalDefaultForUnpinnedRoles(t *testing.T) {
 		t.Fatal("run not found")
 	}
 	workflow = stored.WorkflowSnapshot
+	defaults.SelectionSource = "personal"
 	if len(workflow.ExecutorDefaults) != 1 || workflow.ExecutorDefaults["review"] != defaults {
 		t.Fatalf("only the inherited template role should use personal defaults: %+v", workflow.ExecutorDefaults)
+	}
+	steps := make([]SOPPreflightStep, len(workflow.Nodes))
+	selected, _, err := e.planSOPExecutorSteps(workflow, execution, true, steps)
+	if err != nil || len(selected) != 1 || selected["review"] != defaults || steps[0].Executor.SelectionSource != "personal" {
+		t.Fatalf("unexpected preview defaults: %v %v", selected, err)
 	}
 	for i, want := range []domain.ExecutorDefinition{
 		{Kind: "dsh", Model: "deepseek-v4.1-flash"},
@@ -82,6 +88,9 @@ func TestGenericSOPCopyUsesPersonalDefaultForUnpinnedRoles(t *testing.T) {
 		node := workflow.Nodes[i]
 		role, _ := workflowAgent(st, workflow, node.AgentID)
 		got, err := workflowNodeExecutor(st, workflow, node, role)
+		if shown := steps[i].Executor; shown.Kind != got.Kind || shown.Model != got.Model || shown.Effort != got.Effort {
+			t.Fatalf("preview %v differs from resolved executor %v", shown, got)
+		}
 		if err != nil || got.Kind != want.Kind || got.Model != want.Model {
 			t.Fatalf("%s executor = %+v, err = %v; want %s / %s", node.ID, got, err, want.Kind, want.Model)
 		}
@@ -103,6 +112,74 @@ func TestGenericSOPExecutorPrefersRunnerLoginOverSharedKey(t *testing.T) {
 	access.execution = domain.TelemetryContext{ResponsibleUserID: 1, ExecutionPinned: true, WorkspaceRunID: "conversation"}
 	if got := access.defaults().Executor; got != "codebuddy" {
 		t.Fatalf("executor for a borrowed platform workspace = %s, want codebuddy", got)
+	}
+}
+
+func TestSOPExecutionPreview(t *testing.T) {
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	e := &Engine{repo: st}
+	project, _ := st.Project("platform")
+	levels := []string{"high", "low"}
+	runner := domain.Runner{ID: "win", OwnerUserID: project.OwnerID, Status: domain.RunnerStatusOnline,
+		Runtimes:    []domain.RunnerRuntime{{Provider: "codex", AuthMode: "local", Status: "online"}},
+		LoginModels: map[string][]domain.CLIModel{"codex": {{ID: "default"}, {ID: "owner-model", ReasoningEfforts: &levels}}},
+	}
+	if err := st.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRunnerLoginModels(runner.ID, runner.OwnerUserID, "codex", runner.LoginModels["codex"]); err != nil {
+		t.Fatal(err)
+	}
+	views := st.RunnersForUser(runner.OwnerUserID, project.ID)
+	choice := RunnerSOPDefaults(st, runner.OwnerUserID, views)[runner.ID]
+	if choice.Kind != "codex" || choice.Model != "owner-model" || choice.Effort != "high" || choice.CredentialSource != "runner_login" || choice.SelectionSource != "runner_login" {
+		t.Fatalf("owner preview: %+v", choice)
+	}
+	member := domain.User{ID: runner.OwnerUserID + 100, LoginName: "preview-member"}
+	if err := st.PutUser(member); err != nil {
+		t.Fatal(err)
+	}
+	if other := RunnerSOPDefaults(st, member.ID, views)[runner.ID]; other.Model == choice.Model || other.CredentialSource == "runner_login" {
+		t.Fatalf("shared runner exposed owner defaults: %+v", other)
+	}
+	child := domain.WorkflowDefinition{ID: "child", Name: "Child", ProjectID: project.ID}
+	for _, role := range []domain.AgentDefinition{
+		{ID: "pinned", Name: "Fixed", ProjectID: project.ID, ExecutorID: "codex", Model: "other-model", Effort: "low"},
+		{ID: "inherit", Name: "Inherit", ProjectID: project.ID},
+	} {
+		if err := st.PutAgent(role); err != nil {
+			t.Fatal(err)
+		}
+		child.Nodes = append(child.Nodes, domain.WorkflowNode{ID: role.ID, Type: "agent", AgentID: role.ID})
+	}
+	if err := st.PutWorkflow(child); err != nil {
+		t.Fatal(err)
+	}
+	parent := domain.WorkflowDefinition{ID: "parent", ProjectID: project.ID, Nodes: []domain.WorkflowNode{{ID: "sub", Type: "sop", SOPWorkflowID: child.ID}}}
+	ec := domain.TelemetryContext{ProjectID: project.ID, ResponsibleUserID: runner.OwnerUserID, ExecutionRunnerID: runner.ID}
+	steps := e.previewChildSteps(parent, ec, "")
+	if len(steps) != 2 || steps[0].WorkflowName != child.Name || steps[0].Executor == nil || steps[1].Executor == nil {
+		t.Fatalf("child steps: %+v", steps)
+	}
+	if steps[0].Executor.Model != "other-model" || steps[0].Executor.Effort != "low" || steps[0].Executor.SelectionSource != "role" || *steps[1].Executor != choice {
+		t.Fatalf("fixed %+v, inherited %+v, machine %+v", steps[0].Executor, steps[1].Executor, choice)
+	}
+	ec.ProjectID = "other"
+	if hidden := e.previewChildSteps(parent, ec, ""); len(hidden) != 0 {
+		t.Fatalf("unexpected cross-project steps: %+v", hidden)
+	}
+}
+
+func TestSOPSharedCredentialPreview(t *testing.T) {
+	a := sopExecutorAccess{sharedCodeBuddy: true, sponsoredModels: []string{"allowed"}}
+	choice := SOPExecutorRequirement{Kind: "codebuddy", Model: "not-allowed", Configured: true}
+	a.describeCredential(&choice)
+	if choice.Model != "allowed" || choice.SelectionSource != "platform_shared" || choice.CredentialSource != "platform_shared" {
+		t.Fatalf("shared preview: %+v", choice)
 	}
 }
 
@@ -273,6 +350,10 @@ func TestSOPDefaultSnapshotFollowsRunnerAuthMode(t *testing.T) {
 					t.Fatalf("%s: %v", label, err)
 				}
 				want := domain.AssistantDefaults{Executor: ex.ID, Model: model, Effort: effort}
+				want.SelectionSource = "runner_login"
+				if model == personal.Model || model == member.Model {
+					want.SelectionSource = "personal"
+				}
 				defaults := run.WorkflowSnapshot.ExecutorDefaults
 				if run.ExecutionContext.ExecutionRunnerID != runner.ID || len(defaults) != 1 || defaults["inherited"] != want {
 					t.Errorf("%s: runner %q, defaults %+v, want runner %q and %+v", label, run.ExecutionContext.ExecutionRunnerID, defaults, runner.ID, want)
@@ -363,6 +444,7 @@ func TestSOPExecutorDefaultForBaselinePreviewAndProjectRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defaults, _, err := e.planSOPExecutors(projectFlow, domain.TelemetryContext{ResponsibleUserID: 1}, false)
+	preference.SelectionSource = "personal"
 	if err != nil || len(defaults) != 2 ||
 		defaults["review"] != preference || defaults[domain.PreviewBuildNodeID] != preference {
 		t.Fatalf("project role and preview defaults = %+v, %v", defaults, err)

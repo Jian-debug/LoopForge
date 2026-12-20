@@ -36,11 +36,8 @@ func resolveCodeBuddyCredential(s *repo.Store, userID int64) runtime.CodeBuddyCr
 
 const sponsoredRunEvent = "model.sponsored"
 
-// sponsoredExecutor limits a CodeBuddy node running on the shared key to the
-// models the administrator allowed: the role's model when it is one of them,
-// the default otherwise, and tells the user why the role's model is not used.
-func (e *Engine) sponsoredExecutor(runID string, ex domain.ExecutorDefinition, models []string, sink func(domain.TelemetryEvent)) domain.ExecutorDefinition {
-	configured := strings.TrimSpace(ex.Model)
+// sponsoredModel applies the same shared-key allowlist in previews and runs.
+func sponsoredModel(configured string, models []string) string {
 	key := repo.SharedCodeBuddyKey{Models: models}
 	model, allowed := key.Model(configured)
 	if !allowed {
@@ -49,6 +46,12 @@ func (e *Engine) sponsoredExecutor(runID string, ex domain.ExecutorDefinition, m
 	if model == "" {
 		model = repo.SponsoredCodeBuddyModel
 	}
+	return model
+}
+
+func (e *Engine) sponsoredExecutor(runID string, ex domain.ExecutorDefinition, models []string, sink func(domain.TelemetryEvent)) domain.ExecutorDefinition {
+	configured := strings.TrimSpace(ex.Model)
+	model := sponsoredModel(configured, models)
 	ex.Model = model
 	message := "责任人未配置个人 CodeBuddy API Key，本节点使用平台共享 Key，模型 " + model
 	if configured != "" && configured != model {

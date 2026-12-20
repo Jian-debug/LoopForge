@@ -505,6 +505,7 @@ func TestGenericTemplateRunsDirectlyByReference(t *testing.T) {
 	if run.WorkflowSnapshot.SandboxProfileID != repo.GenericDockerSandboxID {
 		t.Fatalf("direct generic run sandbox = %q, want %s", run.WorkflowSnapshot.SandboxProfileID, repo.GenericDockerSandboxID)
 	}
+	defaults.SelectionSource = "personal"
 	for _, node := range run.WorkflowSnapshot.Nodes {
 		if node.Type == "agent" && run.WorkflowSnapshot.ExecutorDefaults[node.ID] != defaults {
 			t.Fatalf("run did not freeze the selected executor and model for %s: %+v", node.ID, run.WorkflowSnapshot.ExecutorDefaults)

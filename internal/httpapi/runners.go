@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 
@@ -259,13 +260,21 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 			return
 		}
 	}
+	type runnerWithDefault struct {
+		repo.RunnerProjectView
+		SOPDefault engine.SOPExecutorRequirement `json:"sopDefault"`
+	}
+	defaults := engine.RunnerSOPDefaults(h.repo, user.ID, list)
+	views := make([]runnerWithDefault, 0, len(list))
 	for i := range list {
 		list[i].Runner = runnerViewForUser(list[i].Runner, user.ID)
 		if load, ok := loads[list[i].ID]; ok {
 			list[i].Load = &load
 		}
+		views = append(views, runnerWithDefault{list[i], defaults[list[i].ID]})
 	}
-	c.JSON(http.StatusOK, list)
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, views)
 }
 
 func runnerViewForUser(runner domain.Runner, userID int64) domain.Runner {
@@ -318,11 +327,15 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 		"minRunnerVersion":                  domain.RunnerVersionDefaultSelection,
 		"minPrivilegedSandboxRunnerVersion": domain.RunnerVersionPrivilegedSandbox,
 	}
+	if !platform.CloudPool && c.Query("conversation") != "1" {
+		result["platformSopDefault"] = engine.PlatformSOPDefault(h.repo, user.ID)
+	}
 	if projectID != "" {
 		result["personalRunnerId"] = defaults.PersonalRunnerID
 		result["projectRunnerId"] = defaults.ProjectRunnerID
 		result["projectRunnerMode"] = defaults.ProjectRunnerMode
 	}
+	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, result)
 }
 

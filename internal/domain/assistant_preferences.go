@@ -12,6 +12,8 @@ type AssistantDefaults struct {
 	Model    string `json:"model,omitempty"`
 	Effort   string `json:"effort,omitempty"`
 	Approval string `json:"approval,omitempty"`
+	// SelectionSource is populated by the SOP planner on run snapshots only.
+	SelectionSource string `json:"selectionSource,omitempty"`
 }
 
 // ValidateCLIModelID checks the literal model identifier accepted by CLI settings.

@@ -29,7 +29,7 @@ func TestRunnerActivity(t *testing.T) {
 	check(st.SetRunnerSharedProjects("laptop", owner.user.ID, []string{"one"}))
 	for _, project := range []string{"one", "two"} {
 		check(st.PutRun(domain.Run{ID: "run-" + project, Status: "running", ExecutionContext: domain.TelemetryContext{ProjectID: project, TriggerUserID: member.user.ID, ResponsibleUserID: owner.user.ID}}))
-		check(st.PutRunnerTask(domain.RunnerTask{ID: "task-" + project, RunID: "run-" + project, NodeID: "review", RunnerID: "laptop", Status: "running", Provider: "codex", Prompt: "SECRET", Invocation: &domain.RunnerInvocation{CredentialSource: "local", Executor: domain.ExecutorDefinition{Model: "requested"}, CodeBuddyAPIKey: "SECRET"}}))
+		check(st.PutRunnerTask(domain.RunnerTask{ID: "task-" + project, RunID: "run-" + project, NodeID: "review", RunnerID: "laptop", Status: "running", Provider: "codex", Prompt: "SECRET", Invocation: &domain.RunnerInvocation{CredentialSource: "local", SelectionSource: "role", Executor: domain.ExecutorDefinition{Model: "requested", Effort: "high"}, CodeBuddyAPIKey: "SECRET"}}))
 	}
 	check(st.PutRun(domain.Run{ID: "personal", Kind: domain.RunKindWorkspace, ExecutionContext: domain.TelemetryContext{ResponsibleUserID: member.user.ID}}))
 	check(st.PutRunnerTask(domain.RunnerTask{ID: "private", RunID: "personal", RunnerID: "laptop", Provider: "terminal"}))
@@ -67,6 +67,9 @@ func TestRunnerActivity(t *testing.T) {
 	if len(items) != 1 || items[0].ID != "task-one" || items[0].ProjectName != "共享项目" || items[0].Initiator != "发起人甲" || items[0].CredentialSource != "local" || items[0].RequestedModel != "requested" || items[0].Model != "actual" || items[0].Tokens == nil || *items[0].Tokens != 13 {
 		t.Fatalf("shared activity: %+v", items)
 	}
+	if items[0].SelectionSource != "role" || items[0].Effort != "high" {
+		t.Fatalf("missing invocation snapshot: %+v", items[0])
+	}
 	items, _ = get(owner, "", 200)
 	if len(items) != 2 {
 		t.Fatalf("owner activity: %+v", items)
@@ -89,6 +92,50 @@ func TestRunnerActivity(t *testing.T) {
 	}
 	check(st.SetRunnerSharedProjects("laptop", owner.user.ID, nil))
 	get(member, "?projectId=one", 403)
+}
+
+func TestRunnerModelDefaultVisibility(t *testing.T) {
+	owner := cvBNewHTTPFixture(t)
+	member := owner
+	member.user = domain.User{ID: 91, LoginName: "viewer"}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := owner.s
+	check(st.PutUser(member.user))
+	check(st.PutProject(domain.Project{ID: "team", Name: "Team", OwnerID: owner.user.ID,
+		Members: []domain.ProjectMember{{UserID: member.user.ID, Role: "member"}}}))
+	check(st.PutRunner(domain.Runner{ID: "private-machine", Name: "Machine", OwnerUserID: owner.user.ID,
+		Status: "online", Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: "online", AuthMode: "local"}}}))
+	check(st.SetRunnerLoginModels("private-machine", owner.user.ID, "codex", []domain.CLIModel{{ID: "owner-login-model"}}))
+	check(st.SetRunnerSharedProjects("private-machine", owner.user.ID, []string{"team"}))
+	models := []domain.CLIModel{{ID: "viewer-model"}}
+	_, err := st.UpdateUserCredentials(member.user.ID, repo.UserCredentialUpdate{CodexAPIKey: "SECRET", CodexModels: &models,
+		AssistantDefaults: &domain.AssistantDefaults{Executor: "codex", Model: "viewer-model"}})
+	check(err)
+	for _, tc := range []struct {
+		viewer              cvBHTTPFixture
+		model, auth, hidden string
+	}{
+		{owner, "owner-login-model", "runner_login", "viewer-model"},
+		{member, "viewer-model", "personal", "owner-login-model"},
+	} {
+		rec := cvBRequest(t, tc.viewer, "GET", "/api/runners?projectId=team", nil, true)
+		if rec.Code != 200 || strings.Contains(rec.Body.String(), "SECRET") || strings.Contains(rec.Body.String(), tc.hidden) {
+			t.Fatalf("unexpected runner response or private data for %s", tc.viewer.user.LoginName)
+		}
+		var rows []struct {
+			ID         string
+			SOPDefault struct{ Model, CredentialSource string }
+		}
+		check(json.Unmarshal(rec.Body.Bytes(), &rows))
+		if len(rows) != 1 || rows[0].ID != "private-machine" || rows[0].SOPDefault.Model != tc.model || rows[0].SOPDefault.CredentialSource != tc.auth {
+			t.Fatalf("runner defaults: %+v", rows)
+		}
+	}
 }
 
 func TestRunnerActivityUntargetedTasks(t *testing.T) {

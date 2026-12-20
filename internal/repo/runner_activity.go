@@ -25,6 +25,8 @@ type RunnerActivity struct {
 	Provider         string    `json:"provider"`
 	Model            string    `gorm:"-" json:"model,omitempty"`
 	RequestedModel   string    `json:"requestedModel,omitempty"`
+	Effort           string    `json:"effort,omitempty"`
+	SelectionSource  string    `json:"selectionSource,omitempty"`
 	CredentialSource string    `json:"credentialSource,omitempty"`
 	Tokens           *int64    `gorm:"-" json:"tokens"`
 	Status           string    `json:"status"`
@@ -49,6 +51,8 @@ func (r *RunnersRepo) RunnerActivityPage(runnerID string, scope RunnerActivitySc
 		"t.id", "t.attempt", "t.provider", "t.status", "t.created_at", "r.id AS run_id",
 		task("nodeId") + " AS node_id", task("action") + " AS action",
 		task("invocation.executor.model") + " AS requested_model",
+		task("invocation.executor.effort") + " AS effort",
+		task("invocation.selectionSource") + " AS selection_source",
 		task("invocation.credentialSource") + " AS credential_source",
 		"COALESCE(" + r.sqlColumnJSONText("r.snapshot", "name") + ", r.workflow_id) AS workflow_name",
 		project + " AS project_id", "p.name AS project_name",

@@ -741,6 +741,7 @@ type RunnerInvocation struct {
 	GateResultPath  string                  `json:"gateResultPath,omitempty"`
 	DisableBrowser  bool                    `json:"disableBrowser,omitempty"`
 	Executor        ExecutorDefinition      `json:"executor"`
+	SelectionSource string                  `json:"selectionSource,omitempty"`
 	Agent           AgentDefinition         `json:"agent"`
 	Assets          AgentAssetBundle        `json:"assets"`
 	// Artifacts are the node's artifact contracts: the runner uploads the

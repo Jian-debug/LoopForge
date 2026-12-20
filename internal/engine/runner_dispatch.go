@@ -228,6 +228,18 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		ex.Args = append(append([]string(nil), ex.Args...), "-c", `windows.sandbox="elevated"`)
 	}
 	resumeSessionID := resolveRunnerResumeSessionID(run, node.ID, options)
+	// Persist attribution with the invocation. A role or the user's preferences
+	// can change after dispatch, so history must not resolve them again.
+	source := fixedSelectionSource(node, agent)
+	if d, inherited := run.WorkflowSnapshot.ExecutorDefaults[node.ID]; inherited && followsSOPExecutorDefault(node, agent) {
+		source = d.SelectionSource
+		if source == "" { // Snapshot created before selection attribution.
+			source = "responsible"
+		}
+	}
+	if ex.Kind == "codebuddy" && sb.credentialSnapshot().CodeBuddy.Sponsored {
+		source = "platform_shared"
+	}
 	invocation := &domain.RunnerInvocation{
 		RunID:                         run.ID,
 		NodeID:                        node.ID,
@@ -235,6 +247,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		Language:                      run.ExecutionContext.Language,
 		ResumeSessionID:               resumeSessionID,
 		Executor:                      ex,
+		SelectionSource:               source,
 		Agent:                         agent,
 		Assets:                        assets,
 		Artifacts:                     node.ArtifactOutputs,

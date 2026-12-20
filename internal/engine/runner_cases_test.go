@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -229,6 +230,35 @@ func TestRunnerQueueAwaitEventsAndArtifacts(t *testing.T) {
 	}
 	if err := restoreRunnerArtifacts(dir, nil, map[string]string{"x": "x"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRunnerDispatchSOPSelectionSource(t *testing.T) {
+	e, _ := cvEEngine(t)
+	r := cvERunner(t, e, "agy-login", domain.RunnerStatusOnline, "agy")
+	run := cvERunnerRun("agy-run", r.ID)
+	node := domain.WorkflowNode{ID: "work", Type: "agent"}
+	access := sopExecutorAccess{usesRunner: true, runner: r, execution: run.ExecutionContext}
+	d := access.defaults()
+	if choice := access.defaultPreview(d); choice.Kind != "agy" || choice.SelectionSource != "runner_login" || choice.CredentialSource != "runner_login" {
+		t.Fatalf("machine login preview: %+v", choice)
+	}
+	run.WorkflowSnapshot.ExecutorDefaults = map[string]domain.AssistantDefaults{node.ID: d}
+	// The same local login can authenticate a model selected by personal preference.
+	access.user = domain.User{AssistantDefaults: domain.AssistantDefaults{Executor: "agy", Model: "mine"},
+		AgentCLICredentials: map[string]domain.AgentCLICredential{"agy": {APIKey: "fixture"}}}
+	if choice := access.defaultPreview(access.defaults()); choice.SelectionSource != "personal" || choice.Model != "mine" || choice.CredentialSource != "runner_login" {
+		t.Fatalf("personal model preview: %+v", choice)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ex, _ := repo.BuiltInExecutor(d.Executor)
+	_, err := e.dispatchRunnerTask(ctx, r.ID, run, node, &runEnvironment{}, "workspace", ex, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if tasks := e.repo.RunnerTasks(); len(tasks) != 1 || tasks[0].Invocation == nil || tasks[0].Invocation.SelectionSource != "runner_login" {
+		t.Fatal("dispatch did not preserve the frozen login source")
 	}
 }
 

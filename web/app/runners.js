@@ -98,7 +98,7 @@ async function refreshRunners(silent){
     state.personalDefaultRunnerId=def?.personalRunnerId??state.defaultRunnerId;
     state.projectDefaultRunnerId=def?.projectRunnerId||'';
     state.projectRunnerMode=def?.projectRunnerMode||'';
-    state.platformRunner=def?.platformRunner||null;
+    state.platformRunner=def?.platformRunner?{...def.platformRunner,sopDefault:def.platformSopDefault}:null;
     state.cloudPool=def?.cloudPool||null;
     state.minRunnerVersion=def?.minRunnerVersion||'';
     state.minPrivilegedSandboxRunnerVersion=def?.minPrivilegedSandboxRunnerVersion||'';
@@ -227,17 +227,21 @@ function runnerRuntimeSupportsLogin(runtime){
 function runnerRuntimeAuthMode(runtime){
   return runnerRuntimeSupportsLogin(runtime)&&runtime.authMode!=='personal'?'local':'personal';
 }
+function runnerPersonalAuthLabel(provider){
+  return provider==='claude-code'?executionCredentialLabel({kind:provider,credentialSource:'personal'}):runnerAuthLabel.personal;
+}
 function runnerAuthHTML(runtime,key,busy,shared){
   const supportsLogin=runnerRuntimeSupportsLogin(runtime);
   const mode=shared?'personal':runnerAuthChanges.get(key)||runnerRuntimeAuthMode(runtime);
   const missing=mode==='personal'&&!runnerPersonalCredentialConfigured(runtime.provider);
-  const title=missing?` title="${lfT('请在个人配置中填写 API Key','Enter an API Key in Personal settings')}"`:'';
+  const personal=runnerPersonalAuthLabel(runtime.provider);
+  const title=missing?` title="${lfT('请在个人配置中填写凭据','Enter credentials in Personal settings')}"`:'';
   if(!shared&&supportsLogin)return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('认证方式','authentication')}"${title} ${busy?'disabled':''}>
     <option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>
-    <option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>
+    <option value="personal" ${mode==='personal'?'selected':''}>${personal}</option>
   </select>`;
   const keyHelp=supportsLogin?'':`<button class="runner-auth-tip" type="button" data-runner-key-help="${runtime.provider}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('API Key 说明','API Key help')}" aria-haspopup="dialog" title="${escapeHTML(runnerKeyDescription(runtime.provider))}"><span aria-hidden="true">?</span></button>`;
-  return `<span class="runner-auth-fixed"${title}><span>${runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
+  return `<span class="runner-auth-fixed"${title}><span>${mode==='personal'?personal:runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
 }
 function runnerRuntimeHTML(runner,runtime,shared){
   const provider=runtime.provider,label=runnerCLILabels[provider];
@@ -369,6 +373,12 @@ async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel
 function platformRunnerLabel(){
   return lfT('平台执行机器（云端）','Platform runner (cloud)');
 }
+function runnerSOPDefaultHTML(choice){
+  if(!choice)return '';
+  return `<section class="runner-sop-default"><b>${lfT('我的 LOOP 默认选择','My LOOP default')}</b>
+    <small>${lfT('仅适用于我负责且角色跟随默认的步骤。','For steps I own that inherit defaults.')}</small>
+    ${executionChoiceHTML(choice)}</section>`;
+}
 function platformRunnerCardHTML(runner,isDefault,canSetDefault){
   const name=escapeHTML(platformRunnerLabel());
   const limit=runner.canEditLimit?runnerRunLimitHTML(runner,true):`<span class="runner-limit-label">${runnerConcurrencyLabel(runner)}</span>`;
@@ -387,6 +397,8 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
       ${runnerPrivilegedSandboxHTML(runner,runner.canEditLimit,true)}
       ${canSetDefault?`<button type="button" class="button small ${isDefault?'ghost':'hui-btn-soft'}" data-runner-platform-default>${isDefault?'清除项目默认':'设为项目默认'}</button>`:''}
     </div>
+    ${runnerSOPDefaultHTML(runner.sopDefault)}
+    ${!runner.sopDefault&&state.cloudPool?.configured?`<small>${lfT('机器池按实际分配确定模型，请在派发确认时查看预估。','Model depends on pool assignment. Check the preview before dispatch.')}</small>`:''}
   </article>`;
 }
 function windowsRunnerOriginAllowed({protocol,hostname}){
@@ -421,14 +433,19 @@ function runnerActivityRow(item){
   const provider=terminal?lfT('终端','Terminal'):runnerCLILabels[item.provider]||item.provider;
   const missing=terminal?'—':lfT('未上报','Not reported');
   const model=item.model||(item.requestedModel?lfT(`${item.requestedModel}（配置）`,`${item.requestedModel} (configured)`):missing);
+  const changed=item.model&&item.requestedModel&&item.model!==item.requestedModel;
+  const auth=item.selectionSource==='platform_shared'?executionCredentialLabel({credentialSource:'platform_shared'}):
+    item.credentialSource==='personal'?runnerPersonalAuthLabel(item.provider):runnerAuthLabel[item.credentialSource];
+  const effort=item.effort||(item.selectionSource?lfT('模型默认','Model default'):lfT('未记录','Not recorded'));
   return `<tr data-i18n-data>
     <td><b>${escapeHTML(title)}</b><small>${escapeHTML(formatTimestamp(item.createdAt))}</small><small>${escapeHTML(item.id)}</small></td>
     <td>${escapeHTML(item.projectName||item.projectId||'—')}</td>
     <td>${escapeHTML(actor)}${fallback}</td>
-    <td>${escapeHTML(provider)}<small>${escapeHTML(model)}</small></td>
-    <td>${runnerAuthLabel[item.credentialSource]||missing}</td>
+    <td>${escapeHTML(provider)}<small>${escapeHTML(model)}</small>${changed?`<small>${lfT('配置','Configured')} · ${escapeHTML(item.requestedModel)}</small>`:''}</td>
+    <td>${auth||missing}</td>
     <td>${item.tokens==null?missing:item.tokens.toLocaleString()}</td>
     <td><span class="hui-badge" data-size="sm" data-tone="${tone}">${escapeHTML(status)}</span></td>
+    <td>${terminal?'—':escapeHTML(effort)}<small>${terminal?'':executionSourceLabel(item.selectionSource)}</small></td>
     <td>${item.runId?`<a href="${escapeHTML(runViewHash(item.runId))}">${lfT('运行详情','Run details')}</a>`:'—'}</td>
   </tr>`;
 }
@@ -469,7 +486,7 @@ function openRunnerActivity(runner,projectId,view){
       if(!dialog.open||id!==request)return;
       if(projectId!==(currentProject()?.id||'')){dialog.close();return}
       if(!data.items.length&&page>1){page--;return load()}
-      const headers=[lfT('任务 / 创建时间','Task / Created'),lfT('所属项目','Project'),lfT('发起人','Initiator'),lfT('执行器 / 模型','Executor / Model'),lfT('认证方式','Auth'), 'Token',lfT('执行状态','Status'),lfT('操作','Action')];
+      const headers=[lfT('任务 / 创建时间','Task / Created'),lfT('所属项目','Project'),lfT('发起人','Initiator'),lfT('执行器 / 模型','Executor / Model'),lfT('认证方式','Auth'), 'Token',lfT('执行状态','Status'),lfT('思考强度（配置） / 选择来源','Effort (configured) / Source'),lfT('操作','Action')];
       const empty=current?lfT('当前没有排队或执行中的任务','No queued or active tasks'):lfT('暂无执行历史','No execution history');
       const html=data.items.length?`<table><thead><tr>${headers.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${data.items.map(runnerActivityRow).join('')}</tbody></table>`:`<p>${empty}</p>`;
       if(html!==lastHTML){body.innerHTML=html;lastHTML=html}
@@ -657,6 +674,7 @@ function renderRunnersView(){
         </div>
         <div class="runner-head-actions">${runnerStatusLabel(r.status,r.lastSeenAt)}${shared?'':`<button class="button ghost runner-check-update" type="button" data-runner-check-update="${escapeHTML(r.id)}" ${r.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?lfT('处理中…','Working…'):lfT('检查更新','Check for updates')}</button>`}</div>
       </div>
+      ${runnerSOPDefaultHTML(r.sopDefault)}
       <div class="runner-runtime-list${shared?' is-shared':''}">
         ${cliRows?`<div class="runner-runtime-heading"><span>CLI</span><button class="runner-auth-help" type="button" data-runner-auth-help aria-label="${lfT('模型认证说明','Model authentication help')}" aria-haspopup="dialog">${lfT('模型认证','Model auth')} ${huiIcon('info')}</button></div>`:''}
         ${cliSection}
@@ -1033,12 +1051,13 @@ function showRunnerModels(runner,runtime){
           const updated=await api(`/api/runners/${encodeURIComponent(runner.id)}/models`,{
             method:'PUT',body:JSON.stringify({provider,models})
           });
-          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...updated,canUseInProject:item.canUseInProject}:item);
+          state.runners=(state.runners||[]).map(item=>item.id===runner.id?{...item,...updated,sopDefault:undefined}:item);
           $('#chatNextFrame')?.contentWindow?.postMessage({type:'agentflow-environments-changed'},location.origin);
         }else{
           await saveCredential(kind.key,{models});
         }
         toast(lfT('模型列表已保存','Model list saved'),'ok');
+        if(runner.sopDefault)void refreshRunners(true);
         if(panel.isConnected)confirmPromiseResolve?.(true);
       }catch(err){
         if(panel.isConnected){
