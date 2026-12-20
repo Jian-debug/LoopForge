@@ -131,13 +131,16 @@ test('LOOP readiness checks each role executor rather than always requiring Code
     }
     await page.reload();await switchProject(page,projectId);
     await openSettingsPage(page,'sops');
+    // first-run also exercises the pinned v0.4.5 image with static key badges.
+    const legacy=await page.locator('script[src="/app/sops.js?v=20261204readonly"]').count()>0;
     const expectRows=async configured=>{
       for(const [i,label] of ['CodeBuddy','Codex','Claude Code'].entries()){
         const requirements=page.locator(`[data-sop="${ids[i]}"] .sop-requirements`);
         await requirements.scrollIntoViewIfNeeded();
         const row=requirements.locator('.sop-badge').filter({hasText:/CodeBuddy|Codex|Claude Code/});
         const ready=configured&&label==='Codex';
-        await expect(row.locator('.sop-badge-label')).toHaveText([label+' · '+(ready?'个人凭据 · API Key':'当前不可用')]);
+        const expected=legacy?(ready?'':'需要 ')+label+' API Key':label+' · '+(ready?'个人凭据 · API Key':'当前不可用');
+        await expect(row.locator('.sop-badge-label')).toHaveText([expected]);
         await expect(row).toHaveClass(ready?/\btone-success\b/:/\btone-warn\b/);
       }
     };
