@@ -18,6 +18,7 @@ function closeIssueDrawer(){
     url.searchParams.delete('issueId');
     history.replaceState(history.state,'',url);
   }
+  if(state.drawerLive)stopLiveRun(state.drawerLive);
   state.drawerOpen=false;
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
@@ -51,11 +52,12 @@ async function issueDetailExecution(issue,previous=null,runs=state.data.runs||[]
 }
 function followIssueExecution({issue,run},previous){
   const active=['queued','running','waiting'].includes(run?.status);
+  if(state.drawerLive?.liveRunId&&(!active||state.drawerLive.liveRunId!==run?.id))stopLiveRun(state.drawerLive);
   if(previous?.id&&state.liveRunId===previous.id&&state.selectedRun!==previous.id&&
     (!active||previous.id!==run?.id))stopLiveRun();
   if(!run?.id)return;
   if(active){
-    if(state.liveRunId!==run.id)startLiveRun(run.id);
+    if(state.liveRunId!==run.id&&state.drawerLive?.liveRunId!==run.id)startLiveRun(run.id);
   }else if(run.status==='succeeded'&&!deliveryLocked(issue)&&codeupReviewStep(run)){
     void followCodeupDelivery(issue.id,run);
   }

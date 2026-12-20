@@ -316,6 +316,43 @@ async function main() {
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
   status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,5);
 
+  // An issue can open over a different live run. Exercise real stream
+  // ownership, including fallback polling, with local event sources.
+  const streams=[],timersById=new Map(),updates=[];
+  class Stream{
+    constructor(url){this.url=url;streams.push(this)}
+    addEventListener(_,cb){this.onrun=cb}
+    close(){this.closed=true}
+    emit(id,status){this.onrun({data:JSON.stringify({run:{id,status,nodes:{}}})})}
+  }
+  const overlayState={selectedRun:'a',data:{runs:[]},drawerOpen:false};
+  const overlay=load({state:overlayState,EventSource:Stream,URL,location:{href:'https://example.test/#/runs/a'},
+    issueDetailRequest:0,issueClarifying:()=>false,$:()=>null,renderIssueDetailTab:()=>{},renderRuns:()=>{},
+    patchCachedRun:()=>{},refreshLiveIssue:()=>{},mergeLiveRun:(_,r)=>r,applyRunPayload:r=>updates.push(r.id),
+    api:async()=>({id:'b',status:'running'}),clearInterval:id=>timersById.delete(id),
+    setInterval:fn=>{timersById.set(++timer,fn);return timer}},
+    ['normalizeRunStatus','startLiveRun','stopLiveRun','startPollingFallback','followIssueExecution','closeIssueDrawer']);
+  overlay.startLiveRun('a');
+  overlayState.drawerOpen=true;
+  const overlayDetail=overlayState.issueDetailData={issue:{id:'i'},run:{id:'a',status:'running'}};
+  overlay.followIssueExecution(overlayDetail);
+  const a=overlayDetail.run;
+  overlayDetail.run={id:'b',status:'running'};
+  overlay.followIssueExecution(overlayDetail,a);
+  overlay.followIssueExecution(overlayDetail,overlayDetail.run);
+  assert.equal(streams.length,2);
+  assert.ok(!streams[0].closed);
+  streams[1].emit('b','running');
+  streams[1].onerror();await flush();
+  assert.equal(timersById.size,1);
+  streams[0].emit('a','running');
+  overlay.closeIssueDrawer();
+  assert.equal(timersById.size,0);
+  streams[0].emit('a','waiting');
+  assert.deepEqual(updates,['a','a']);
+  assert.equal(overlayState.runStream,streams[0]);
+  overlay.stopLiveRun();
+
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,
     api:async path=>{machinePaths.push(path);return [{id:'shared',name:'Team machine',ownerUserId:3}]}},
