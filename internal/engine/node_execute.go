@@ -979,6 +979,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 			started := time.Now()
 			command := script
+			if node.ID == "quick" && node.CodeupQuickCheck != "" && language == "shell" {
+				command = codeupQuickCommand(node.CodeupQuickCheck, script)
+			}
 			if language == "python" {
 				command = "python3 -c " + shellSingleQuote(script)
 			}

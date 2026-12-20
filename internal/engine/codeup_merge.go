@@ -13,6 +13,19 @@ import (
 	"agentflow/internal/gitegress"
 )
 
+// Run the configured project check separately so failure or an early exit
+// cannot be masked by the receipt writer. Verify the tested checkout again.
+func codeupQuickCommand(check, script string) string {
+	return `set -eu
+tested=$(git rev-parse HEAD)
+readonly tested
+git diff --quiet HEAD --
+sh -ec ` + shellSingleQuote(check) + `
+test "$(git rev-parse HEAD)" = "$tested"
+git diff --quiet HEAD --
+` + script
+}
+
 // Match the GitHub delivery SOP's candidate, quick receipt and review marker.
 // Only use current-attempt platform archives, never a runner's mutable workspace.
 type codeupCandidate struct {
@@ -51,9 +64,9 @@ func approvedCodeupCandidate(run domain.Run, read func(domain.Artifact) ([]byte,
 		return c, errors.New("Codeup 审查缺少本轮完整候选版本或产物")
 	}
 	var quick struct {
-		Run, Base, Head, State string
+		Run, Base, Head, State, TestedHead string
 	}
-	if json.Unmarshal(bodies["quick"], &quick) != nil || quick.State != "passed" || quick.Run != c.Run || quick.Base != c.Base || quick.Head != c.Head {
+	if json.Unmarshal(bodies["quick"], &quick) != nil || quick.State != "passed" || quick.Run != c.Run || quick.Base != c.Base || quick.Head != c.Head || quick.TestedHead != c.Head {
 		return c, errors.New("Codeup 快检未通过或版本与审查不一致")
 	}
 	marker := fmt.Sprintf("REVIEW_APPROVED %d %s %s", c.PR, c.Base, c.Head)
@@ -82,7 +95,7 @@ func (e *Engine) mergeCodeup(ctx context.Context, r domain.Run, node domain.Work
 	}
 	rc := repos[0]
 	path, ok := domain.CodeupRepositoryPath(rc.CloneURL)
-	if !ok || rc.ReadOnly || rc.AlignOnly || rc.WorkBranch == "" || rc.BaseBranch != node.CodeupMergeTarget {
+	if !ok || !rc.CreateNewWorkBranch || rc.ReadOnly || rc.AlignOnly || rc.WorkBranch == "" || rc.BaseBranch != node.CodeupMergeTarget {
 		return p, errors.New("Codeup 仓库或实际目标分支与自动合并配置不一致")
 	}
 	current := func() bool {

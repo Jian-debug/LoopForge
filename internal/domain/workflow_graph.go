@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // ValidateWorkflowDAG checks node identities and dependency edges. Failure
 // routes are separate from the execution graph and may return to an ancestor.
@@ -57,7 +60,20 @@ func validateCodeupMerge(wf WorkflowDefinition, merge WorkflowNode) error {
 		return fmt.Errorf("Codeup 自动合并需要项目内的终点脚本和有效目标分支，不能用于工作区重建")
 	}
 	roles := map[string]string{"intake": "script", "verify": "agent", "quick": "script"}
+	outgoing := map[string]bool{}
+	for _, edge := range wf.Edges {
+		if edge.When != "success" || edge.Condition != nil {
+			return fmt.Errorf("Codeup 自动合并不支持可跳过的依赖")
+		}
+		outgoing[edge.Source] = true
+	}
 	for _, n := range wf.Nodes {
+		if n.ID != merge.ID && !outgoing[n.ID] || n.JoinRule != "" && n.JoinRule != "all_success" {
+			return fmt.Errorf("Codeup 自动合并要求所有步骤成功并汇入唯一终点")
+		}
+		if n.ID == "quick" && (strings.TrimSpace(n.CodeupQuickCheck) == "" || n.ExecutionScope != "repositories" || n.ScriptLanguage != "shell" || n.RunOnWorkspaceRebuild) {
+			return fmt.Errorf("请为 quick 逐仓库 Shell 脚本配置项目测试命令")
+		}
 		if n.Type == roles[n.ID] && n.Type != "" {
 			delete(roles, n.ID)
 		}
@@ -67,9 +83,7 @@ func validateCodeupMerge(wf WorkflowDefinition, merge WorkflowNode) error {
 		if edge.Source == merge.ID {
 			return fmt.Errorf("Codeup 自动合并只能用于终点脚本")
 		}
-		if edge.When == "success" && edge.Condition == nil {
-			delete(required, [2]string{edge.Source, edge.Target})
-		}
+		delete(required, [2]string{edge.Source, edge.Target})
 	}
 	if len(roles) > 0 || len(required) > 0 {
 		return fmt.Errorf("Codeup 自动合并需要 intake 脚本并行连接 verify 审查角色和 quick 快检脚本，两者成功后连接合并脚本")

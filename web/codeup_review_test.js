@@ -24,6 +24,7 @@ assert.equal(nodes[1].agentId,'reviewer');
 assert.equal(edges.filter(e=>e.target==='merge-pr'&&e.when==='success').length,2);
 assert.equal(nodes[3].codeupMergeTarget,undefined);
 Object.assign(state.workflow,{nodes,edges});
+assert.match(ctx.codeupReviewPane(nodes[2]),/data-p="codeupQuickCheck"/);
 assert.match(ctx.codeupReviewPane(nodes[3]),/data-p="codeupMergeTarget"/);
 const run={id:'run-1',workflowSnapshot:state.workflow,nodes:{verify:{status:'succeeded'},quick:{status:'failed',error:'<unsafe>'}}};
 assert.match(ctx.codeupReviewProgress(run),/仅审查/);

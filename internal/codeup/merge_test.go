@@ -14,9 +14,11 @@ import (
 func TestCodeupMergeReviewed(t *testing.T) {
 	baseSHA, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	proof := domain.CodeupGateProof{Project: domain.MRProjectCodeup + "org/repo", Source: "work", Target: "main", Tip: head, IID: 4}
-	for _, tc := range []string{"ok", "already", "fork", "target", "blocked", "comments", "conflict", "draft", "no-ff", "patch", "base", "work", "cancel", "wrong-result", "post-check"} {
+	for _, tc := range []string{"ok", "already", "fork", "target", "blocked", "comments", "conflict", "draft", "no-ff", "patch", "base", "work", "cancel", "wrong-result", "post-check", "multi", "unprotected", "existing-lock", "lost-lock", "can-push"} {
 		t.Run(tc, func(t *testing.T) {
 			posts := 0
+			locked := false
+			reads := 0
 			m := map[string]any{"localId": 4, "sourceProjectId": 9, "targetProjectId": 9, "sourceBranch": "work", "targetBranch": "main", "status": "TO_BE_MERGED", "allRequirementsPass": true, "conflictCheckStatus": "NO_CONFLICT", "supportMergeFastForwardOnly": true, "unResolvedCommentCount": 0}
 			switch tc {
 			case "fork":
@@ -41,7 +43,49 @@ func TestCodeupMergeReviewed(t *testing.T) {
 				path := r.URL.Path
 				var data any
 				switch {
+				case strings.HasSuffix(path, "/commits/"+head):
+					parents := []string{baseSHA}
+					if tc == "multi" {
+						parents = []string{baseSHA, head}
+					}
+					data = map[string]any{"id": head, "parentIds": parents}
+				case strings.HasSuffix(path, "/protectedBranches/11"):
+					if !locked || r.Method != "DELETE" {
+						t.Fatal("unexpected unlock")
+					}
+					locked = false
+					data = true
+				case strings.HasSuffix(path, "/protectedBranches"):
+					lock := protection{ID: 11, Branch: "work", AllowPushRoles: []int{}, AllowPushUserIDs: []string{}, AllowMergeRoles: []int{}, AllowMergeUserIDs: []string{}}
+					if r.Method == "POST" {
+						var input protection
+						if locked || tc == "existing-lock" || json.NewDecoder(r.Body).Decode(&input) != nil || input.Branch != "work" {
+							t.Fatal("unexpected lock")
+						}
+						locked = true
+						data = lock
+						break
+					}
+					reads++
+					target := lock
+					target.ID = 10
+					target.Branch = "main"
+					target.AllowMergeUserIDs = []string{"owner"}
+					if tc == "can-push" {
+						target.AllowPushRoles = []int{40}
+					}
+					rules := []protection{target}
+					if tc == "unprotected" {
+						rules = nil
+					}
+					if tc == "existing-lock" || (locked && !(tc == "lost-lock" && reads == 3)) {
+						rules = append(rules, lock)
+					}
+					data = rules
 				case strings.HasSuffix(path, "/changeRequests/4/merge"):
+					if !locked {
+						t.Fatal("unlocked merge")
+					}
 					posts++
 					var body map[string]any
 					if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || body["mergeType"] != "ff-only" || body["removeSourceBranch"] != false {
@@ -85,6 +129,9 @@ func TestCodeupMergeReviewed(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = client.MergeReviewed(context.Background(), proof, baseSHA, func() bool { return tc != "cancel" })
+			if locked {
+				t.Fatal("temporary rule leaked")
+			}
 			wantPosts := 0
 			if tc == "ok" || tc == "wrong-result" || tc == "post-check" {
 				wantPosts = 1

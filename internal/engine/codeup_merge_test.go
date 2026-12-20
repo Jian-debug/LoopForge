@@ -7,7 +7,7 @@ import (
 )
 
 func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
-	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run"} {
+	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run", "untested"} {
 		t.Run(tc, func(t *testing.T) {
 			r := domain.Run{ID: "run-1", Nodes: map[string]*domain.NodeRun{}}
 			for _, id := range []string{"intake", "verify", "quick"} {
@@ -18,7 +18,7 @@ func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
 			r.Artifacts = []domain.Artifact{
 				newArtifact(r.ID, "intake", 1, "candidate", "", "", []byte(`{"run":"run-1","pr":7,"base":"a","head":"b","url":"link"}`)),
 				newArtifact(r.ID, "verify", 1, "verify-report", "", "", []byte("review\r\n"+marker+"\r\n")),
-				newArtifact(r.ID, "quick", 1, "quick", "", "", []byte(`{"state":"passed","run":"run-1","base":"a","head":"b"}`)),
+				newArtifact(r.ID, "quick", 1, "quick", "", "", []byte(`{"state":"passed","run":"run-1","base":"a","head":"b","testedHead":"b"}`)),
 				newArtifact(r.ID, "intake", 1, "review-diff", "", "", []byte("diff")),
 			}
 			switch tc {
@@ -32,6 +32,8 @@ func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
 				r.Nodes["verify"].Attempt = 2
 			case "quick":
 				r.Artifacts[2].Content = `{"state":"passed","run":"run-1","base":"a","head":"stale"}`
+			case "untested":
+				r.Artifacts[2].Content = `{"state":"passed","run":"run-1","base":"a","head":"b","testedHead":"stale"}`
 			case "missing-diff":
 				r.Artifacts = r.Artifacts[:3]
 			case "other-run":
