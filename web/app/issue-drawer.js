@@ -80,6 +80,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
       if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
     }
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
+    if(run?.status==='succeeded'&&!deliveryLocked(issue)&&codeupReviewStep(run))void followCodeupDelivery(issueId,run);
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');
     $$('#issueDetailTabs .drawer-tab').forEach(b=>b.classList.toggle('active',b.dataset.dtab===state.issueDetailTab));

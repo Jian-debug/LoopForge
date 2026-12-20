@@ -109,14 +109,24 @@ function refreshLiveIssue(run){
     void refreshIssues();
   }
 }
-// The terminal event precedes remote MR resolution and the delivery transaction.
-// Stop once delivery is visible or this task has been superseded.
+// A successful run can precede delivery registration by several tracker cycles.
+// Follow just the visible requirement, not all runs on a fixed timeout budget.
 async function followCodeupDelivery(issueId,run){
-  for(const delay of [2000,6000,20000,60000]){
+  const watch=state.codeupDeliveryWatch={};
+  for(let delay=2000;state.codeupDeliveryWatch===watch;delay=Math.min(30000,delay*3)){
     await new Promise(resolve=>setTimeout(resolve,delay));
-    const issue=(state.data.issues||[]).find(i=>i.id===issueId);
-    if(!issue||deliveryLocked(issue)||(run.executionContext?.taskId&&issue.latestTaskId!==run.executionContext.taskId))return;
-    await refreshIssues();
+    if(state.codeupDeliveryWatch!==watch)return;
+    const detail=state.drawerOpen?state.issueDetailData:null;
+    if(state.drawerOpen?detail?.run?.id!==run.id:state.currentView!=='issues')return;
+    const issue=detail?.issue||state.data?.issues?.find(i=>i.id===issueId);
+    if(!issue||issue.id!==issueId||deliveryLocked(issue)||['closed','cancelled'].includes(issue.status)||
+      (run.executionContext?.taskId&&issue.latestTaskId!==run.executionContext.taskId))return;
+    if(document.hidden)continue;
+    try{
+      const {issue:latest}=await api(`/api/issues/${encodeURIComponent(issueId)}`,{silent:true});
+      if(state.codeupDeliveryWatch!==watch)return;
+      if(['status','latestTaskId','deliveryState','deliveryMrState','deliveryMrUrl','deliveryUpdatedAt'].some(k=>latest[k]!==issue[k]))await refreshIssues();
+    }catch{}
   }
 }
 function startLiveRun(id){

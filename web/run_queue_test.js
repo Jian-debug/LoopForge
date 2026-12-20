@@ -173,7 +173,7 @@ async function main() {
   const drawer=load({state:drawerState,document:{},$:()=>drawerElement,$$:()=>[],issueDetailRequest:0,
     api:async path=>responses[path],sortRunsDescending:runs=>runs,issueRunHealth:()=>'closed',
     issueCurrentStage:()=>({}),clarificationNeedsConfirm:()=>false,issueClarifying:()=>false,
-    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','openIssueDetail']);
+    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','deliveryLocked','codeupReviewStep','openIssueDetail']);
   await drawer.openIssueDetail('i','artifacts');
   assert.equal(drawerState.issueDetailData.issue.status,'done');
   assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
@@ -191,10 +191,12 @@ async function main() {
   const task={id:'new',issueId:'i',runId:'r',status:'running'};
   drawerState.data.tasks=[task];
   drawerState.data.issues=[{id:'i',latestTaskId:'new',status:'in_progress'}];
-  let synced=0,registered=false;
+  let synced=0,registered=false,elapsed=0;
   const delays=[];
-  const live=load({state:drawerState,renderIssueDetailTab:()=>{},setTimeout:fn=>delays.push(fn),
-    api:async path=>path==='/api/runs/r'?{...full,revision:5}:{},
+  const live=load({state:drawerState,document:{hidden:false},renderIssueDetailTab:()=>{},
+    setTimeout:(fn,delay)=>delays.push(()=>{elapsed+=delay;fn()}),
+    api:async path=>path==='/api/runs/r'?{...full,revision:5}:
+      {issue:registered?{id:'i',latestTaskId:'new',deliveryState:'merged'}:drawerState.data.issues[0]},
     refreshIssues:async()=>{
       synced++;
       if(registered)drawerState.data.issues[0]={id:'i',latestTaskId:'new',deliveryState:'merged'};
@@ -215,7 +217,10 @@ async function main() {
   live.refreshLiveIssue({id:'other',status:'failed'});
   await flush();
   assert.equal(synced,2);
-  delays.shift()();await flush();
+  // The first registration failed. Recovery can take more than one five-minute scan.
+  for(let step=0;step<15;step++){delays.shift()();await flush()}
+  assert.ok(elapsed>300000);
+  assert.equal(synced,2);
   assert.equal(drawerState.issueDetailData.issue.status,'in_progress');
   registered=true;summary.revision=5;
   delays.shift()();await flush();
@@ -230,7 +235,7 @@ async function main() {
   const polling={state:liveState,api:async()=>({id:'r',status,executionContext:{issueId:'i'}}),refreshIssues:()=>synced++,setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
   load(polling,['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
-  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,5);
+  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,4);
 
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,
