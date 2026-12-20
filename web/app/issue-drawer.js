@@ -44,24 +44,24 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
   try{
     const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
-    const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
-    // Keep local view state, but deletion feedback must come from this fresh detail response.
-    const permissions={deletionAllowed:issue.deletionAllowed,deletionRequiresForce:issue.deletionRequiresForce,deletionBlock:issue.deletionBlock,closureAllowed:issue.closureAllowed,operations:issue.operations};
-    if(localIssue){Object.assign(issue,localIssue,permissions);Object.assign(localIssue,permissions)}
-    const task=latestIssueTask(issue);
-    const runId=task?.runId||latestIssueRun(issue, task)?.id;
     let requirement=null;
-    try{requirement=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true})}catch(e){}
+    try{requirement=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true})}catch{}
+    // A direct link can open before the list loads, or with an older task cached.
+    let task=latestIssueTask(issue);
+    if(issue.latestTaskId&&task?.id!==issue.latestTaskId){
+      task=null;
+      try{
+        const current=await api(`/api/tasks/${encodeURIComponent(issue.latestTaskId)}`,{silent:true});
+        if(current?.issueId===issueId)task=current;
+      }catch{}
+    }
+    const lanes=(requirement?.lanes||[]).filter(l=>l.latestRunId);
+    const lane=issue.latestTaskId?lanes.find(l=>l.latestTaskId===issue.latestTaskId):
+      lanes.find(l=>l.workflowId===issue.workflowId)||(lanes.length===1?lanes[0]:null);
+    const runId=task?.runId||lane?.latestRunId||(!issue.latestTaskId&&latestIssueRun(issue,task)?.id);
     let run=null;
     if(runId){
-      try{run=await api(`/api/runs/${runId}`)}catch(e){}
-      if(run?.id){
-        if(!state.data.runs)state.data.runs=[];
-        const rIdx=state.data.runs.findIndex(r=>r.id===run.id);
-        if(rIdx>=0)state.data.runs[rIdx]={...state.data.runs[rIdx],...run};
-        else state.data.runs=sortRunsDescending([run,...state.data.runs]);
-        if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
-      }
+      try{run=await api(`/api/runs/${encodeURIComponent(runId)}`)}catch{}
     }
     let deletionTask=null;
     if(issue.deletionBlock?.taskId&&!issue.deletionBlock.runId){
@@ -69,6 +69,16 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
       if(deletionTask?.issueId!==issueId)deletionTask=null;
     }
     if(request!==issueDetailRequest)return;
+    const index=(state.data.issues||[]).findIndex(i=>i.id===issueId);
+    if(index>=0)state.data.issues[index]=issue;
+    if(task&&!state.data.tasks?.some(t=>t.id===task.id))(state.data.tasks??=[]).unshift(task);
+    if(run?.id){
+      const runs=state.data.runs??=[];
+      const rIdx=runs.findIndex(r=>r.id===run.id);
+      if(rIdx>=0)runs[rIdx]={...runs[rIdx],...run};
+      else state.data.runs=sortRunsDescending([run,...runs]);
+      if(['queued','running','waiting'].includes(run.status))startLiveRun(run.id);
+    }
     state.issueDetailData={issue,comments,run,task,requirement,deletionTask,images:detail.images||[],attachments:detail.attachments||[]};
     const health=issueRunHealth(issue),stage=issueCurrentStage(issue),needsConfirm=clarificationNeedsConfirm(issue);
     if(!state.issueDetailTab)state.issueDetailTab=issueClarifying(issueId)||needsConfirm?'clarify':((health==='attention'||health==='active'||stage.key==='waiting')?'sop':'overview');

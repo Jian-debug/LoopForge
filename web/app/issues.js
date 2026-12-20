@@ -1437,7 +1437,9 @@ async function triggerIssue(issueId,workflowId){
   const failedBefore=issueAttachmentUploadFailures(issue.id);
   const targetWorkflow=String(workflowId||'').trim()||issue.workflowId||defaultSOPForIssue(issue);
   const laneTask=(state.data.tasks||[]).find(t=>t.issueId===issue.id&&t.workflowId===targetWorkflow);
-  const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status);
+  const laneRun=laneTask?.runId&&(state.data.runs||[]).find(r=>r.id===laneTask.runId);
+  const active=laneTask&&['queued','dispatched','running'].includes(laneTask.status)&&
+    !['succeeded','failed','cancelled'].includes(normalizeRunStatus(laneRun?.status));
   const message=active?lfT('这条 LOOP 已有进行中的任务。确认后会另外启动一条运行。','This LOOP already has an active task. Confirm to start another run.'):
     laneTask?lfT('从头开始一条新运行。要从失败节点继续，请使用「重试」。','Start a new run from the first step. To continue from a failed step, use Retry.'):'';
   if(!await confirmIssueDispatch(issue,{workflowId:targetWorkflow,rerun:!!laneTask,message}))return;

@@ -405,6 +405,17 @@
 #requirementModal .req-choice-body span { display: block; color: var(--hui-muted); font-size: 12px; }
 #requirementModal .req-choice.is-unavailable .req-choice-body span { color: var(--hui-tertiary); }
 
+/* The transformed wizard is the containing block. Keep the picker inside it
+   when there isn't room below the toolbar. */
+@media (max-height: 680px), (max-width: 760px) {
+  #requirementModal #reqRepoPopover {
+    position: fixed;
+    inset: 12px 0 auto;
+    margin-inline: auto;
+    max-height: calc(100% - 24px);
+    overflow: auto;
+  }
+}
 @media (max-width: 760px) {
   #requirementModal .req-wizard { top: 56px; max-height: calc(100vh - 66px); }
   #requirementModal .req-wizard-head { flex-wrap: wrap; }

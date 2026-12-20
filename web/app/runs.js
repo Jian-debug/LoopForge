@@ -71,7 +71,7 @@ function mergeLiveRun(id,incoming,payload){
       recoveryState:n.recoveryState||(n.status===prev.status?priorResult.recoveryState:undefined),
       failureKind:n.recoveryState?n.failureKind:n.failureKind||(!n.error||n.error===prev.error?priorResult.failureKind:undefined),feedback:n.feedback||prev.feedback};
   }
-  return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.id?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
+  return {...(old||{}),...incoming,pauseRequested:Boolean(incoming.pauseRequested),cancelRequested:Boolean(incoming.cancelRequested),workflowSnapshot:(old?.workflowSnapshot?.nodes?.length?old.workflowSnapshot:incoming.workflowSnapshot),telemetry,nodes};
 }
 function applyRunPayload(run,{list=true}={}){
   if(typeof syncChildRunCache==='function')syncChildRunCache(run);
@@ -97,6 +97,17 @@ function applyRunPayload(run,{list=true}={}){
     });
   }
 }
+function refreshLiveIssue(run){
+  const previous=state.drawerOpen&&state.issueDetailData?.run;
+  if(['succeeded','failed','cancelled'].includes(normalizeRunStatus(run.status))){
+    if(previous?.id===run.id||run.executionContext?.issueId)void refreshIssues();
+    return;
+  }
+  if(previous?.id!==run.id)return;
+  // The Codeup intake publishes the MR before the review and checks finish.
+  if(previous.nodes?.intake?.status!=='succeeded'&&run.nodes?.intake?.status==='succeeded'&&
+    previous.workflowSnapshot?.nodes?.some(n=>n.codeupMergeTarget))void refreshIssues();
+}
 function startLiveRun(id){
   stopLiveRun();
   const previous=state.activeRun?.id===id?state.activeRun:null;
@@ -107,6 +118,7 @@ function startLiveRun(id){
   stream.addEventListener('run',event=>{
     if(state.runStream!==stream)return;
     const payload=JSON.parse(event.data),run=mergeLiveRun(id,payload.run,payload);
+    refreshLiveIssue(run);
     patchCachedRun(id,run);
     if(state.selectedRun===id){
       applyRunPayload(run,{list:false});
@@ -155,6 +167,7 @@ function startPollingFallback(id){
     try{
       const run=await api(`/api/runs/${encodeURIComponent(id)}`,{silent:true});
       if(state.poll!==timer||!relevant())return;
+      refreshLiveIssue(run);
       patchCachedRun(id,run);
       if(state.selectedRun===id){applyRunPayload(run,{list:false});await refreshRunPagesDelta(id)}
       if(state.drawerOpen&&state.issueDetailData?.run?.id===id)renderIssueDetailTab();

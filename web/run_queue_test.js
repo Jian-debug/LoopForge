@@ -160,11 +160,43 @@ async function main() {
     assert.equal(evaluationClosed,true,name);
     assert.equal(context.runEvalStream,null,name);
   }
+  // Open a direct link before bootstrap loads tasks. A stale row must not
+  // override a completed issue, or bind its artifacts to an older attempt.
+  const drawerState={data:{issues:[{id:'i',status:'queued'}],tasks:[{id:'old',issueId:'i',runId:'old'}]}};
+  const drawerElement={classList:{add(){}},setAttribute(){}};
+  const responses={
+    '/api/issues/i':{issue:{id:'i',status:'done',latestTaskId:'new',deliveryMrState:'merged'}},
+    '/api/issues/i/requirement':{lanes:[{latestTaskId:'new',latestRunId:'r'}]},
+    '/api/tasks/new':{id:'new',issueId:'i',runId:'r'},
+    '/api/runs/r':{id:'r',status:'succeeded',artifacts:[{name:'verify-report'}]},
+  };
+  const drawer=load({state:drawerState,document:{},$:()=>drawerElement,$$:()=>[],issueDetailRequest:0,
+    api:async path=>responses[path],sortRunsDescending:runs=>runs,issueRunHealth:()=>'closed',
+    issueCurrentStage:()=>({}),clarificationNeedsConfirm:()=>false,issueClarifying:()=>false,
+    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','openIssueDetail']);
+  await drawer.openIssueDetail('i','artifacts');
+  assert.equal(drawerState.issueDetailData.issue.status,'done');
+  assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
+  assert.equal(drawerState.data.issues[0].deliveryMrState,'merged');
+  drawerState.data.tasks=[];
+  delete responses['/api/tasks/new'];
+  await drawer.openIssueDetail('i','overview');
+  assert.equal(drawerState.issueDetailData.run.id,'r');
+
+  let synced=0;
+  const live=load({state:drawerState,refreshIssues:()=>synced++},['normalizeRunStatus','refreshLiveIssue']);
+  drawerState.issueDetailData.run.workflowSnapshot={nodes:[{codeupMergeTarget:'target'}]};
+  live.refreshLiveIssue({id:'r',status:'running',nodes:{intake:{status:'succeeded'}}});
+  assert.equal(synced,1);
+  live.refreshLiveIssue({id:'r',status:'succeeded'});
+  live.refreshLiveIssue({id:'other',status:'failed'});
+  assert.equal(synced,2);
+
   const liveState={selectedRun:'r',data:{runs:[]}},intervals=new Map();let timer=0,status='queued',applied=[];
-  const polling={state:liveState,api:async()=>({id:'r',status}),setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
-  load(polling,['normalizeRunStatus','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
+  const polling={state:liveState,api:async()=>({id:'r',status,executionContext:{issueId:'i'}}),refreshIssues:()=>synced++,setInterval:fn=>{intervals.set(++timer,fn);return timer},clearInterval:id=>intervals.delete(id),patchCachedRun:()=>{},applyRunPayload:r=>applied.push(r.status),refreshRunPagesDelta:async()=>{},renderRuns:()=>{},renderIssueDetailTab:()=>{}};
+  load(polling,['normalizeRunStatus','refreshLiveIssue','startPollingFallback']);polling.startPollingFallback('r');await flush();assert.equal(intervals.size,1);assert.deepEqual(applied,['queued']);
   status='running';[...intervals.values()][0]();await flush();assert.equal(intervals.size,1);
-  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);
+  status='succeeded';[...intervals.values()][0]();await flush();assert.equal(intervals.size,0);assert.equal(liveState.poll,null);assert.deepEqual(applied,['queued','running','succeeded']);assert.equal(synced,3);
 
   const machinePaths=[];
   const machine=load({state:{selectedRun:'auto',runners:[{id:'m',name:'local',ownerUserId:9}]},escapeHTML:String,
