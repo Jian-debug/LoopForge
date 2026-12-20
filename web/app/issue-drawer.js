@@ -693,7 +693,20 @@ function issueCodeupRepos(issue){
   if(!ids.size)ids.add((state.data.projects||[]).find(p=>p.id===issue.projectId)?.defaultRepositoryId);
   return (state.data.repositories||[]).filter(r=>r.projectId===issue.projectId&&ids.has(r.id)&&/^(?:https:\/\/codeup\.aliyun\.com(?::443)?\/|git@codeup\.aliyun\.com:|ssh:\/\/git@codeup\.aliyun\.com(?::22)?\/)/i.test(r.cloneUrl));
 }
-function issueCodeupPanel(issue){
+function codeupReviewProgress(run){
+  const steps=run?.workflowSnapshot?.nodes||[];
+  const last=steps.find(n=>n.codeupMergeTarget)||steps.find(n=>n.id==='merge-pr'&&steps.some(x=>x.id==='intake'&&x.script?.includes('codeup-mr')));
+  if(!last)return '';
+  const stages=[['verify',lfT('审查','Review')],['quick',lfT('快检','Checks')]];
+  if(last.codeupMergeTarget)stages.push([last.id,lfT('合并','Merge')]);
+  const rows=stages.map(([id,name])=>{
+    const step=run.nodes?.[id],status=step?.status||'pending';
+    return `<span class="status ${escapeHTML(status)}" title="${escapeHTML(step?.error||'')}">${name} · ${escapeHTML(statusText(status)||status)}</span>`;
+  }).join('');
+  return `<div class="conv-repo"><div class="conv-repo-head"><b>${last.codeupMergeTarget?lfT('自动合并至 ','Auto-merge into ')+escapeHTML(last.codeupMergeTarget):lfT('仅审查','Review only')}</b>
+    <button type="button" class="button small ghost" data-open-run="${escapeHTML(run.id)}">${lfT('查看审查与运行记录','Review and run details')}</button></div><div class="conv-repo-actions">${rows}</div></div>`;
+}
+function issueCodeupPanel(issue,run){
   const repos=issueCodeupRepos(issue),mrs=deliveryMRList(issue).filter(m=>/^https:\/\/codeup\.aliyun\.com\//i.test(m.url));
   if(!repos.length&&!mrs.length)return '';
   const writable=issueProjectWritable(issue.projectId)&&state.currentUser?.id&&!state.currentUser.isGuest;
@@ -704,8 +717,9 @@ function issueCodeupPanel(issue){
     return `<div class="conv-repo"><div class="conv-repo-head"><a class="conv-repo-name" href="${escapeHTML(safeURL(m.url))}" target="_blank" rel="noopener noreferrer"><b>${escapeHTML(name)} · MR !${escapeHTML(String(m.iid))} ↗</b></a><span class="hui-badge" data-size="sm" data-tone="${conversationMRBadgeTone[m.state]||'neutral'}"><span class="hui-badge-label">${escapeHTML(label)}</span></span></div>
       <div class="conv-repo-actions">${m.targetBranch?`<span class="conv-branch is-base">${escapeHTML(m.sourceBranch||"")} → ${escapeHTML(m.targetBranch)}</span>`:''}${writable?`<button type="button" class="button small ghost" data-codeup-refresh="${escapeHTML(m.url)}">${lfT('同步状态','Sync status')}</button>`:''}</div></div>`;
   }).join('');
-  if(!rows&&!canOpen)return '';
-  return `<section class="detail-section"><h3>${lfT('Codeup 合并请求','Codeup merge requests')}</h3><div class="conv-repos">${rows}</div>${canOpen?`<div class="issue-outcome-actions"><button type="button" class="button small ghost" data-codeup-new>${lfT('创建或复用 MR','Create or reuse MR')}</button><button type="button" class="button small ghost" data-codeup-credentials>${lfT('检查凭据','Check access')}</button></div>`:''}</section>`;
+  const progress=codeupReviewProgress(run);
+  if(!rows&&!canOpen&&!progress)return '';
+  return `<section class="detail-section"><h3>${lfT('Codeup 合并请求','Codeup merge requests')}</h3><div class="conv-repos">${progress}${rows}</div>${canOpen?`<div class="issue-outcome-actions"><button type="button" class="button small ghost" data-codeup-new>${lfT('创建或复用 MR','Create or reuse MR')}</button><button type="button" class="button small ghost" data-codeup-credentials>${lfT('检查凭据','Check access')}</button></div>`:''}</section>`;
 }
 async function saveCodeupMR(issueId,body,refresh=false){
   const updated=await api(`/api/issues/${encodeURIComponent(issueId)}/codeup-mrs${refresh?'/refresh':''}`,{method:'POST',body:JSON.stringify(body),silent:true});
@@ -864,7 +878,7 @@ function overviewPane(issue,data){
   </section>`;
 
   const content=description||gallery?`<div class="detail-desc issue-description">${description}${gallery}</div>`:'';
-  return `<div class="detail-section">${banner}${issueCodeupPanel(issue)}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
+  return `<div class="detail-section">${banner}${issueCodeupPanel(issue,run)}${facts}${issueBreakdownSection(issue)}${content}${htmlProtoSection}${attachmentsBox}${clarificationOverviewCard(issue)}</div>`;
 }
 // The parent, children and prerequisites of a requirement, each one click
 // away, with what still blocks it.

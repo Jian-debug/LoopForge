@@ -979,6 +979,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 			started := time.Now()
 			command := script
+			if node.ID == "quick" && node.CodeupQuickCheck != "" && language == "shell" {
+				command = codeupQuickCommand(node.CodeupQuickCheck, script)
+			}
 			if language == "python" {
 				command = "python3 -c " + shellSingleQuote(script)
 			}
@@ -1605,11 +1608,32 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if !shouldCommitNodeOutcome(current, current.Nodes[node.ID], executionGeneration, executionAttempt, true) {
 		return
 	}
+	var merged *domain.CodeupGateProof
+	if node.CodeupMergeTarget != "" {
+		if manualGateName != "" {
+			failNode(errors.New("自动合并节点不能同时要求人工确认"), false)
+			return
+		}
+		proof, mergeErr := e.mergeCodeup(ctx, current, node, executionGeneration, executionAttempt)
+		if mergeErr != nil {
+			failNode(mergeErr, false)
+			return
+		}
+		merged = &proof
+		output += fmt.Sprintf("\nCodeup MR !%d → %s · %s", proof.IID, proof.Target, proof.Tip)
+	}
 	var outcomeNode *domain.NodeRun
 	commit := func(r *domain.Run) {
 		nr := r.Nodes[node.ID]
 		if !shouldCommitNodeOutcome(*r, nr, executionGeneration, executionAttempt, true) {
 			return
+		}
+		if merged != nil {
+			if nr.Attempt != executionAttempt {
+				return
+			}
+			nr.VerifiedCodeupMRs = []domain.CodeupGateProof{*merged}
+			e.event(r, node.ID, "codeup.merged", fmt.Sprintf("Codeup MR !%d 已合入 %s · %s", merged.IID, merged.Target, merged.Tip))
 		}
 		outcomeNode = nr
 		r.Artifacts = append(r.Artifacts, artifacts...)
