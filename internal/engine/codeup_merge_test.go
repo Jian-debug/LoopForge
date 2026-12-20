@@ -1,0 +1,46 @@
+package engine
+
+import (
+	"testing"
+
+	"agentflow/internal/domain"
+)
+
+func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
+	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run"} {
+		t.Run(tc, func(t *testing.T) {
+			r := domain.Run{ID: "run-1", Nodes: map[string]*domain.NodeRun{}}
+			for _, id := range []string{"intake", "verify", "quick"} {
+				r.Nodes[id] = &domain.NodeRun{Status: "succeeded", Attempt: 1}
+			}
+			r.Nodes["verify"].GateResult = &domain.GateResult{Decision: "pass"}
+			marker := "REVIEW_APPROVED 7 a b"
+			r.Artifacts = []domain.Artifact{
+				newArtifact(r.ID, "intake", 1, "candidate", "", "", []byte(`{"run":"run-1","pr":7,"base":"a","head":"b","url":"link"}`)),
+				newArtifact(r.ID, "verify", 1, "verify-report", "", "", []byte("review\r\n"+marker+"\r\n")),
+				newArtifact(r.ID, "quick", 1, "quick", "", "", []byte(`{"state":"passed","run":"run-1","base":"a","head":"b"}`)),
+				newArtifact(r.ID, "intake", 1, "review-diff", "", "", []byte("diff")),
+			}
+			switch tc {
+			case "blocked":
+				r.Nodes["verify"].GateResult.Decision = "human"
+			case "ambiguous":
+				r.Artifacts[1].Content += marker
+			case "wrong-head":
+				r.Artifacts[1].Content = marker + "a"
+			case "old":
+				r.Nodes["verify"].Attempt = 2
+			case "quick":
+				r.Artifacts[2].Content = `{"state":"passed","run":"run-1","base":"a","head":"stale"}`
+			case "missing-diff":
+				r.Artifacts = r.Artifacts[:3]
+			case "other-run":
+				r.ID = "run-2"
+			}
+			_, err := approvedCodeupCandidate(r, func(a domain.Artifact) ([]byte, error) { return []byte(a.Content), nil })
+			if (err == nil) != (tc == "ok") {
+				t.Fatalf("unexpected approval result: %v", err)
+			}
+		})
+	}
+}

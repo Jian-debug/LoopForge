@@ -98,23 +98,32 @@ func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) 
 // MR gates compare the pushed SHA with the reviewed source version, not the
 // branch tip (which can advance before Codeup has updated the review).
 func (c *Client) ReviewHead(ctx context.Context, id int) (string, error) {
+	source, _, err := c.reviewRefs(ctx, id)
+	return source, err
+}
+
+func (c *Client) reviewRefs(ctx context.Context, id int) (string, string, error) {
 	var patches []struct {
 		RelatedMergeItemType, CommitID string
 		VersionNo                      int
 	}
 	if _, err := c.request(ctx, c.repoURL+"/changeRequests/"+strconv.Itoa(id)+"/diffs/patches", nil, &patches); err != nil {
-		return "", err
+		return "", "", err
 	}
 	version, head := -1, ""
+	targetVersion, target := -1, ""
 	for _, p := range patches {
+		if p.RelatedMergeItemType == "MERGE_TARGET" && p.VersionNo > targetVersion {
+			targetVersion, target = p.VersionNo, p.CommitID
+		}
 		if p.RelatedMergeItemType == "MERGE_SOURCE" && p.VersionNo > version {
 			version, head = p.VersionNo, p.CommitID
 		}
 	}
 	if head == "" {
-		return "", errors.New("Codeup 尚未返回 MR 源版本，请稍后核验")
+		return "", "", errors.New("Codeup 尚未返回 MR 源版本，请稍后核验")
 	}
-	return head, nil
+	return head, target, nil
 }
 
 func (c *Client) RepositoryID(ctx context.Context) (int64, error) {

@@ -13,6 +13,11 @@ func ValidateWorkflowDAG(wf WorkflowDefinition) error {
 		if _, exists := indegree[node.ID]; exists {
 			return fmt.Errorf("duplicate node %s", node.ID)
 		}
+		if node.CodeupMergeTarget != "" {
+			if err := validateCodeupMerge(wf, node); err != nil {
+				return err
+			}
+		}
 		indegree[node.ID] = 0
 	}
 
@@ -43,6 +48,31 @@ func ValidateWorkflowDAG(wf WorkflowDefinition) error {
 	}
 	if len(queue) != len(wf.Nodes) {
 		return fmt.Errorf("workflow must be a DAG; use rejectTo for controlled rework")
+	}
+	return nil
+}
+
+func validateCodeupMerge(wf WorkflowDefinition, merge WorkflowNode) error {
+	if merge.Type != "script" || merge.RunOnWorkspaceRebuild || !ValidNewWorkBranchName(merge.CodeupMergeTarget) || wf.ProjectID == "" || wf.Generic {
+		return fmt.Errorf("Codeup 自动合并需要项目内的终点脚本和有效目标分支，不能用于工作区重建")
+	}
+	roles := map[string]string{"intake": "script", "verify": "agent", "quick": "script"}
+	for _, n := range wf.Nodes {
+		if n.Type == roles[n.ID] && n.Type != "" {
+			delete(roles, n.ID)
+		}
+	}
+	required := map[[2]string]bool{{"intake", "verify"}: true, {"intake", "quick"}: true, {"verify", merge.ID}: true, {"quick", merge.ID}: true}
+	for _, edge := range wf.Edges {
+		if edge.Source == merge.ID {
+			return fmt.Errorf("Codeup 自动合并只能用于终点脚本")
+		}
+		if edge.When == "success" && edge.Condition == nil {
+			delete(required, [2]string{edge.Source, edge.Target})
+		}
+	}
+	if len(roles) > 0 || len(required) > 0 {
+		return fmt.Errorf("Codeup 自动合并需要 intake 脚本并行连接 verify 审查角色和 quick 快检脚本，两者成功后连接合并脚本")
 	}
 	return nil
 }
