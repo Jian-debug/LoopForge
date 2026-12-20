@@ -2,6 +2,56 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
+test('run details show the cancellation request without inventing a caller or a restart', async t => {
+  const app=await loadApp();
+  t.after(app.close);
+  const workflow=app.evaluate('structuredClone(state.data.workflows[0])');
+  const timestamp='2026-12-20T12:11:59Z';
+  const audit={actor:'operator',source:'mcp',reason:'基线过期 <img src=x>',stage:'before_start'};
+  const run={id:'cancel-audit',workflowId:workflow.id,workflowSnapshot:workflow,status:'cancelled',nodes:{},createdAt:timestamp,updatedAt:timestamp,
+    events:[{type:'run.cancel_requested',timestamp,cancellation:audit}]};
+  app.evaluate(`renderRunDetail(${JSON.stringify(run)})`);
+  const box=app.document.querySelector('#runDetail .run-cancel-audit');
+  assert.match(box.textContent,/启动前取消/);
+  assert.match(box.textContent,/操作人 · operator/);
+  assert.match(box.textContent,/调用来源 · MCP/);
+  assert.match(box.textContent,/请求时间 · .*2026/);
+  assert.match(box.textContent,/基线过期 <img src=x>/);
+  assert.equal(box.querySelector('img'),null);
+  const notice=()=>app.evaluate(`runControlNoticeHTML(${JSON.stringify(run)})`);
+  audit.stage='during_execution';
+  assert.match(notice(),/执行中取消/);
+  run.events=[{type:'run.cancelled',message:'调度协程不存在，可能由服务重启导致'}];
+  assert.match(notice(),/未记录取消详情/);
+  assert.doesNotMatch(notice(),/重启|operator/);
+  run.status='failed';
+  run.events=[{type:'run.failed',message:'原工作区丢失',recoveryFailed:true}];
+  assert.match(notice(),/运行恢复失败.*原工作区丢失/);
+  delete run.events[0].recoveryFailed;
+  assert.equal(notice(),'');
+});
+
+test('cancelling from the run page accepts a reason and respects dismissal', async t => {
+  const app=await loadApp();
+  t.after(app.close);
+  app.evaluate(`
+    const flow=state.data.workflows[0];
+    window.cancelCalls=[];
+    runAction=(...args)=>window.cancelCalls.push(args);
+    renderRunDetail({id:'cancel-test',status:'queued',workflowId:flow.id,workflowSnapshot:flow,nodes:{}});
+  `);
+  const button=app.document.querySelector('#runDetail [data-cancel-run]');
+  button.click();
+  app.document.querySelector('#confirmCancelBtn').click();
+  await settle();
+  assert.equal(app.evaluate('window.cancelCalls.length'),0);
+  button.click();
+  app.document.querySelector('#confirmPromptInput').value='旧提交已失效';
+  app.document.querySelector('#confirmOkBtn').click();
+  await settle();
+  assert.equal(app.evaluate('JSON.stringify(window.cancelCalls)'),JSON.stringify([['cancel-test','cancel',{reason:'旧提交已失效'}]]));
+});
+
 test('a workflow card opens only its waiting runs and keeps delivered artifacts separate from retrospectives', async t => {
   const app = await loadApp();
   t.after(app.close);

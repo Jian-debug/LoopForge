@@ -50,7 +50,11 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, guardRevisio
 }
 
 func (e *Engine) Cancel(runID string) error {
-	cancelled, err := e.repo.CancelQueuedRun(runID)
+	return e.CancelWithAudit(runID, domain.RunCancellation{Source: "system"})
+}
+
+func (e *Engine) CancelWithAudit(runID string, audit domain.RunCancellation) error {
+	cancelled, err := e.repo.CancelQueuedRunWithAudit(runID, audit)
 	if err != nil {
 		return err
 	}
@@ -66,19 +70,19 @@ func (e *Engine) Cancel(runID string) error {
 	lang := locale.Language(r.ExecutionContext.Language)
 	if !isLiveStatus(r.Status) {
 		if domain.TerminalRunStatus(r.Status) && r.HasActiveNode() {
-			e.forceTerminate(runID, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"))
-			return nil
+			audit.Stage = "during_execution"
+			return e.forceTerminate(r, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"), &audit)
 		}
 		return fmt.Errorf("run is not active")
 	}
-	r, err = e.repo.RequestRunCancel(runID)
+	r, err = e.repo.RequestRunCancelWithAudit(runID, audit)
 	if err != nil {
 		return err
 	}
 	full, _ := e.repo.RunState(runID)
 	for _, childID := range childRunIDs(full) {
 		if child, ok := e.repo.RunState(childID); ok && isLiveStatus(child.Status) {
-			_ = e.Cancel(childID)
+			_ = e.CancelWithAudit(childID, parentCancellation(full))
 		}
 	}
 	if err := e.cancelRunnerTasksForRun(runID); err != nil {
@@ -89,8 +93,7 @@ func (e *Engine) Cancel(runID string) error {
 	// synchronously so approval/pause records can always be cancelled from the
 	// control-plane-only API process.
 	if r.Status == "waiting" {
-		e.forceTerminate(runID, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"))
-		return nil
+		return e.forceTerminate(r, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"), nil)
 	}
 	if e.Interrupt(runID) {
 		return nil
@@ -105,7 +108,7 @@ func (e *Engine) Cancel(runID string) error {
 	if err != nil {
 		return nil
 	}
-	e.settleOrphan(runID, lang.Text("运行已被手动终止（调度协程不存在，可能由服务重启导致）", "Run was stopped manually (no active scheduler goroutine, likely after a service restart)."))
+	e.settleOrphan(runID, "cancelled", lang.Text("已按请求取消运行", "Run cancelled as requested"))
 	_ = e.repo.ReleaseRunLease(runID, e.instanceID, r.Generation)
 	return nil
 }
@@ -467,7 +470,7 @@ func (e *Engine) cancelLiveChildRuns(ids []string) {
 	go func() {
 		for _, id := range live {
 			if child, ok := e.repo.RunState(id); ok && isLiveStatus(child.Status) {
-				_ = e.Cancel(id)
+				_ = e.CancelWithAudit(id, domain.RunCancellation{Source: "parent", Reason: "父流程节点已重置"})
 			}
 		}
 	}()

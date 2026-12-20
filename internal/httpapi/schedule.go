@@ -767,7 +767,7 @@ func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
 			continue
 		}
 		if run.Status == "running" || run.Status == "waiting" {
-			_ = h.engine.Cancel(run.ID)
+			_ = h.engine.CancelWithAudit(run.ID, domain.RunCancellation{Source: "system", Reason: "定时任务清理过期的基线对齐流程"})
 		}
 	}
 }

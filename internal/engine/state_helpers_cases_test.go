@@ -59,9 +59,6 @@ func TestLifecycleResetSettleAndForceTerminate(t *testing.T) {
 	if !scheduledIntegratePending(scheduled) || scheduledIntegratePending(run) {
 		t.Fatal("scheduled integration")
 	}
-	if orphanSettleStatus("用户取消") != "cancelled" || orphanSettleStatus("lost") != "failed" {
-		t.Fatal("orphan status")
-	}
 
 	e, st := cvEEngine(t)
 	run.Status = "running"
@@ -70,7 +67,7 @@ func TestLifecycleResetSettleAndForceTerminate(t *testing.T) {
 	if err := st.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	e.forceTerminate(run.ID, "failed", "boom")
+	e.forceTerminate(run, "failed", "boom", nil)
 	got, _ := st.RunState(run.ID)
 	if got.Status != "failed" || got.Nodes["script"].Status != "failed" || got.Nodes["agent"].Status != "failed" {
 		t.Fatalf("forced failure = %+v", got)
@@ -80,7 +77,7 @@ func TestLifecycleResetSettleAndForceTerminate(t *testing.T) {
 	if err := st.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	e.forceTerminate(run.ID, "cancelled", "cancel")
+	e.forceTerminate(run, "cancelled", "cancel", nil)
 	got, _ = st.RunState(run.ID)
 	if got.Status != "cancelled" || got.Nodes["script"].Status != "cancelled" {
 		t.Fatalf("forced cancel = %+v", got)
