@@ -22,6 +22,33 @@ function closeIssueDrawer(){
   const d=$('#issueDetailDrawer');if(d){d.classList.remove('open');d.setAttribute('aria-hidden','true')}
   if(running)toast('澄清继续在后台进行');
 }
+// The list endpoints are independent snapshots. Resolve both direct links and
+// background refreshes from the task named by the issue, never an older attempt.
+async function issueDetailExecution(issue,previous=null,runs=state.data.runs||[]){
+  const issueId=issue.id,taskId=issue.latestTaskId;
+  const prior=previous?.issue.id===issueId&&previous.issue.latestTaskId===taskId?previous:null;
+  let task=latestIssueTask(issue);
+  if(taskId&&!task?.runId){
+    const current=await api(`/api/tasks/${encodeURIComponent(taskId)}`,{silent:true}).catch(()=>null);
+    if(current?.id===taskId&&current.issueId===issueId)task=current;
+    else if(prior?.task?.id===taskId)task=prior.task;
+  }
+  const snapshot=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true}).catch(()=>null);
+  const requirement=snapshot||prior?.requirement||null;
+  const lanes=(requirement?.lanes||[]).filter(l=>l.latestRunId);
+  const lane=taskId?lanes.find(l=>l.latestTaskId===taskId):
+    lanes.find(l=>l.workflowId===issue.workflowId)||(lanes.length===1?lanes[0]:null);
+  const runId=task?.runId||lane?.latestRunId||latestIssueRun(issue,task)?.id||prior?.run?.id;
+  let run=runId&&prior?.run?.id===runId?prior.run:null;
+  // List summaries omit node outputs, artifacts and workflow nodes.
+  if(runId&&(!run?.revision||runs.find(r=>r.id===runId)?.revision>run.revision)){
+    const full=await api(`/api/runs/${encodeURIComponent(runId)}`,{silent:true}).catch(()=>null);
+    const context=full?.executionContext;
+    if(full?.id===runId&&(!context?.issueId||context.issueId===issueId)&&
+      (!taskId||!context?.taskId||context.taskId===taskId))run=full;
+  }
+  return {task,run,requirement};
+}
 async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   if(!id)return;
   const issueId=String(id);
@@ -44,25 +71,7 @@ async function openIssueDetail(id,tab,{scrollTop=0,saved=false}={}){
   body.innerHTML='<div class="detail-empty">正在加载需求详情…</div>';
   try{
     const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
-    let requirement=null;
-    try{requirement=await api(`/api/issues/${encodeURIComponent(issueId)}/requirement`,{silent:true})}catch{}
-    // A direct link can open before the list loads, or with an older task cached.
-    let task=latestIssueTask(issue);
-    if(issue.latestTaskId&&task?.id!==issue.latestTaskId){
-      task=null;
-      try{
-        const current=await api(`/api/tasks/${encodeURIComponent(issue.latestTaskId)}`,{silent:true});
-        if(current?.issueId===issueId)task=current;
-      }catch{}
-    }
-    const lanes=(requirement?.lanes||[]).filter(l=>l.latestRunId);
-    const lane=issue.latestTaskId?lanes.find(l=>l.latestTaskId===issue.latestTaskId):
-      lanes.find(l=>l.workflowId===issue.workflowId)||(lanes.length===1?lanes[0]:null);
-    const runId=task?.runId||lane?.latestRunId||(!issue.latestTaskId&&latestIssueRun(issue,task)?.id);
-    let run=null;
-    if(runId){
-      try{run=await api(`/api/runs/${encodeURIComponent(runId)}`)}catch{}
-    }
+    const {task,run,requirement}=await issueDetailExecution(issue);
     let deletionTask=null;
     if(issue.deletionBlock?.taskId&&!issue.deletionBlock.runId){
       try{deletionTask=await api(`/api/tasks/${encodeURIComponent(issue.deletionBlock.taskId)}`,{silent:true})}catch(e){}

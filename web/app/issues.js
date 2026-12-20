@@ -627,7 +627,7 @@ function refreshIssues(){
       if(![issues,tasks,runs].every(Array.isArray))throw new Error(lfT('需求数据格式无效','Invalid requirement data'));
       if(!applyIssueSnapshot(ticket,{issues,tasks,runs}))return;
       updateApprovalBadge();
-      refreshOpenIssue(issues,runs,opt);
+      refreshOpenIssue(issues,runs);
     })
     .catch(error=>{
       if(ticket<issueSnapshotApplied)return;
@@ -638,7 +638,7 @@ function refreshIssues(){
   if(activeViewName()==='issues')renderIssues();
   return refreshIssuesPending;
 }
-async function refreshOpenIssue(issues,runs,opt){
+async function refreshOpenIssue(issues,runs){
   const detail=state.issueDetailData;
   if(!state.drawerOpen||!detail?.issue?.id)return;
   const id=detail.issue.id,item=issues.find(entry=>entry.id===id);
@@ -646,25 +646,15 @@ async function refreshOpenIssue(issues,runs,opt){
   const previousChanges=new Map((detail.issue.operations||[]).filter(op=>op.changes?.length).map(op=>[issueOperationKey(op),op.changes]));
   const operations=item.operations?.map(op=>({...op,changes:op.changes||previousChanges.get(issueOperationKey(op))}))??detail.issue.operations;
   const issue={...item,operations};
-  const task=latestIssueTask(issue);
-  const runId=task?.runId||latestIssueRun(issue,task)?.id;
-  const run=runId?runs.find(item=>item.id===runId):null;
-  const keepClarifyStream=state.issueDetailTab==='clarify'&&detail.issue.clarification?.status==='analyzing'&&issue.clarification?.status==='analyzing';
-  detail.issue=issue;
-  detail.task=task;
-  // List summaries strip node output, artifacts and the workflow graph.
-  // Keep the live detail at the same revision, otherwise load its full successor.
-  if(runId&&detail.run?.id!==runId)detail.run=null;
-  const previous=detail.run;
-  const needRun=runId&&(!previous?.revision||run?.revision>previous.revision);
-  const [snapshot,full]=await Promise.all([
-    api(`/api/issues/${encodeURIComponent(id)}/requirement`,opt).catch(()=>null),
-    needRun?api(`/api/runs/${encodeURIComponent(runId)}`,opt).catch(()=>null):null
-  ]);
-  if(detail.issue!==issue)return;
-  if(snapshot)detail.requirement=snapshot;
-  if(full&&full.id===runId&&detail.run===previous)detail.run=full;
-  if(!keepClarifyStream&&state.drawerOpen&&state.issueDetailData===detail&&detail.issue===issue)renderIssueDetailTab();
+  if(Date.parse(issue.updatedAt)<Date.parse(detail.issue.updatedAt))return;
+  const before=detail.issue,previous=detail.run;
+  const request=detail.refreshRequest={};
+  const execution=await issueDetailExecution(issue,detail,runs);
+  if(!state.drawerOpen||state.issueDetailData!==detail||detail.refreshRequest!==request||detail.issue!==before)return;
+  const keepClarifyStream=state.issueDetailTab==='clarify'&&before.clarification?.status==='analyzing'&&issue.clarification?.status==='analyzing';
+  if(detail.run!==previous&&detail.run?.id===execution.run?.id)execution.run=detail.run;
+  Object.assign(detail,{issue},execution);
+  if(!keepClarifyStream)renderIssueDetailTab();
 }
 function fillIssueRepositories(projectId,selected){
   const f=$('#issueForm'),project=(state.data.projects||[]).find(p=>p.id===projectId),repos=(state.data.repositories||[]).filter(r=>r.projectId===projectId),box=$('#issueRepoChecks');

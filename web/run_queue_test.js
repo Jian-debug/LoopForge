@@ -173,7 +173,7 @@ async function main() {
   const drawer=load({state:drawerState,document:{},$:()=>drawerElement,$$:()=>[],issueDetailRequest:0,
     api:async path=>responses[path],sortRunsDescending:runs=>runs,issueRunHealth:()=>'closed',
     issueCurrentStage:()=>({}),clarificationNeedsConfirm:()=>false,issueClarifying:()=>false,
-    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','deliveryLocked','codeupReviewStep','openIssueDetail']);
+    renderIssueDetailTab:()=>{},escapeHTML:s=>s},['latestIssueTask','latestIssueRun','deliveryLocked','codeupReviewStep','issueDetailExecution','openIssueDetail']);
   await drawer.openIssueDetail('i','artifacts');
   assert.equal(drawerState.issueDetailData.issue.status,'done');
   assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
@@ -182,6 +182,41 @@ async function main() {
   delete responses['/api/tasks/new'];
   await drawer.openIssueDetail('i','overview');
   assert.equal(drawerState.issueDetailData.run.id,'r');
+
+  // The three list endpoints may lag the detail independently. Neither
+  // stale tasks nor stale runs may replace the current attempt's evidence.
+  const stale={id:'old',issueId:'i',runId:'old-run'};
+  drawerState.data.tasks=[stale];
+  drawerState.data.runs=[{id:'old-run',executionContext:{issueId:'i',taskId:'old'}}];
+  responses['/api/runs/old-run']={id:'old-run',artifacts:[{name:'obsolete'}]};
+  load(drawer,['refreshOpenIssue']);
+  await drawer.refreshOpenIssue(drawerState.data.issues,drawerState.data.runs);
+  assert.equal(drawerState.issueDetailData.run?.id,'r');
+  assert.equal(drawerState.issueDetailData.run.artifacts[0].name,'verify-report');
+  assert.notEqual(drawerState.issueDetailData.task?.id,'old');
+
+  const currentIssue=drawerState.data.issues[0];
+  assert.equal(drawer.latestIssueTask(currentIssue),null);
+  assert.equal(drawer.latestIssueRun(currentIssue),null);
+  const matching={id:'new',issueId:'i',runId:'r'};
+  responses['/api/tasks/new']=matching;
+  await drawer.refreshOpenIssue([currentIssue],drawerState.data.runs);
+  assert.equal(drawerState.issueDetailData.task.id,'new');
+  assert.equal(drawerState.issueDetailData.run.id,'r');
+  drawerState.data.tasks=[matching,stale];
+  assert.equal(drawer.latestIssueRun(currentIssue,matching),null);
+  // An earlier list request finishing after the latest one cannot replace it.
+  let resolveOld;
+  const oldResponse=responses['/api/issues/i/requirement'];
+  responses['/api/issues/i/requirement']=new Promise(resolve=>{resolveOld=resolve});
+  const late=drawer.refreshOpenIssue([{id:'i',latestTaskId:'old'}],drawerState.data.runs);
+  responses['/api/issues/i/requirement']=oldResponse;
+  await drawer.refreshOpenIssue([currentIssue],drawerState.data.runs);
+  resolveOld({lanes:[]});await late;
+  assert.equal(drawerState.issueDetailData.run.id,'r');
+  const next=await drawer.issueDetailExecution({id:'i',latestTaskId:'future'},drawerState.issueDetailData);
+  assert.equal(next.run,null);
+  assert.equal(next.task,null);
 
   const full=drawerState.issueDetailData.run;
   full.revision=4;
@@ -200,9 +235,9 @@ async function main() {
     refreshIssues:async()=>{
       synced++;
       if(registered)drawerState.data.issues[0]={id:'i',latestTaskId:'new',deliveryState:'merged'};
-      await live.refreshOpenIssue(drawerState.data.issues,[summary],{});
+      await live.refreshOpenIssue(drawerState.data.issues,[summary]);
     }},['normalizeRunStatus','codeupReviewStep','refreshLiveIssue','followCodeupDelivery','deliveryLocked',
-         'latestIssueTask','latestIssueRun','refreshOpenIssue','issueTaskActive']);
+         'latestIssueTask','latestIssueRun','issueDetailExecution','refreshOpenIssue','issueTaskActive']);
   for(const status of ['failed','cancelled']){
     assert.equal(live.issueTaskActive(task,{status,nodes:{}}),false);
     for(const active of ['running','pending_input'])
@@ -228,7 +263,7 @@ async function main() {
   assert.equal(synced,3);
   assert.equal(drawerState.issueDetailData.issue.status,'in_progress');
   registered=true;summary.revision=5;
-  delays.shift()();await flush();
+  delays.shift()();await new Promise(setImmediate);
   assert.equal(drawerState.issueDetailData.issue.deliveryState,'merged');
   assert.equal(drawerState.issueDetailData.run.revision,5);
   assert.equal(drawerState.issueDetailData.run.nodes.verify.output,'approved');

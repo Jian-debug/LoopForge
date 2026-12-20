@@ -55,14 +55,20 @@ function bindIssueDeletionContext(root){
 const issueStatuses=[['backlog','Backlog'],['todo','Todo'],['in_progress','In progress'],['in_review','In review'],['done','Done'],['closed','Closed'],['blocked','Blocked'],['cancelled','Cancelled']];
 function latestIssueTask(i){
   const tasks=(state.data.tasks||[]).filter(t=>t.issueId===i.id);
+  if(i.latestTaskId)return tasks.find(t=>t.id===i.latestTaskId)||null;
   if(tasks.length){
     tasks.sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)||String(b.id).localeCompare(String(a.id)));
     return tasks[0];
   }
-  return (state.data.tasks||[]).find(x=>x.id===i.latestTaskId)||null;
+  return null;
 }
 function latestIssueRun(i, task){
   const runs=state.data.runs||[];
+  if(i.latestTaskId){
+    const current=task?.id===i.latestTaskId?task:latestIssueTask(i);
+    return runs.find(r=>current?.runId?r.id===current.runId:
+      r.executionContext?.issueId===i.id&&r.executionContext.taskId===i.latestTaskId&&!r.executionContext.parentRunId)||null;
+  }
   if(task){
     const hit=runs.find(x=>x.id===task.runId);
     if(hit)return hit;
@@ -75,7 +81,7 @@ function latestIssueRun(i, task){
   return linked[0];
 }
 function issueExecution(i){
-  const p=(state.data.projects||[]).find(x=>x.id===i.projectId),task=latestIssueTask(i),run=latestIssueRun(i,task)||(state.issueDetailData?.run?.id&&state.issueDetailData.issue?.id===i.id?state.issueDetailData.run:null),workflowId=i.workflowId||defaultSOPForIssue(i),w=(state.data.workflows||[]).find(x=>x.id===workflowId);
+  const p=(state.data.projects||[]).find(x=>x.id===i.projectId),task=latestIssueTask(i),run=latestIssueRun(i,task)||(state.issueDetailData?.run?.id&&state.issueDetailData.issue?.id===i.id&&state.issueDetailData.issue.latestTaskId===i.latestTaskId?state.issueDetailData.run:null),workflowId=i.workflowId||defaultSOPForIssue(i),w=(state.data.workflows||[]).find(x=>x.id===workflowId);
   return {project:p,task,run,workflow:w}
 }
 const SOP_LANES=[{id:'product',label:'产品'},{id:'frontend',label:'前端'},{id:'backend',label:'后端'},{id:'design',label:'设计'},{id:'repair',label:'修复'}];
