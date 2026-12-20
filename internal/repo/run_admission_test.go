@@ -221,11 +221,15 @@ func TestProjectRunAdmissionRetainsAllStartedOutcomes(t *testing.T) {
 	if err != nil || len(promoted) != 1 || promoted[0] != "first-queued" {
 		t.Fatalf("promoted=%v err=%v", promoted, err)
 	}
-	cancelled, err := s.CancelQueuedRun("second-queued")
+	cancelled, err := s.CancelQueuedRunWithAudit("second-queued", domain.RunCancellation{Actor: "operator", Source: "api", Reason: "obsolete"})
 	if err != nil || !cancelled {
 		t.Fatalf("cancelled=%v err=%v", cancelled, err)
 	}
 	r, _ = s.RunState("second-queued")
+	view, ok := s.RunView(r.ID)
+	if !ok || len(view.Events) != 1 || view.Events[0].Cancellation == nil || view.Events[0].Cancellation.Stage != "before_start" || view.Events[0].Cancellation.Reason != "obsolete" {
+		t.Fatalf("queued cancellation audit: %+v", view.Events)
+	}
 	if r.AdmissionState != "unstarted" {
 		t.Fatal(r.AdmissionState)
 	}

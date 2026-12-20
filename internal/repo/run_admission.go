@@ -505,12 +505,16 @@ func releaseRunAdmission(tx *gorm.DB, runID, eventMessage string) error {
 }
 
 func appendAdmissionRunEvent(tx *gorm.DB, runID, eventType, message string, now time.Time) error {
+	return appendControlEvent(tx, domain.RunEvent{RunID: runID, Type: eventType, Message: message, Timestamp: now})
+}
+
+func appendControlEvent(tx *gorm.DB, ev domain.RunEvent) error {
 	var seq int64
-	if err := tx.Model(&runEventRow{}).Select("COALESCE(MAX(seq), -1) + 1").Where("run_id = ?", runID).Scan(&seq).Error; err != nil {
+	if err := tx.Model(&runEventRow{}).Select("COALESCE(MAX(seq), -1) + 1").Where("run_id = ?", ev.RunID).Scan(&seq).Error; err != nil {
 		return err
 	}
-	ev := domain.RunEvent{ID: fmt.Sprintf("adm-%d-%d", now.UnixNano(), seq), RunID: runID, Type: eventType, Message: message, Timestamp: now}
-	return tx.Create(&runEventRow{RunID: runID, Seq: seq, EventID: ev.ID, Type: ev.Type, Message: ev.Message, Payload: jsonBytes(ev), Ts: &now}).Error
+	ev.ID = fmt.Sprintf("adm-%d-%d", ev.Timestamp.UnixNano(), seq)
+	return tx.Create(&runEventRow{RunID: ev.RunID, Seq: seq, EventID: ev.ID, Type: ev.Type, Message: ev.Message, Payload: jsonBytes(ev), Ts: &ev.Timestamp}).Error
 }
 
 func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {
@@ -541,6 +545,10 @@ func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {
 // CancelQueuedRun settles a queued run as cancelled-before-start. It takes
 // only the run row: promotion re-checks the status on that same row.
 func (r *RunsRepo) CancelQueuedRun(id string) (bool, error) {
+	return r.CancelQueuedRunWithAudit(id, domain.RunCancellation{Source: "system"})
+}
+
+func (r *RunsRepo) CancelQueuedRunWithAudit(id string, audit domain.RunCancellation) (bool, error) {
 	cancelled := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.takeRunForUpdate(tx, id)
@@ -550,8 +558,15 @@ func (r *RunsRepo) CancelQueuedRun(id string) (bool, error) {
 		if row.Status != "queued" {
 			return nil
 		}
+		now := time.Now().UTC()
+		if err := tx.Model(&runRow{}).Where("id = ?", id).Updates(map[string]any{"status": "cancelled", "admission_state": "unstarted", "revision": gorm.Expr("revision + 1"), "updated_at": now}).Error; err != nil {
+			return err
+		}
+		if err := appendCancellation(tx, id, "queued", audit, now); err != nil {
+			return err
+		}
 		cancelled = true
-		return tx.Model(&runRow{}).Where("id = ?", id).Updates(map[string]any{"status": "cancelled", "admission_state": "unstarted", "revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC()}).Error
+		return appendAdmissionRunEvent(tx, id, "run.cancelled", "启动前取消", now)
 	})
-	return cancelled, err
+	return cancelled && err == nil, err
 }

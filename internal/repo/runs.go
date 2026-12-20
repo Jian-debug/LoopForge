@@ -450,7 +450,7 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 				return domain.Run{}, false
 			}
 		}
-		if run.FailedBeforeAutoAssignment() {
+		if run.Status == "failed" {
 			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
 				return domain.Run{}, false
 			}
@@ -461,10 +461,20 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 			}
 		}
 	}
+	if run.Status == "cancelled" || run.CancelRequested {
+		if err := r.loadRunViewEvent(&run, domain.RunEventCancelRequested, "seq DESC"); err != nil {
+			return domain.Run{}, false
+		}
+	}
 	return run, true
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {
+	for _, ev := range run.Events {
+		if ev.Type == kind {
+			return nil
+		}
+	}
 	var row runEventRow
 	result := r.DB.Select("payload").Where("run_id = ? AND type = ?", run.ID, kind).
 		Order(order).Limit(1).Find(&row)
@@ -474,6 +484,9 @@ func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {
 	if result.RowsAffected > 0 {
 		var event domain.RunEvent
 		if json.Unmarshal(row.Payload, &event) == nil {
+			if kind == domain.RunEventFailed && !run.FailedBeforeAutoAssignment() && !event.RecoveryFailed {
+				return nil
+			}
 			run.Events = append(run.Events, event)
 		}
 	}
@@ -1246,7 +1259,7 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	var cur struct {
 		logs      int64
 		telemetry int64
-		events    int64
+		Events    int64 // exported so GORM scans the append cursor
 	}
 	if current.ID != "" {
 		if err := tx.Raw(`SELECT
@@ -1305,10 +1318,20 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 			return err
 		}
 	}
-	// Events: append-only by index.
-	if int64(len(run.Events)) > cur.events {
-		for i := cur.events; i < int64(len(run.Events)); i++ {
-			ev := run.Events[i]
+	// A worker can read the run before the API locks it to append a cancellation.
+	// Preserve both the audit and the worker's first new event at that same index.
+	start := cur.Events
+	if current.CancelRequested && !run.CancelRequested && start > 0 && start <= int64(len(run.Events)) && run.Events[start-1].Type != domain.RunEventCancelRequested {
+		var count int64
+		if err := tx.Model(&runEventRow{}).Where("run_id = ? AND seq = ? AND type = ?", run.ID, start-1, domain.RunEventCancelRequested).Count(&count).Error; err != nil {
+			return err
+		}
+		start -= count
+	}
+	if int64(len(run.Events)) > start {
+		for j := start; j < int64(len(run.Events)); j++ {
+			i := cur.Events + j - start
+			ev := run.Events[j]
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
 			}
@@ -2250,12 +2273,49 @@ func finishTelemetryPage(events []domain.TelemetryEvent, seq int64, hasMore bool
 // RequestRunCancel durably flags a live run (running or waiting) for
 // cancellation so any worker observing the heartbeat will settle it.
 func (r *RunsRepo) RequestRunCancel(id string) (domain.Run, error) {
-	return r.requestRunControl(id, true, false)
+	return r.RequestRunCancelWithAudit(id, domain.RunCancellation{Source: "system"})
+}
+
+// Write the audit before the worker can see the flag. A second request while
+// cancellation is pending must not replace the original caller.
+func (r *RunsRepo) RequestRunCancelWithAudit(id string, audit domain.RunCancellation) (domain.Run, error) {
+	var run domain.Run
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		current, err := r.takeRunForUpdate(tx, id)
+		if err != nil {
+			return err
+		}
+		run, err = requestRunControl(tx, id, true, false)
+		if err != nil || current.CancelRequested {
+			return err
+		}
+		return appendCancellation(tx, id, current.Status, audit, run.UpdatedAt)
+	})
+	return run, err
+}
+
+func appendCancellation(tx *gorm.DB, id, status string, audit domain.RunCancellation, now time.Time) error {
+	// Admission may already say running before the first node starts.
+	audit.Stage = "before_start"
+	message := "启动前取消"
+	if status == "waiting" {
+		audit.Stage, message = "waiting", "等待中取消"
+	} else if status != "queued" {
+		var started int64
+		if err := tx.Model(&runNodeRow{}).Where("run_id = ? AND (attempt > 0 OR status IN ?)", id,
+			[]string{"running", "pending_input", "waiting_approval", "succeeded", "failed"}).Count(&started).Error; err != nil {
+			return err
+		}
+		if started > 0 {
+			audit.Stage, message = "during_execution", "执行中取消"
+		}
+	}
+	return appendControlEvent(tx, domain.RunEvent{RunID: id, Type: domain.RunEventCancelRequested, Message: message, Timestamp: now, Cancellation: &audit})
 }
 
 // RequestRunPause flags a running or waiting run for an explicit pause.
 func (r *RunsRepo) RequestRunPause(id string) (domain.Run, error) {
-	return r.requestRunControl(id, false, true)
+	return requestRunControl(r.DB, id, false, true)
 }
 
 // RunControlRequested reads only the durable pause/cancel bits. The worker
@@ -2306,10 +2366,10 @@ func (r *RunsRepo) SettleRunPauseAtGate(run domain.Run) (bool, error) {
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
+func requestRunControl(db *gorm.DB, id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
 	now := time.Now().UTC()
 	allowed := "status IN ('running', 'waiting')"
-	res := r.DB.Model(&runRow{}).Where("id = ? AND "+allowed, id).Updates(map[string]any{
+	res := db.Model(&runRow{}).Where("id = ? AND "+allowed, id).Updates(map[string]any{
 		"cancel_requested": cancelRequested,
 		"pause_requested":  pauseRequested,
 		"revision":         gorm.Expr("revision + 1"),
@@ -2319,12 +2379,12 @@ func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested 
 		return domain.Run{}, fmt.Errorf("request run control: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		if _, ok := takeRun(r.DB, id); !ok {
+		if _, ok := takeRun(db, id); !ok {
 			return domain.Run{}, fmt.Errorf("run not found")
 		}
 		return domain.Run{}, fmt.Errorf("run is not active")
 	}
-	row, ok := takeRun(r.DB, id)
+	row, ok := takeRun(db, id)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("run not found")
 	}

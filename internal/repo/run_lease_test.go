@@ -18,6 +18,30 @@ func putLeaseTestRun(t *testing.T, s *Store, id string) domain.Run {
 	return r
 }
 
+func TestCancelAuditSurvivesWorkerWrite(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	worker := putLeaseTestRun(t, s, "cancel-race")
+	if _, err := s.RequestRunCancelWithAudit(worker.ID, domain.RunCancellation{Actor: "first", Source: "mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestRunCancelWithAudit(worker.ID, domain.RunCancellation{Actor: "second", Source: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	// The worker read the old event cursor just before the API appended the audit.
+	worker.Events = append(worker.Events, domain.RunEvent{ID: "in-flight", RunID: worker.ID, Type: "node.started", NodeID: "node", Timestamp: time.Now().UTC()})
+	if err := s.PutRun(worker); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RunState(worker.ID)
+	if !got.CancelRequested || len(got.Events) != 2 || got.Events[0].Cancellation == nil || got.Events[0].Cancellation.Actor != "first" || got.Events[1].ID != "in-flight" {
+		t.Fatalf("lost or duplicate events: %+v", got.Events)
+	}
+}
+
 func TestRunLeaseMutualExclusionAndExpiryTakeover(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

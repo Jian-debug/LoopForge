@@ -601,16 +601,46 @@ func TestResumeSettlesCancelForRetiredWorkspaceBind(t *testing.T) {
 	defer s.Close()
 	e := leaseEngine(t, s, "worker")
 	r := retiredBindRun(t, s, e, "run-retired-cancel")
-	if _, err := s.RequestRunCancel(r.ID); err != nil {
+	if _, err := s.RequestRunCancelWithAudit(r.ID, domain.RunCancellation{Actor: "original", Source: "mcp", Reason: "stop"}); err != nil {
 		t.Fatal(err)
 	}
 	e.ResumeInterruptedRuns()
 	got, _ := s.RunState(r.ID)
+	view, _ := s.RunView(r.ID)
+	if len(view.Events) != 1 || view.Events[0].Cancellation == nil || view.Events[0].Cancellation.Actor != "original" || view.Events[0].Cancellation.Stage != "during_execution" {
+		t.Fatalf("recovery lost the caller: %+v", view.Events)
+	}
 	if got.Status != "cancelled" {
 		t.Fatalf("retired-bind cancel left run %q, want cancelled", got.Status)
 	}
 	if got.Nodes["node"].Status != "cancelled" {
 		t.Fatalf("node status = %q, want cancelled", got.Nodes["node"].Status)
+	}
+}
+
+func TestCancelAuditCascadesToChild(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := leaseEngine(t, s, "parent-cancel")
+	parent := leaseRun(t, s, "parent", "waiting", "waiting_approval")
+	child := leaseRun(t, s, "child", "running", "pending")
+	parent.Nodes["node"].ChildRunID = child.ID
+	if err := s.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CancelWithAudit(parent.ID, domain.RunCancellation{ActorID: 42, Actor: "reviewer", Source: "web", Reason: "old commit"}); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := s.RunView(child.ID)
+	if view.Status != "cancelled" || len(view.Events) != 1 {
+		t.Fatalf("child: %s %+v", view.Status, view.Events)
+	}
+	a := view.Events[0].Cancellation
+	if a == nil || a.ActorID != 42 || a.Actor != "reviewer" || a.Source != "parent" || a.Stage != "before_start" || a.Reason != "父流程已取消 (parent)" {
+		t.Fatalf("child audit: %+v", a)
 	}
 }
 

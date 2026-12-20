@@ -182,7 +182,7 @@ func TestFailedTransitionsKeepRunEnvironmentUntouched(t *testing.T) {
 			name: "orphan failure",
 			run:  domain.Run{ID: "failed-orphan", Status: "running", Nodes: map[string]*domain.NodeRun{"work": {Status: "running"}}},
 			fail: func(e *Engine) error {
-				e.settleOrphan("failed-orphan", "执行租约丢失")
+				e.settleOrphan("failed-orphan", "failed", "执行租约丢失")
 				return nil
 			},
 		},

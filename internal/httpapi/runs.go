@@ -325,6 +325,37 @@ func (h *runsHandlers) authorizePreflightDraft(c *gin.Context, draft *domain.Wor
 	return true
 }
 
+type mcpRequestKey struct{}
+
+func (h *runsHandlers) cancelRun(c *gin.Context, id string) {
+	var input struct {
+		Reason string `json:"reason"`
+	}
+	if !decodeOptional(c, &input) {
+		return
+	}
+	audit := domain.RunCancellation{Source: "api", Reason: strings.TrimSpace(input.Reason)}
+	if utf8.RuneCountInString(audit.Reason) > 500 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": locale.Request(c.Request).Text("取消原因不能超过 500 个字符", "Cancellation reason must not exceed 500 characters.")})
+		return
+	}
+	// Never accept actor or channel from the request body.
+	r := c.Request
+	if user, ok := h.requestUser(r, true); ok {
+		audit.ActorID = user.ID
+		audit.Actor = firstNonEmpty(user.LoginName, user.ChineseName)
+	}
+	switch {
+	case r.Context().Value(mcpRequestKey{}) == true:
+		audit.Source = "mcp"
+	case r.Context().Value(assistantEditSourceContextKey{}) == domain.EvoVersionChatbot:
+		audit.Source = "assistant"
+	case r.Header.Get("Authorization") == "" && (r.Header.Get("Sec-Fetch-Site") == "same-origin" || botBindingSameOrigin(c)):
+		audit.Source = "web"
+	}
+	respond(c, h.engine.CancelWithAudit(id, audit))
+}
+
 func (h *runsHandlers) run(c *gin.Context) {
 	id := c.Param("id")
 	switch c.FullPath() {
@@ -494,7 +525,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 			respond(c, h.engine.DeclineRetry(id, req.NodeID))
 		}
 	case "/api/runs/:id/cancel":
-		respond(c, h.engine.Cancel(id))
+		h.cancelRun(c, id)
 	case "/api/runs/:id/pause":
 		respond(c, h.engine.Pause(id))
 	case "/api/runs/:id/resume":
@@ -668,9 +699,19 @@ func publicLiveRun(run domain.Run) domain.Run {
 				break
 			}
 		}
-		if run.FailedBeforeAutoAssignment() {
+		if run.Status == "failed" {
 			for i := len(events) - 1; i >= 0; i-- {
 				if events[i].Type == domain.RunEventFailed {
+					if run.FailedBeforeAutoAssignment() || events[i].RecoveryFailed {
+						run.Events = append(run.Events, events[i])
+					}
+					break
+				}
+			}
+		}
+		if run.Status == "cancelled" || run.CancelRequested {
+			for i := len(events) - 1; i >= 0; i-- {
+				if events[i].Type == domain.RunEventCancelRequested {
 					run.Events = append(run.Events, events[i])
 					break
 				}

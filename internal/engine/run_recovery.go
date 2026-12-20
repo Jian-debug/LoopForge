@@ -162,7 +162,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 				continue
 			}
 			_ = e.cancelRunnerTasksForRun(r.ID)
-			e.settleOrphan(r.ID, "运行已被手动终止")
+			e.settleOrphan(r.ID, "cancelled", "已按请求取消运行")
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
@@ -212,7 +212,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 		}
 		if r.CancelRequested || acquired.CancelRequested {
 			_ = e.cancelRunnerTasksForRun(r.ID)
-			e.settleOrphan(r.ID, "运行已被手动终止")
+			e.settleOrphan(r.ID, "cancelled", "已按请求取消运行")
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
@@ -238,7 +238,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 					log.Printf("rebind lost workspace %s: %v", r.ID, err)
 				}
 			}
-			e.settleOrphan(r.ID, message)
+			e.settleOrphan(r.ID, "failed", message)
 			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}

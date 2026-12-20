@@ -132,10 +132,14 @@ func (e *Engine) isRunSchedulerActive(runID string) bool {
 
 // forceTerminate settles a run whose aggregate status disagrees with in-flight
 // workers, for example after a partial failure or split-brain recovery.
-func (e *Engine) forceTerminate(runID, status, msg string) {
+func (e *Engine) forceTerminate(runID, status, msg string, audit *domain.RunCancellation) {
 	e.stopRunScheduler(runID)
 	e.updateRun(runID, func(r *domain.Run) {
 		now := time.Now().UTC()
+		if audit != nil {
+			e.event(r, "", domain.RunEventCancelRequested, "执行中取消")
+			r.Events[len(r.Events)-1].Cancellation = audit
+		}
 		for _, nr := range r.Nodes {
 			if nr == nil {
 				continue
@@ -167,13 +171,6 @@ func (e *Engine) forceTerminate(runID, status, msg string) {
 		}
 		e.cleanupRunWorkspace(runID)
 	}
-}
-
-func orphanSettleStatus(reason string) string {
-	if strings.Contains(reason, "手动终止") || strings.Contains(reason, "取消") {
-		return "cancelled"
-	}
-	return "failed"
 }
 
 // deliveryMRsFromRun resolves one delivery MR per run repository: Gongfeng
