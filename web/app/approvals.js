@@ -592,7 +592,7 @@ async function passFailedNode(runId,nodeId,fromEl){
       messageData:true,confirmText:lfT('跳过脚本并继续','Skip script and continue'),isDanger:true}))return;
     await api(`/api/runs/${encodeURIComponent(runId)}/pass`,{method:'POST',body:JSON.stringify(withHumanContext({nodeId,expected,context:readHumanContext(fromEl)}))});
     toast(lfT('已记录人工跳过，流程继续','Override recorded. The run continues.'),'ok');
-    startLiveRun(runId);
+    if(state.selectedRun===runId||(state.drawerOpen&&state.issueDetailData?.run?.id===runId))startLiveRun(runId);
     Promise.all([refreshIssues(),refreshRuns(true)]).catch(()=>{});
     renderApprovals(true);
     if(state.drawerOpen&&state.issueDetailData?.issue)openIssueDetail(state.issueDetailData.issue.id,'sop');
@@ -684,7 +684,7 @@ async function pauseRun(runId){
     await api(`/api/runs/${encodeURIComponent(runId)}/pause`,{method:'POST'});
     patchCachedRun(runId,{pauseRequested:true});
     toast('已暂停','ok');
-    startLiveRun(runId);
+    if(state.selectedRun===runId||(state.drawerOpen&&state.issueDetailData?.run?.id===runId))startLiveRun(runId);
     paintRunControl(runId);
     Promise.all([refreshIssues(),refreshRuns(true)]).catch(()=>{});
   }catch(e){toast(e.message,'err')}

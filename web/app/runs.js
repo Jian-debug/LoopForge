@@ -558,7 +558,11 @@ async function syncRunControlState(runId){
   patchCachedRun(runId,run);
   if(!(state.data.runs||[]).some(r=>r.id===runId))state.data.runs=sortRunsDescending([run,...(state.data.runs||[])]);
   const relevant=state.selectedRun===runId||(state.drawerOpen&&state.issueDetailData?.run?.id===runId);
-  if(relevant){if(['queued','running','waiting'].includes(run.status))startLiveRun(runId);else stopLiveRun()}
+  if(relevant&&['queued','running','waiting'].includes(run.status))startLiveRun(runId);
+  else if(relevant){
+    if(state.liveRunId===runId)stopLiveRun();
+    if(state.drawerLive?.liveRunId===runId)stopLiveRun(state.drawerLive);
+  }
   paintRunControl(runId);
   return run;
 }

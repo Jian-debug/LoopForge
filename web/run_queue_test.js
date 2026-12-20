@@ -332,6 +332,9 @@ async function main() {
     api:async()=>({id:'b',status:'running'}),clearInterval:id=>timersById.delete(id),
     setInterval:fn=>{timersById.set(++timer,fn);return timer}},
     ['normalizeRunStatus','startLiveRun','stopLiveRun','startPollingFallback','followIssueExecution','closeIssueDrawer']);
+  load(overlay,['syncRunControlState','patchCachedRun','paintRunControl','sortRunsDescending','pauseRun']);
+  Object.assign(overlay,{afConfirm:async()=>true,queuedRunActionBlocked:()=>false,toast:()=>{},
+    refreshIssues:async()=>{},refreshRuns:async()=>{},renderRunDetail:()=>{}});
   overlay.startLiveRun('a');
   overlayState.drawerOpen=true;
   const overlayDetail=overlayState.issueDetailData={issue:{id:'i'},run:{id:'a',status:'running'}};
@@ -346,7 +349,27 @@ async function main() {
   streams[1].onerror();await flush();
   assert.equal(timersById.size,1);
   streams[0].emit('a','running');
+  overlay.api=async()=>({id:'b',status:'paused'});
+  await overlay.syncRunControlState('b');
+  assert.equal(timersById.size,0);
+  assert.equal(overlayState.runStream,streams[0]);
+  overlay.api=async()=>({id:'b',status:'running'});
+  await overlay.syncRunControlState('b');
+  assert.equal(overlayState.drawerLive.runStream,streams[2]);
+  overlay.api=async()=>({id:'b',status:'cancelled'});
+  await overlay.syncRunControlState('b');
+  assert.ok(streams[2].closed);
+  assert.ok(!streams[0].closed);
+  overlay.api=async()=>({id:'b',status:'running'});
+  await overlay.syncRunControlState('b');
+  let completePause;
+  overlay.api=()=>new Promise(resolve=>completePause=resolve);
+  const pausing=overlay.pauseRun('b');
+  await flush();
   overlay.closeIssueDrawer();
+  completePause();await pausing;
+  assert.ok(streams[3].closed);
+  assert.ok(!streams[0].closed);
   assert.equal(timersById.size,0);
   streams[0].emit('a','waiting');
   assert.deepEqual(updates,['a','a']);
