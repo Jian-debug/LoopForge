@@ -132,7 +132,7 @@ test('LOOP readiness checks each role executor rather than always requiring Code
     await page.reload();await switchProject(page,projectId);
     await openSettingsPage(page,'sops');
     // first-run also exercises the pinned v0.4.5 image with static key badges.
-    const legacy=await page.locator('script[src="/app/sops.js?v=20261204readonly"]').count()>0;
+    const legacy=await page.evaluate(()=>typeof window.sopRunRequirements==='function');
     const expectRows=async configured=>{
       for(const [i,label] of ['CodeBuddy','Codex','Claude Code'].entries()){
         const requirements=page.locator(`[data-sop="${ids[i]}"] .sop-requirements`);
