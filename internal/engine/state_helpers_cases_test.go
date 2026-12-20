@@ -67,7 +67,7 @@ func TestLifecycleResetSettleAndForceTerminate(t *testing.T) {
 	if err := st.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	e.forceTerminate(run.ID, "failed", "boom", nil)
+	e.forceTerminate(run, "failed", "boom", nil)
 	got, _ := st.RunState(run.ID)
 	if got.Status != "failed" || got.Nodes["script"].Status != "failed" || got.Nodes["agent"].Status != "failed" {
 		t.Fatalf("forced failure = %+v", got)
@@ -77,7 +77,7 @@ func TestLifecycleResetSettleAndForceTerminate(t *testing.T) {
 	if err := st.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	e.forceTerminate(run.ID, "cancelled", "cancel", nil)
+	e.forceTerminate(run, "cancelled", "cancel", nil)
 	got, _ = st.RunState(run.ID)
 	if got.Status != "cancelled" || got.Nodes["script"].Status != "cancelled" {
 		t.Fatalf("forced cancel = %+v", got)

@@ -71,7 +71,7 @@ func (e *Engine) CancelWithAudit(runID string, audit domain.RunCancellation) err
 	if !isLiveStatus(r.Status) {
 		if domain.TerminalRunStatus(r.Status) && r.HasActiveNode() {
 			audit.Stage = "during_execution"
-			return e.forceTerminate(runID, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"), &audit)
+			return e.forceTerminate(r, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"), &audit)
 		}
 		return fmt.Errorf("run is not active")
 	}
@@ -93,7 +93,7 @@ func (e *Engine) CancelWithAudit(runID string, audit domain.RunCancellation) err
 	// synchronously so approval/pause records can always be cancelled from the
 	// control-plane-only API process.
 	if r.Status == "waiting" {
-		return e.forceTerminate(runID, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"), nil)
+		return e.forceTerminate(r, "cancelled", lang.Text("流水线已取消", "Pipeline cancelled"), nil)
 	}
 	if e.Interrupt(runID) {
 		return nil

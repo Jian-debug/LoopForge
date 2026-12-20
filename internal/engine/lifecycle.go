@@ -1,11 +1,15 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
 
 type graphFinishReason uint8
@@ -114,11 +118,14 @@ func canSettleUnowned(r domain.Run, status string) bool {
 	return ok && got == status
 }
 
-func (e *Engine) stopRunScheduler(runID string) {
+func (e *Engine) schedulerCancel(runID string) context.CancelFunc {
 	e.mu.Lock()
-	cancel := e.running[runID]
-	e.mu.Unlock()
-	if cancel != nil {
+	defer e.mu.Unlock()
+	return e.running[runID]
+}
+
+func (e *Engine) stopRunScheduler(runID string) {
+	if cancel := e.schedulerCancel(runID); cancel != nil {
 		cancel()
 	}
 }
@@ -132,15 +139,22 @@ func (e *Engine) isRunSchedulerActive(runID string) bool {
 
 // forceTerminate settles a run whose aggregate status disagrees with in-flight
 // workers, for example after a partial failure or split-brain recovery.
-func (e *Engine) forceTerminate(runID, status, msg string, audit *domain.RunCancellation) error {
-	// A terminal repair must still have an active node at the revision we settle.
-	// Only the winner may stop the worker, publish the audit and clean up.
+func (e *Engine) forceTerminate(snapshot domain.Run, status, msg string, audit *domain.RunCancellation) error {
+	runID := snapshot.ID
 	repair := audit != nil
+	var stop context.CancelFunc
 	if !repair {
 		e.stopRunScheduler(runID)
 	}
 	updated, err := e.updateRunAfterCheck(runID, repair, func(r domain.Run) (bool, bool, error) {
-		return repair && (!domain.TerminalRunStatus(r.Status) || !r.HasActiveNode()), false, nil
+		if repair {
+			if r.Revision != snapshot.Revision || !domain.TerminalRunStatus(r.Status) || !r.HasActiveNode() {
+				return true, false, repo.ErrRunDecisionStale
+			}
+			// A retry can register a different scheduler under the same ID after commit.
+			stop = e.schedulerCancel(runID)
+		}
+		return false, false, nil
 	}, func(r *domain.Run) {
 		now := time.Now().UTC()
 		if repair && !r.CancelRequested {
@@ -170,11 +184,17 @@ func (e *Engine) forceTerminate(runID, status, msg string, audit *domain.RunCanc
 			e.event(r, "", "run."+status, msg)
 		}
 	})
+	if repair && (errors.Is(err, repo.ErrRunDecisionStale) || errors.Is(err, repo.ErrRunLeaseLost) || (!updated && err == nil)) {
+		if latest, ok := e.repo.RunState(runID); ok && latest.Status == "cancelled" && !latest.HasActiveNode() {
+			return nil
+		}
+		return apperr.New(apperr.Conflict, "运行状态已变化，取消未生效，请刷新后重试")
+	}
 	if err != nil || !updated {
 		return err
 	}
-	if repair {
-		e.stopRunScheduler(runID)
+	if stop != nil {
+		stop()
 	}
 	if status == "succeeded" || status == "cancelled" {
 		if status == "succeeded" && e.preview != nil {
