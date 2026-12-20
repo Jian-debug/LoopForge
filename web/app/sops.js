@@ -115,37 +115,58 @@ function sopResourceRequirements(w){
   else if(driver==='docker')rows.push({key:'run-docker',label:'Docker',ok:state.data?.capabilities?.docker!==false,hint:state.data?.capabilities?.docker===false?'平台连不上 Docker，这个 LOOP 现在跑不了。重新运行 scripts/install.sh 会自动安装并挂载 Docker。':'在隔离的 Docker 沙箱里运行，首次运行会构建镜像，需要几分钟。'});
   return rows;
 }
-function sopRunRequirements(w){
-  const nodes=w?.nodes||[],user=userById(state.currentUser?.id)||{};
-  const resources=sopResourceRequirements(w);
-  if(catalogGeneric(w)||(w?.tags||[]).some(tag=>tag.startsWith('generic-source:')))return resources;
-  const rows=[];
-  const executorIds=nodes.filter(n=>n.type==='agent'&&!isPreviewBuildNode(n.id)).map(node=>{
-    const role=(state.data?.agents||[]).find(a=>a.id===node.agentId);
-    return role?.executorId||node.executorId;
-  });
-  if(w?.preview?.enabled)executorIds.push(workflowPreviewExecutor(w));
-  const providers=new Set();
-  for(const id of executorIds){
-    const kind=(state.data?.executors||[]).find(e=>e.id===id)?.kind||id;
-    if(['codebuddy','codex','claude','claude-code','opencode','cursor','agy','kimi','pi','dsh','zcode'].includes(kind))providers.add(kind==='claude'?'claude-code':kind);
+function sopCredentialChips(check){
+  const steps=[...(check.steps||[]),...(check.childSteps||[])];
+  const badges=new Set();
+  for(const ex of [...(check.executors||[]),...steps.map(step=>step.executor)]){
+    if(!ex?.kind)continue;
+    const missing=ex.configured===false;
+    const auth=missing?lfT('未配置','Missing'):executionCredentialLabel(ex);
+    const label=`${ex.name||ex.kind} · ${auth||lfT('待核验','To verify')}`;
+    const hint=check.machine?lfT(`本次核验 ${check.machine} · ${label}`,`Checked on ${check.machine} · ${label}`):label;
+    badges.add(sopBadge(label,missing?'warn':auth?'success':'neutral',missing?'alert':auth?'check':'circle',hint));
   }
-  const agentLabels={opencode:'OpenCode',cursor:'Cursor CLI',agy:'Antigravity',kimi:'Kimi Code',pi:'Pi',dsh:'DeepSeek Harness',zcode:'ZCode'};
-  for(const kind of providers){
-    const known={codebuddy:['CodeBuddy','codeBuddyApiKey','codeBuddyApiKeyConfigured'],codex:['Codex','codexApiKey','codexApiKeyConfigured'],'claude-code':['Claude Code','claudeCodeApiKey','claudeCodeApiKeyConfigured']}[kind];
-    const [label,field,flag]=known||[agentLabels[kind]||kind,'agentCli.'+kind,'agentCliConfigured'];
-    if(!known){
-      rows.push({key:'run-key-'+kind,field,fix:'settings',fixLabel:'配置个人凭证',label:label+' API Key',ok:!!user.agentCliCredentials?.[kind]?.apiKeyConfigured,hint:lfT('Agent 节点使用 '+label+'，请在个人配置里配置对应 API Key。','Agent nodes use '+label+'. Configure its API key in Settings.')});
-      continue;
-    }
-    rows.push({key:'run-key-'+kind,field,fix:'settings',fixLabel:'配置个人凭证',label:label+' API Key',ok:!!user[flag]||!!window.AgentFlowAssistantModels?.catalog().engines?.find(engine=>engine.id===kind&&engine.configured),hint:lfT('Agent 节点使用 '+label+'，请在个人配置里配置对应 API Key。','Agent nodes use '+label+'. Configure its API key in Settings.')});
-  }
-  return [...rows,...resources];
+  return [...badges].join('');
 }
 function sopRunRequirementChips(w){
-  const rows=sopRunRequirements(w);
-  if(!rows.length)return '';
-  return `<div class="sop-requirements" aria-label="运行条件">${rows.map(r=>sopBadge((r.ok?'':'需要 ')+r.label,r.ok?'success':'warn',r.ok?'check':'alert',r.hint)).join('')}</div>`;
+  const resources=sopResourceRequirements(w).map(r=>sopBadge((r.ok?'':'需要 ')+r.label,r.ok?'success':'warn',r.ok?'check':'alert',r.hint)).join('');
+  const needsAuth=w.status!=='archived'&&(w.preview?.enabled||w.nodes?.some(n=>n.type==='agent'||n.type==='sop'));
+  if(!needsAuth&&!resources)return '';
+  const auth=needsAuth?`<span data-sop-auth="${escapeHTML(w.id)}">${sopBadge(lfT('认证方式待核验','Authentication to verify'),'neutral','circle')}</span>`:'';
+  return `<div class="sop-requirements" aria-label="运行条件">${auth}${resources}</div>`;
+}
+// The catalog also renders in the background. Only check cards that come into view.
+let sopAuthObserver;
+function observeSOPCredentials(catalog){
+  sopAuthObserver?.disconnect();
+  const targets=catalog.querySelectorAll('[data-sop-auth]');
+  if(!targets.length)return;
+  const projectId=state.projectFilter||currentProject()?.id;
+  if(!projectId||!issueProjectWritable(projectId))return;
+  const userId=state.currentUser?.id;
+  async function load(target){
+    const current=()=>target.isConnected&&userId===state.currentUser?.id&&projectId===(state.projectFilter||currentProject()?.id);
+    if(!current())return;
+    const check=await loadWorkflowPreflight({id:target.dataset.sopAuth},{projectId}).catch(()=>null);
+    if(!check||!current())return;
+    const chips=sopCredentialChips(check);
+    if(!chips)return;
+    const host=target.parentElement;
+    target.outerHTML=chips;
+    window.AgentFlowHarnessIcons?.hydrate?.(host);
+  }
+  if(typeof IntersectionObserver!=='function'){
+    if($('#sopsView').classList.contains('active'))targets.forEach(load);
+    return;
+  }
+  sopAuthObserver=new IntersectionObserver((entries,observer)=>{
+    for(const {target,isIntersecting} of entries){
+      if(!isIntersecting)continue;
+      observer.unobserve(target);
+      void load(target);
+    }
+  });
+  targets.forEach(target=>sopAuthObserver.observe(target));
 }
 // --- 流程模板卡片 -------------------------------------------------------------
 // Each card exposes one primary action; the rest live in the ⋯ popover.
@@ -249,6 +270,7 @@ function executionCredentialLabel(ex){
   switch(ex?.credentialSource){
     case 'personal':return ex.kind==='claude-code'?lfT('个人凭据','Personal credential'):lfT('个人凭据 · API Key','Personal API key');
     case 'platform_shared':return lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key');
+    case 'local':
     case 'runner_login':return lfT('Runner 本机登录','Runner account sign-in');
     default:return '';
   }
@@ -313,13 +335,18 @@ function workflowReadinessDetails(workflow,check){
     ${warnings.length?`<ul>${warnings.map(warning=>`<li>${escapeHTML(warning)}</li>`).join('')}</ul>`:''}
     ${workflowExecutionPreview(check)}`;
 }
+function loadWorkflowPreflight(workflow,options){
+  const projectId=options.projectId??(options.draft&&workflow.projectId?workflow.projectId:state.projectFilter??'');
+  const project=(state.data?.projects||[]).find(p=>p.id===projectId);
+  const repositoryId=options.repositoryId??project?.defaultRepositoryId??'';
+  const payload={workflowId:workflow.id,projectId,repositoryId};
+  if(options.draft)payload.draft=workflow;
+  return api('/api/runs/preflight',{method:'POST',silent:true,body:JSON.stringify(payload)});
+}
 async function renderWorkflowStartPreflight(host,workflow,options={}){
   if(!host)return;
   const request=Symbol('workflow preflight');
   host.workflowPreflightRequest=request;
-  const projectId=options.projectId??(options.draft&&workflow.projectId?workflow.projectId:state.projectFilter??'');
-  const project=(state.data?.projects||[]).find(p=>p.id===projectId);
-  const repositoryId=options.repositoryId??project?.defaultRepositoryId??'';
   const steps=options.hideSteps?'':`<details class="sop-readiness-graph" ${options.showSteps?'open':''}><summary>${lfT('流程步骤','Workflow steps')}</summary><div data-preflight-steps>${workflowStepsHTML(workflow)}</div></details>`;
   host.innerHTML=`<h2>${escapeHTML(options.heading||lfT('本次运行条件','Run requirements'))}</h2><div data-preflight-result></div>${steps}`;
   const result=host.querySelector('[data-preflight-result]');
@@ -343,14 +370,7 @@ async function renderWorkflowStartPreflight(host,workflow,options={}){
   }
   status.textContent=lfT('正在检查当前配置…','Checking current configuration…');
   try{
-    let check;
-    if(options.loadCheck){
-      check=await options.loadCheck();
-    }else{
-      const payload={workflowId:workflow.id,projectId,repositoryId};
-      if(options.draft)payload.draft=workflow;
-      check=await api('/api/runs/preflight',{method:'POST',silent:true,body:JSON.stringify(payload)});
-    }
+    const check=await (options.loadCheck?options.loadCheck():loadWorkflowPreflight(workflow,options));
     if(!current())return;
     const selected=options.draft?workflow:(state.data?.workflows||[]).find(w=>w.id===check.workflowId)||workflow;
     const stepList=host.querySelector('[data-preflight-steps]');
@@ -814,6 +834,7 @@ function renderSOPCatalog(){
   bindSOPCatalogEvents(sopCatalog);
   const before=sopCatalogMotion.snapshot(sopCatalog),focus=sopCatalogFocus(sopCatalog);
   sopCatalog.innerHTML=workflows.map(w=>sopCatalogCard(w,metrics,live)).join('')||`<div class="empty-properties sop-empty">${huiIcon('workflow-empty')}<b>${emptyText}</b></div>`;
+  observeSOPCredentials(sopCatalog);
   window.AgentFlowHarnessIcons?.hydrate?.(sopCatalog);
   sopCatalogMotion.play(sopCatalog,before,[state.projectFilter,state.sopScope,filter,sort].join('|'));
   restoreSOPCatalogFocus(sopCatalog,focus);
