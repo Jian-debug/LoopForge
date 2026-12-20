@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,72 @@ import (
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 )
+
+func TestRunCancellationAudit(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	h := New(s, engine.New(s, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
+	user := domain.User{ID: 73, LoginName: "operator"}
+	if err := s.PutUser(user); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, status, node, source, phase, reason string }{
+		{"just-admitted", "running", "pending", "mcp", "before_start", "基线过期"},
+		{"executing", "running", "running", "api", "during_execution", "停止 取消 测试"},
+		{"approval", "waiting", "waiting_approval", "web", "waiting", ""},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			now := time.Now().UTC()
+			run := domain.Run{ID: tc.id, WorkflowID: "wf", Status: tc.status, CreatedAt: now,
+				ExecutionContext: domain.TelemetryContext{Language: "en", ResponsibleUserID: 52},
+				Nodes:            map[string]*domain.NodeRun{"probe": {NodeID: "probe", Status: tc.node}},
+				Events:           []domain.RunEvent{{ID: "start", Type: "run.started", RunID: tc.id, Timestamp: now}}}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/runs/" + tc.id
+			body := fmt.Sprintf(`{"reason":%q,"actor":"forged","source":"system"}`, tc.reason)
+			target := path + "/cancel"
+			if tc.source == "mcp" {
+				target = "/mcp"
+				body = fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"runs_cancel","arguments":{"path":{"id":%q},"body":{"reason":%q}}}}`, tc.id, tc.reason)
+			}
+			var handler http.Handler = h
+			if tc.source == "web" {
+				body = ""
+				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					r.Header.Set("Origin", "http://"+r.Host)
+					h.ServeHTTP(w, r)
+				})
+			}
+			if tc.source == "api" {
+				invalid := doJSONAsUser(t, h, user, http.MethodPost, target, fmt.Sprintf(`{"reason":%q}`, strings.Repeat("字", 501)))
+				if invalid.Code != http.StatusBadRequest {
+					t.Fatal(invalid.Code)
+				}
+			}
+			rec := doJSONAsUser(t, handler, user, http.MethodPost, target, body)
+			if rec.Code != http.StatusOK {
+				t.Fatal(rec.Body.String())
+			}
+			detail := requestEmptyJSON[domain.Run](t, h, http.MethodGet, path, http.StatusOK)
+			full, _ := s.RunState(tc.id)
+			stream, _ := s.RunStreamView(tc.id)
+			for _, v := range []domain.Run{detail, publicLiveRun(full), publicLiveRun(stream)} {
+				if v.Status != "cancelled" || len(v.Events) != 1 || v.Events[0].Type != domain.RunEventCancelRequested || v.Events[0].Timestamp.Before(now.Truncate(time.Millisecond)) {
+					t.Fatalf("status=%s events=%+v", v.Status, v.Events)
+				}
+				a := v.Events[0].Cancellation
+				if a == nil || a.ActorID != user.ID || a.Actor != "operator" || a.Source != tc.source || a.Stage != tc.phase || a.Reason != tc.reason {
+					t.Fatalf("unexpected audit: %+v", a)
+				}
+			}
+		})
+	}
+}
 
 func TestRunDetailAndPublicLiveIncludeAutoAssignFailure(t *testing.T) {
 	s, err := repo.OpenTest()

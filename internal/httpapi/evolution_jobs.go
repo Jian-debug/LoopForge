@@ -666,7 +666,7 @@ func (h *evolutionHandlers) startReplay(p domain.EvoProposal, plan evolution.Sam
 		replay.SourceMeasurements = evoReplayMeasurements(source, reused)
 		current, exists := h.repo.EvoProposal(p.ID)
 		if !exists || current.Status != domain.EvoProposalValidating {
-			_ = h.engine.Cancel(run.ID)
+			_ = h.engine.CancelWithAudit(run.ID, domain.RunCancellation{Source: "system", Reason: "提案已结束，回放已停止"})
 			blockReplay(&replay, time.Now().UTC(), "提案已结束，回放已停止")
 		}
 	}
@@ -903,7 +903,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 					if node, verdict := h.deliberateAssetVerdict(run, asset); node != "" {
 						// Rework budget spent and the improved node still
 						// rejects: its verdict is final for this replay.
-						_ = h.engine.Cancel(run.ID)
+						_ = h.engine.CancelWithAudit(run.ID, domain.RunCancellation{Source: "system", Reason: "提案回放返工后仍被阻断"})
 						r.Status = "cancelled"
 						r.Score = 0
 						r.FinishedAt = now
@@ -922,14 +922,14 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 				if r.WaitingSince.IsZero() {
 					r.WaitingSince = now
 				} else if now.Sub(r.WaitingSince) > grace {
-					_ = h.engine.Cancel(run.ID)
+					_ = h.engine.CancelWithAudit(run.ID, domain.RunCancellation{Source: "system", Reason: "提案回放等待人工确认超时"})
 					blockReplay(r, now, "回放停在人工节点超过 "+grace.String()+"，已停止")
 				}
 				break
 			}
 			r.WaitingSince = time.Time{}
 			if !r.StartedAt.IsZero() && now.Sub(r.StartedAt) > timeout {
-				_ = h.engine.Cancel(run.ID)
+				_ = h.engine.CancelWithAudit(run.ID, domain.RunCancellation{Source: "system", Reason: "提案回放执行超时"})
 				blockReplay(r, now, "回放超过 "+timeout.String()+"，已停止")
 			}
 		}
@@ -1025,7 +1025,7 @@ func (h *evolutionHandlers) cancelReplays(p domain.EvoProposal) {
 			continue
 		}
 		if r.RunID != "" {
-			_ = h.engine.Cancel(r.RunID)
+			_ = h.engine.CancelWithAudit(r.RunID, domain.RunCancellation{Source: "system", Reason: "提案已打回，回放已停止"})
 		}
 		blockReplay(&r, now, "提案已打回，回放已停止")
 		_ = h.repo.PutEvoReplay(r)

@@ -83,7 +83,7 @@ func TestDeadBoundHostWithRepositoryIsLost(t *testing.T) {
 	if !worker.workspaceLost(run) {
 		t.Fatal("code changes on a dead host are lost")
 	}
-	if msg := worker.workspaceLostMessage(run); !strings.Contains(msg, "重跑") || orphanSettleStatus(msg) != "failed" {
+	if msg := worker.workspaceLostMessage(run); !strings.Contains(msg, "重跑") {
 		t.Fatalf("lost message = %q", msg)
 	}
 	run.Repository = domain.RepositoryContext{}
@@ -188,6 +188,10 @@ func TestResumeFailsRunWhoseWorkspaceWasLost(t *testing.T) {
 	got, _ := s.Run(run.ID)
 	if got.Status != "failed" || got.Nodes["fix"].Status != "failed" || !strings.Contains(got.Nodes["fix"].Error, "重跑") {
 		t.Fatalf("run=%s node=%+v", got.Status, got.Nodes["fix"])
+	}
+	view, ok := s.RunView(run.ID)
+	if !ok || len(view.Events) != 1 || !view.Events[0].RecoveryFailed || view.Events[0].Type != domain.RunEventFailed || view.Events[0].Cancellation != nil {
+		t.Fatalf("missing recovery failure: %+v", view.Events)
 	}
 	if got.WorkspaceHost != "worker-b-host" || got.WorkspaceRoot != worker.sandboxes.Root() {
 		t.Fatalf("bind not moved for the rerun: %s:%s", got.WorkspaceHost, got.WorkspaceRoot)

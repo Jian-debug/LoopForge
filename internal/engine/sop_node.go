@@ -76,7 +76,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 			} else if isLiveStatus(prev.Status) {
 				// The node was re-pointed to another LOOP (RefreshRunSOP); the old
 				// child's work does not belong to this node any more.
-				_ = e.Cancel(prev.ID)
+				_ = e.CancelWithAudit(prev.ID, domain.RunCancellation{Source: "parent", Reason: "父流程节点已切换子流程"})
 			}
 		}
 	}
@@ -254,6 +254,19 @@ func joinArtifactNames(contracts []domain.ArtifactContract) string {
 	return strings.Join(names, ", ")
 }
 
+// Both the parent API request and the child polling loop can observe a
+// cancellation first. Attribute the cascade to the same recorded caller.
+func parentCancellation(parent domain.Run) domain.RunCancellation {
+	audit := domain.RunCancellation{Source: "parent", Reason: "父流程已取消 (" + parent.ID + ")"}
+	for i := len(parent.Events) - 1; i >= 0; i-- {
+		if caller := parent.Events[i].Cancellation; caller != nil {
+			audit.ActorID, audit.Actor = caller.ActorID, caller.Actor
+			break
+		}
+	}
+	return audit
+}
+
 func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, languages ...locale.Language) (domain.Run, error) {
 	var lang locale.Language
 	if len(languages) > 0 {
@@ -267,12 +280,12 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string, lan
 			// Drain, pause or lease loss: the child is resumed on its own and the
 			// parent re-attaches to it. Only an explicit parent cancel stops it.
 			if parent, ok := e.repo.RunState(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
-				_ = e.Cancel(childID)
+				_ = e.CancelWithAudit(childID, parentCancellation(parent))
 			}
 			return domain.Run{}, ctx.Err()
 		case <-ticker.C:
 			if parent, ok := e.repo.RunProgress(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
-				_ = e.Cancel(childID)
+				_ = e.CancelWithAudit(childID, parentCancellation(parent))
 				return domain.Run{}, errors.New(lang.Text("父流程已取消", "Parent LOOP was canceled."))
 			}
 			// Poll without artifact bodies; the handoff reads them once.

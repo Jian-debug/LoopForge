@@ -5,13 +5,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"gorm.io/gorm"
 )
 
 func leaseEngine(t *testing.T, s *repo.Store, id string) *Engine {
@@ -601,16 +604,138 @@ func TestResumeSettlesCancelForRetiredWorkspaceBind(t *testing.T) {
 	defer s.Close()
 	e := leaseEngine(t, s, "worker")
 	r := retiredBindRun(t, s, e, "run-retired-cancel")
-	if _, err := s.RequestRunCancel(r.ID); err != nil {
+	if _, err := s.RequestRunCancelWithAudit(r.ID, domain.RunCancellation{Actor: "original", Source: "mcp", Reason: "stop"}); err != nil {
 		t.Fatal(err)
 	}
 	e.ResumeInterruptedRuns()
 	got, _ := s.RunState(r.ID)
+	view, _ := s.RunView(r.ID)
+	if len(view.Events) != 1 || view.Events[0].Cancellation == nil || view.Events[0].Cancellation.Actor != "original" || view.Events[0].Cancellation.Stage != "during_execution" {
+		t.Fatalf("recovery lost the caller: %+v", view.Events)
+	}
 	if got.Status != "cancelled" {
 		t.Fatalf("retired-bind cancel left run %q, want cancelled", got.Status)
 	}
 	if got.Nodes["node"].Status != "cancelled" {
 		t.Fatalf("node status = %q, want cancelled", got.Nodes["node"].Status)
+	}
+}
+
+func TestCancelAuditTerminalRepairStopsOnlyOriginalScheduler(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := leaseEngine(t, s, "owner")
+	run := leaseRun(t, s, "repair-retry", "failed", "running")
+	old, stopOld := context.WithCancel(context.Background())
+	defer stopOld()
+	next, stopNext := context.WithCancel(context.Background())
+	defer stopNext()
+	if !e.claimRunning(run.ID, stopOld) {
+		t.Fatal("claim old scheduler")
+	}
+	// The first read of the committed cancellation publishes the new snapshot.
+	// Replace the scheduler before forceTerminate returns to its caller.
+	var swapped atomic.Bool
+	if err := s.DB.Callback().Query().After("gorm:query").Register("test:replace_scheduler", func(db *gorm.DB) {
+		v := db.Statement.ReflectValue
+		if swapped.Load() || db.Statement.Table != "runs" || v.Kind() != reflect.Struct || v.FieldByName("Status").String() != "cancelled" {
+			return
+		}
+		e.clearRunning(run.ID)
+		swapped.Store(e.claimRunning(run.ID, stopNext))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CancelWithAudit(run.ID, domain.RunCancellation{Actor: "first", Source: "api"}); err != nil {
+		t.Fatal(err)
+	}
+	if !swapped.Load() || old.Err() == nil || next.Err() != nil {
+		t.Fatalf("swapped=%v old=%v next=%v", swapped.Load(), old.Err(), next.Err())
+	}
+}
+
+func TestCancelAuditTerminalRepairConflict(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := leaseEngine(t, s, "owner")
+	run := leaseRun(t, s, "stale-repair", "failed", "running")
+	run, _ = s.RunState(run.ID)
+	changed, _ := s.RunState(run.ID)
+	changed.Nodes["node"].Status = "failed"
+	if err := s.PutRun(changed); err != nil {
+		t.Fatal(err)
+	}
+	err = e.forceTerminate(run, "cancelled", "cancel", &domain.RunCancellation{Actor: "late"})
+	if ae, ok := apperr.As(err); !ok || ae.Kind != apperr.Conflict {
+		t.Fatalf("unapplied cancellation: expected conflict, got %v", err)
+	}
+	got, _ := s.RunState(run.ID)
+	if got.Status != "failed" || len(got.Events) != 0 {
+		t.Fatal("stale cancellation modified settled run")
+	}
+}
+
+func TestCancelAuditConcurrentTerminalRepair(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := leaseRun(t, s, "terminal-race", "failed", "running")
+	run, _ = s.RunState(run.ID)
+	a, b := leaseEngine(t, s, "a"), leaseEngine(t, s, "b")
+	start, done := make(chan struct{}), make(chan error, 2)
+	repair := func(e *Engine, actor string) {
+		<-start
+		done <- e.forceTerminate(run, "cancelled", "cancel", &domain.RunCancellation{Actor: actor, Source: "api", Stage: "during_execution"})
+	}
+	go repair(a, "a")
+	go repair(b, "b")
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	// A late requester also passed its initial check before the winner committed.
+	if err := a.forceTerminate(run, "cancelled", "cancel", &domain.RunCancellation{Actor: "late", Source: "api", Stage: "during_execution"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RunState(run.ID)
+	if got.Status != "cancelled" || got.HasActiveNode() || len(got.Events) != 2 || got.Events[0].Cancellation == nil || got.Events[0].Cancellation.Actor == "late" || got.Events[1].Type != "run.cancelled" {
+		t.Fatalf("terminal repair: %s %+v", got.Status, got.Events)
+	}
+}
+
+func TestCancelAuditCascadesToChild(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := leaseEngine(t, s, "parent-cancel")
+	parent := leaseRun(t, s, "parent", "waiting", "waiting_approval")
+	child := leaseRun(t, s, "child", "running", "pending")
+	parent.Nodes["node"].ChildRunID = child.ID
+	if err := s.PutRun(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CancelWithAudit(parent.ID, domain.RunCancellation{ActorID: 42, Actor: "reviewer", Source: "web", Reason: "old commit"}); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := s.RunView(child.ID)
+	if view.Status != "cancelled" || len(view.Events) != 1 {
+		t.Fatalf("child: %s %+v", view.Status, view.Events)
+	}
+	a := view.Events[0].Cancellation
+	if a == nil || a.ActorID != 42 || a.Actor != "reviewer" || a.Source != "parent" || a.Stage != "before_start" || a.Reason != "父流程已取消 (parent)" {
+		t.Fatalf("child audit: %+v", a)
 	}
 }
 

@@ -309,16 +309,29 @@ type TelemetryEvent struct {
 const (
 	RunEventSandboxSelected    = "sandbox.selected"
 	RunEventFailed             = "run.failed"
+	RunEventCancelRequested    = "run.cancel_requested"
 	RunEventUndeliveredChanges = "workspace.undelivered_changes"
 )
 
+// RunCancellation snapshots the authenticated caller when the control request
+// is accepted. The event timestamp is independent of when the worker exits.
+type RunCancellation struct {
+	ActorID int64  `json:"actorId,omitempty"`
+	Actor   string `json:"actor,omitempty"`
+	Source  string `json:"source"`
+	Stage   string `json:"stage"`
+	Reason  string `json:"reason,omitempty"`
+}
+
 type RunEvent struct {
-	ID        string    `json:"id"`
-	RunID     string    `json:"runId"`
-	NodeID    string    `json:"nodeId,omitempty"`
-	Type      string    `json:"type"`
-	Message   string    `json:"message"`
-	Timestamp time.Time `json:"timestamp"`
+	ID             string           `json:"id"`
+	Cancellation   *RunCancellation `json:"cancellation,omitempty"`
+	RecoveryFailed bool             `json:"recoveryFailed,omitempty"`
+	RunID          string           `json:"runId"`
+	NodeID         string           `json:"nodeId,omitempty"`
+	Type           string           `json:"type"`
+	Message        string           `json:"message"`
+	Timestamp      time.Time        `json:"timestamp"`
 }
 
 // Artifact is an immutable, attempt-scoped snapshot. Keeping old attempts makes

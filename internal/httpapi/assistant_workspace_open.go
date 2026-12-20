@@ -421,7 +421,7 @@ func (h *agentToolGateway) rollbackConversationWorkspaceBinding(ctx context.Cont
 
 func (h *agentToolGateway) cancelUnpreparedConversationWorkspace(runID string) {
 	if h.engine != nil {
-		if err := h.engine.Cancel(runID); err != nil {
+		if err := h.engine.CancelWithAudit(runID, domain.RunCancellation{Source: "system", Reason: "会话工作区未就绪"}); err != nil {
 			log.Printf("cancel unprepared conversation workspace %s: %v", runID, err)
 		}
 		if err := h.engine.ReleaseConversationWorkspace(runID); err != nil {
