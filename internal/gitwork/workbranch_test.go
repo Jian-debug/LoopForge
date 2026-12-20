@@ -2,6 +2,7 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,57 @@ import (
 	"testing"
 	"time"
 )
+
+func TestWorkBranchHandshakeRetry(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		message   string
+		wantCalls int
+	}{
+		{"recovered", "schannel: failed to receive handshake, SSL/TLS connection failed", 2},
+		{"persistent", "schannel: failed to receive handshake, SSL/TLS connection failed", 3},
+		{"cancelled", "schannel: failed to receive handshake, SSL/TLS connection failed", 1},
+		{"certificate", "schannel: SEC_E_UNTRUSTED_ROOT", 1},
+		{"forbidden", "The requested URL returned error: 403", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx = WithWorkspaceExecutor(ctx, func(_ context.Context, _ string, cmd WorkspaceCommand) (string, error) {
+				calls++
+				if !slices.Equal(cmd.Args, []string{"ls-remote", "--heads", "origin", "refs/heads/topic"}) {
+					t.Fatalf("unexpected command: %q", cmd.Args)
+				}
+				if tt.name == "cancelled" {
+					cancel()
+				}
+				if tt.name == "recovered" && calls == 2 {
+					return "abc\trefs/heads/topic", nil
+				}
+				return "", errors.New(tt.message)
+			})
+			err := RequireNewRemoteWorkBranch(ctx, t.TempDir(), "topic")
+			if calls != tt.wantCalls || err == nil {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+			switch tt.name {
+			case "recovered":
+				if !errors.Is(err, ErrWorkBranchExists) {
+					t.Fatal(err)
+				}
+			case "cancelled":
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+			default:
+				if !strings.Contains(err.Error(), tt.message) {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
 
 func TestStageChangesEmptyAndExcludedCheckouts(t *testing.T) {
 	for _, tracked := range []bool{false, true} {
