@@ -69,15 +69,17 @@ func codeupTestsPassed(data []byte) bool {
 			if test.Failure != nil || test.Error != nil || strings.TrimSpace(test.Name) == "" {
 				return false
 			}
-			if test.Skipped == nil && (s.Tests == nil || *s.Tests > s.Skipped) {
-				switch test.Status {
-				case "", "passed", "run", "success":
+			// A skipped suite or a conflicting <skipped/> must never hide a
+			// failed or unknown case status.
+			switch test.Status {
+			case "", "passed", "run", "success":
+				if test.Skipped == nil && (s.Tests == nil || *s.Tests > s.Skipped) {
 					passed++
-				case "skipped", "notrun", "disabled":
-					continue
-				default:
-					return false
 				}
+			case "skipped", "notrun", "disabled":
+				continue
+			default:
+				return false
 			}
 		}
 	}

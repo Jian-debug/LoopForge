@@ -29,6 +29,7 @@ assert.match(ctx.codeupReviewPane(nodes[2]),/data-p="codeupQuickCheck"/);
 assert.match(ctx.codeupReviewPane(nodes[3]),/data-p="codeupMergeTarget"/);
 assert.match(ctx.codeupReviewPane(nodes[3]),/data-p="codeupTrustProtection"/);
 assert.ok(!nodes[3].codeupTrustProtection);
+assert.match(ctx.codeupReviewPane(nodes[3]),/可能合入未审查的提交.*留空目标分支，仅启用审查/);
 const run={id:'run-1',workflowSnapshot:state.workflow,nodes:{verify:{status:'succeeded'},quick:{status:'failed',error:'<unsafe>'}}};
 assert.match(ctx.codeupReviewProgress(run),/仅审查/);
 nodes[3].codeupMergeTarget='accept/test';

@@ -6,6 +6,19 @@ import (
 	"agentflow/internal/domain"
 )
 
+func TestCodeupConflictingJUnitStatus(t *testing.T) {
+	for _, status := range []string{"failed", "error", "unknown"} {
+		for _, child := range []string{"", "<skipped/>"} {
+			for _, counts := range []string{`tests="1" skipped="1"`, `tests="1"`, `tests="0"`} {
+				report := `<testsuites><testsuite><testcase name="passed"/></testsuite><testsuite ` + counts + `><testcase name="conflict" status="` + status + `">` + child + `</testcase></testsuite></testsuites>`
+				if codeupTestsPassed([]byte(report)) {
+					t.Errorf("accepted conflicting result %s", report)
+				}
+			}
+		}
+	}
+}
+
 func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
 	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run", "untested", "zero-tests", "failed-test", "skipped-test", "missing-report", "mixed", "mixed-failure"} {
 		t.Run(tc, func(t *testing.T) {
