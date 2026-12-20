@@ -24,7 +24,7 @@ test('runner activity shows task metadata, distinguishes unknown usage and links
   const endpoint='/api/runners/shared/activity';
   app.router.get(endpoint,({url})=>{
     if(url.searchParams.get('view')==='current')return {items:[row]};
-    if(url.searchParams.get('page')==='2')return {items:[{...row,id:'last',tokens:0,status:'success',credentialSource:'personal'}]};
+    if(url.searchParams.get('page')==='2')return {items:[{...row,id:'last',provider:'claude-code',tokens:0,status:'success',credentialSource:'personal'}]};
     return {items:[{...row,model:'',requestedModel:'test-model',initiator:'',responsible:'乙',status:'failed',tokens:null,runId:''}],hasMore:true};
   });
   $('[data-runner-activity="shared"][data-activity-view="current"]').click();
@@ -46,7 +46,7 @@ test('runner activity shows task metadata, distinguishes unknown usage and links
   await settle();
   assert.match(body().textContent,/last/);
   assert.equal(body().rows[0].cells[5].textContent,'0');
-  assert.equal(body().rows[0].cells[4].textContent,'API Key');
+  assert.equal(body().rows[0].cells[4].textContent,'个人凭据');
   assert.equal($('.runner-activity [data-next]').disabled,true);
   body().querySelector('a').click();
   assert.equal($('.runner-activity'),null);

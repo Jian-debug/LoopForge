@@ -231,10 +231,10 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	// Persist attribution with the invocation. A role or the user's preferences
 	// can change after dispatch, so history must not resolve them again.
 	source := fixedSelectionSource(node, agent)
-	if _, inherited := run.WorkflowSnapshot.ExecutorDefaults[node.ID]; inherited && followsSOPExecutorDefault(node, agent) {
-		source = "responsible"
-		if authMode == domain.RuntimeAuthLocal && (ex.Kind == "codex" || ex.Kind == "claude-code") {
-			source = "runner_login"
+	if d, inherited := run.WorkflowSnapshot.ExecutorDefaults[node.ID]; inherited && followsSOPExecutorDefault(node, agent) {
+		source = d.SelectionSource
+		if source == "" { // Snapshot created before selection attribution.
+			source = "responsible"
 		}
 	}
 	if ex.Kind == "codebuddy" && sb.credentialSnapshot().CodeBuddy.Sponsored {

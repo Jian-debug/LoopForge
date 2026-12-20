@@ -148,38 +148,41 @@ func (a sopExecutorAccess) credentialSource(kind string) string {
 func (a sopExecutorAccess) defaults() domain.AssistantDefaults {
 	preferred := a.user.AssistantDefaults
 	if ex, ok := repo.BuiltInExecutorForKind(preferred.Executor); ok && a.user.HasExecutorCredential(ex.Kind) && a.configured(ex.Kind) {
-		return a.defaultsFor(ex, preferred.Model, preferred.Effort)
+		return a.defaultsFor(ex, preferred.Model, preferred.Effort, "personal")
 	}
 	executors := repo.BuiltInExecutors()
 	for _, ex := range executors {
 		if a.user.HasExecutorCredential(ex.Kind) && a.configured(ex.Kind) {
-			return a.defaultsFor(ex, "", "")
+			return a.defaultsFor(ex, "", "", "credential_fallback")
 		}
 	}
 	for _, ex := range executors {
 		if a.runnerLogin(ex.Kind) && a.configured(ex.Kind) {
-			return a.defaultsFor(ex, "", "")
+			return a.defaultsFor(ex, "", "", "runner_login")
 		}
 	}
 	if a.configured("codebuddy") {
-		return domain.AssistantDefaults{Executor: "codebuddy"}
+		return domain.AssistantDefaults{Executor: "codebuddy", SelectionSource: "platform_shared"}
 	}
 	return domain.AssistantDefaults{}
 }
 
-func (a sopExecutorAccess) defaultsFor(ex domain.ExecutorDefinition, model, effort string) domain.AssistantDefaults {
+func (a sopExecutorAccess) defaultsFor(ex domain.ExecutorDefinition, model, effort, source string) domain.AssistantDefaults {
 	if (ex.Kind == "codex" || ex.Kind == "claude-code") && a.runnerLogin(ex.Kind) {
 		return a.runnerLoginDefaults(ex)
 	}
 	model = strings.TrimSpace(model)
 	if model == "" && a.user.HasExecutorCredential(ex.Kind) {
 		model = a.firstSavedModel(ex.Kind)
+		if model != "" && source == "personal" {
+			source = "personal_catalog"
+		}
 	}
-	return domain.AssistantDefaults{Executor: ex.ID, Model: model, Effort: effort}
+	return domain.AssistantDefaults{Executor: ex.ID, Model: model, Effort: effort, SelectionSource: source}
 }
 
 func (a sopExecutorAccess) runnerLoginDefaults(ex domain.ExecutorDefinition) domain.AssistantDefaults {
-	defaults := domain.AssistantDefaults{Executor: ex.ID}
+	defaults := domain.AssistantDefaults{Executor: ex.ID, SelectionSource: "runner_login"}
 	for _, model := range a.runner.LoginModels[ex.Kind] {
 		if model.ID == "" || model.ID == "default" || model.ID == ex.Kind+":default" || strings.HasPrefix(model.ID, "-") {
 			continue

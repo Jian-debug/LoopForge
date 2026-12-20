@@ -247,7 +247,7 @@ function executionSourceLabel(source){
 }
 function executionCredentialLabel(ex){
   switch(ex?.credentialSource){
-    case 'personal':return lfT('个人凭据 · API Key','Personal API key');
+    case 'personal':return ex.kind==='claude-code'?lfT('个人凭据','Personal credential'):lfT('个人凭据 · API Key','Personal API key');
     case 'platform_shared':return lfT('平台共享 CodeBuddy Key','Platform CodeBuddy key');
     case 'runner_login':return lfT('Runner 本机登录','Runner account sign-in');
     default:return '';

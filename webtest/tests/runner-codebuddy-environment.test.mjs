@@ -72,7 +72,8 @@ test('Claude Code, Codex and Antigravity offer account login and API Key rows ex
   assert.deepEqual(choices.map(select => select.dataset.runnerAuth), ['runner-cb|codex', 'runner-cb|claude-code', 'runner-cb|agy']);
   assert.equal(app.document.querySelector('.runner-runtime-icon.agy img')?.getAttribute('src'), '/images/credentials/antigravity.svg');
   for (const select of choices) {
-    assert.deepEqual([...select.options].map(option => option.textContent), ['账号登录', 'API Key']);
+    const personal = select.dataset.runnerAuth.endsWith('|claude-code') ? '个人凭据' : 'API Key';
+    assert.deepEqual([...select.options].map(option => option.textContent), ['账号登录', personal]);
   }
   const help = [...app.document.querySelectorAll('[data-runner-key-help]')];
   assert.deepEqual(help.map(button => button.dataset.runnerKeyHelp), ['codebuddy', 'cursor', 'zcode']);

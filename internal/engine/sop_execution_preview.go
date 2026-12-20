@@ -39,19 +39,7 @@ func (a sopExecutorAccess) defaultPreview(d domain.AssistantDefaults) SOPExecuto
 		return SOPExecutorRequirement{SelectionSource: "responsible"}
 	}
 	choice := SOPExecutorRequirement{Kind: ex.Kind, Name: ex.Name, Configured: a.configured(ex.Kind), Model: d.Model, Effort: d.Effort}
-	switch {
-	case a.runnerLogin(ex.Kind) && (ex.Kind == "codex" || ex.Kind == "claude-code"):
-		choice.SelectionSource = "runner_login"
-	case a.user.AssistantDefaults.Executor == ex.Kind && a.user.HasExecutorCredential(ex.Kind):
-		choice.SelectionSource = "personal"
-		if strings.TrimSpace(a.user.AssistantDefaults.Model) == "" && d.Model != "" {
-			choice.SelectionSource = "personal_catalog"
-		}
-	case a.user.HasExecutorCredential(ex.Kind):
-		choice.SelectionSource = "credential_fallback"
-	default:
-		choice.SelectionSource = "runner_login"
-	}
+	choice.SelectionSource = d.SelectionSource
 	a.describeCredential(&choice)
 	return choice
 }

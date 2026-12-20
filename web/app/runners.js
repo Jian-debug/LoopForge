@@ -227,17 +227,21 @@ function runnerRuntimeSupportsLogin(runtime){
 function runnerRuntimeAuthMode(runtime){
   return runnerRuntimeSupportsLogin(runtime)&&runtime.authMode!=='personal'?'local':'personal';
 }
+function runnerPersonalAuthLabel(provider){
+  return provider==='claude-code'?executionCredentialLabel({kind:provider,credentialSource:'personal'}):runnerAuthLabel.personal;
+}
 function runnerAuthHTML(runtime,key,busy,shared){
   const supportsLogin=runnerRuntimeSupportsLogin(runtime);
   const mode=shared?'personal':runnerAuthChanges.get(key)||runnerRuntimeAuthMode(runtime);
   const missing=mode==='personal'&&!runnerPersonalCredentialConfigured(runtime.provider);
-  const title=missing?` title="${lfT('请在个人配置中填写 API Key','Enter an API Key in Personal settings')}"`:'';
+  const personal=runnerPersonalAuthLabel(runtime.provider);
+  const title=missing?` title="${lfT('请在个人配置中填写凭据','Enter credentials in Personal settings')}"`:'';
   if(!shared&&supportsLogin)return `<select class="runner-auth-select${mode==='personal'?' is-personal':''}" data-runner-auth="${escapeHTML(key)}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('认证方式','authentication')}"${title} ${busy?'disabled':''}>
     <option value="local" ${mode==='local'?'selected':''}>${runnerAuthLabel.local}</option>
-    <option value="personal" ${mode==='personal'?'selected':''}>${runnerAuthLabel.personal}</option>
+    <option value="personal" ${mode==='personal'?'selected':''}>${personal}</option>
   </select>`;
   const keyHelp=supportsLogin?'':`<button class="runner-auth-tip" type="button" data-runner-key-help="${runtime.provider}" aria-label="${runnerCLILabels[runtime.provider]} ${lfT('API Key 说明','API Key help')}" aria-haspopup="dialog" title="${escapeHTML(runnerKeyDescription(runtime.provider))}"><span aria-hidden="true">?</span></button>`;
-  return `<span class="runner-auth-fixed"${title}><span>${runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
+  return `<span class="runner-auth-fixed"${title}><span>${mode==='personal'?personal:runnerAuthLabel[mode]}</span>${keyHelp}</span>`;
 }
 function runnerRuntimeHTML(runner,runtime,shared){
   const provider=runtime.provider,label=runnerCLILabels[provider];
@@ -430,7 +434,8 @@ function runnerActivityRow(item){
   const missing=terminal?'—':lfT('未上报','Not reported');
   const model=item.model||(item.requestedModel?lfT(`${item.requestedModel}（配置）`,`${item.requestedModel} (configured)`):missing);
   const changed=item.model&&item.requestedModel&&item.model!==item.requestedModel;
-  const auth=item.selectionSource==='platform_shared'?executionCredentialLabel({credentialSource:'platform_shared'}):runnerAuthLabel[item.credentialSource];
+  const auth=item.selectionSource==='platform_shared'?executionCredentialLabel({credentialSource:'platform_shared'}):
+    item.credentialSource==='personal'?runnerPersonalAuthLabel(item.provider):runnerAuthLabel[item.credentialSource];
   const effort=item.effort||(item.selectionSource?lfT('模型默认','Model default'):lfT('未记录','Not recorded'));
   return `<tr data-i18n-data>
     <td><b>${escapeHTML(title)}</b><small>${escapeHTML(formatTimestamp(item.createdAt))}</small><small>${escapeHTML(item.id)}</small></td>

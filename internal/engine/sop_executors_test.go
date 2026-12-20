@@ -71,6 +71,7 @@ func TestGenericSOPCopyUsesPersonalDefaultForUnpinnedRoles(t *testing.T) {
 		t.Fatal("run not found")
 	}
 	workflow = stored.WorkflowSnapshot
+	defaults.SelectionSource = "personal"
 	if len(workflow.ExecutorDefaults) != 1 || workflow.ExecutorDefaults["review"] != defaults {
 		t.Fatalf("only the inherited template role should use personal defaults: %+v", workflow.ExecutorDefaults)
 	}
@@ -349,6 +350,10 @@ func TestSOPDefaultSnapshotFollowsRunnerAuthMode(t *testing.T) {
 					t.Fatalf("%s: %v", label, err)
 				}
 				want := domain.AssistantDefaults{Executor: ex.ID, Model: model, Effort: effort}
+				want.SelectionSource = "runner_login"
+				if model == personal.Model || model == member.Model {
+					want.SelectionSource = "personal"
+				}
 				defaults := run.WorkflowSnapshot.ExecutorDefaults
 				if run.ExecutionContext.ExecutionRunnerID != runner.ID || len(defaults) != 1 || defaults["inherited"] != want {
 					t.Errorf("%s: runner %q, defaults %+v, want runner %q and %+v", label, run.ExecutionContext.ExecutionRunnerID, defaults, runner.ID, want)
@@ -439,6 +444,7 @@ func TestSOPExecutorDefaultForBaselinePreviewAndProjectRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defaults, _, err := e.planSOPExecutors(projectFlow, domain.TelemetryContext{ResponsibleUserID: 1}, false)
+	preference.SelectionSource = "personal"
 	if err != nil || len(defaults) != 2 ||
 		defaults["review"] != preference || defaults[domain.PreviewBuildNodeID] != preference {
 		t.Fatalf("project role and preview defaults = %+v, %v", defaults, err)

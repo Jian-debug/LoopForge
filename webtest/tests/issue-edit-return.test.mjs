@@ -25,6 +25,7 @@ test('choosing a LOOP for a direct requirement saves LOOP delivery before start 
     preflight = call.body;
     return { workflowId: flow.id, target:'automatic', steps: [
       {type:'agent',name:'Review',executor:{kind:'dsh',name:'DSH',configured:true,model:'flash',effort:'high',selectionSource:'personal',credentialSource:'personal'}},
+      {type:'agent',name:'Bearer',executor:{kind:'claude-code',configured:true,selectionSource:'role',credentialSource:'personal'}},
       {type:'agent',name:'Test',executor:{kind:'codex',configured:true,selectionSource:'node',credentialSource:'runner_login'}}
     ], repositories: [] };
   });
@@ -45,6 +46,7 @@ test('choosing a LOOP for a direct requirement saves LOOP delivery before start 
   const preview=app.document.querySelector('.sop-readiness-roles');
   assert.ok(preview.open);
   assert.match(preview.textContent,/Assignment may change.*Review.*DSH.*flash.*high.*Personal API key.*Run owner preference/s);
+  assert.match(preview.textContent,/Bearer.*claude-code.*Personal credential.*Role setting/s);
   assert.match(preview.textContent,/Test.*codex.*CLI default.*Model default.*Runner account sign-in.*Step setting/s);
   assert.equal(app.evaluate('state.data.issues[0].sopMode'), 'sop');
   app.document.querySelector('#confirmCancelBtn').click();
