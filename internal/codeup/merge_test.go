@@ -14,7 +14,7 @@ import (
 func TestCodeupMergeReviewed(t *testing.T) {
 	baseSHA, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	proof := domain.CodeupGateProof{Project: domain.MRProjectCodeup + "org/repo", Source: "work", Target: "main", Tip: head, IID: 4}
-	for _, tc := range []string{"ok", "already", "fork", "target", "blocked", "comments", "conflict", "draft", "no-ff", "patch", "base", "work", "cancel", "wrong-result", "post-check", "multi", "unprotected", "existing-lock", "lost-lock", "can-push"} {
+	for _, tc := range []string{"ok", "already", "fork", "target", "blocked", "comments", "conflict", "draft", "no-ff", "patch", "base", "work", "cancel", "wrong-result", "post-check", "multi", "unprotected", "existing-lock", "lost-lock", "can-push", "revoked-after-post"} {
 		t.Run(tc, func(t *testing.T) {
 			posts := 0
 			locked := false
@@ -78,7 +78,7 @@ func TestCodeupMergeReviewed(t *testing.T) {
 					if tc == "unprotected" {
 						rules = nil
 					}
-					if tc == "existing-lock" || (locked && !(tc == "lost-lock" && reads == 3)) {
+					if tc == "existing-lock" || (locked && !(tc == "lost-lock" && reads == 3 || tc == "revoked-after-post" && reads == 4)) {
 						rules = append(rules, lock)
 					}
 					data = rules
@@ -133,7 +133,7 @@ func TestCodeupMergeReviewed(t *testing.T) {
 				t.Fatal("temporary rule leaked")
 			}
 			wantPosts := 0
-			if tc == "ok" || tc == "wrong-result" || tc == "post-check" {
+			if tc == "revoked-after-post" || tc == "ok" || tc == "wrong-result" || tc == "post-check" {
 				wantPosts = 1
 			}
 			if (err == nil) != (tc == "ok" || tc == "already") || posts != wantPosts {

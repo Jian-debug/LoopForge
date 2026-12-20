@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -20,10 +21,65 @@ func codeupQuickCommand(check, script string) string {
 tested=$(git rev-parse HEAD)
 readonly tested
 git diff --quiet HEAD --
+resultdir=$(mktemp -d ./.loopforge-check.XXXXXXXX)
+export LOOPFORGE_TEST_REPORT="$resultdir/junit.xml"
 sh -ec ` + shellSingleQuote(check) + `
+test -s "$LOOPFORGE_TEST_REPORT"
+test ! -L "$LOOPFORGE_TEST_REPORT"
+test ! -e codeup-junit.xml
+test ! -L codeup-junit.xml
+mv "$LOOPFORGE_TEST_REPORT" codeup-junit.xml
+rmdir "$resultdir"
 test "$(git rev-parse HEAD)" = "$tested"
 git diff --quiet HEAD --
 ` + script
+}
+
+// Count named cases rather than trusting a command exit code or suite totals.
+func codeupTestsPassed(data []byte) bool {
+	type testCase struct {
+		Name    string    `xml:"name,attr"`
+		Status  string    `xml:"status,attr"`
+		Failure *struct{} `xml:"failure"`
+		Error   *struct{} `xml:"error"`
+		Skipped *struct{} `xml:"skipped"`
+	}
+	type suite struct {
+		XMLName  xml.Name
+		Tests    *int       `xml:"tests,attr"`
+		Failures int        `xml:"failures,attr"`
+		Errors   int        `xml:"errors,attr"`
+		Skipped  int        `xml:"skipped,attr"`
+		Cases    []testCase `xml:"testcase"`
+		Suites   []suite    `xml:"testsuite"`
+	}
+	var root suite
+	if xml.Unmarshal(data, &root) != nil || (root.XMLName.Local != "testsuite" && root.XMLName.Local != "testsuites") {
+		return false
+	}
+	passed := 0
+	queue := []suite{root}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = append(queue[1:], s.Suites...)
+		if s.Failures != 0 || s.Errors != 0 || s.Tests != nil && *s.Tests <= s.Skipped {
+			return false
+		}
+		for _, test := range s.Cases {
+			if test.Failure != nil || test.Error != nil || strings.TrimSpace(test.Name) == "" {
+				return false
+			}
+			if test.Skipped == nil {
+				switch test.Status {
+				case "", "passed", "run", "success":
+					passed++
+				default:
+					return false
+				}
+			}
+		}
+	}
+	return passed > 0
 }
 
 // Match the GitHub delivery SOP's candidate, quick receipt and review marker.
@@ -40,7 +96,7 @@ func approvedCodeupCandidate(run domain.Run, read func(domain.Artifact) ([]byte,
 	if review == nil || review.GateResult == nil || review.GateResult.Decision != "pass" {
 		return c, errors.New("Codeup 审查未明确通过")
 	}
-	files := map[string]string{"candidate": "intake", "review-diff": "intake", "verify-report": "verify", "quick": "quick"}
+	files := map[string]string{"candidate": "intake", "review-diff": "intake", "verify-report": "verify", "quick": "quick", "quick-tests": "quick"}
 	bodies := map[string][]byte{}
 	for _, art := range run.Artifacts {
 		node, needed := files[art.Name]
@@ -68,6 +124,9 @@ func approvedCodeupCandidate(run domain.Run, read func(domain.Artifact) ([]byte,
 	}
 	if json.Unmarshal(bodies["quick"], &quick) != nil || quick.State != "passed" || quick.Run != c.Run || quick.Base != c.Base || quick.Head != c.Head || quick.TestedHead != c.Head {
 		return c, errors.New("Codeup 快检未通过或版本与审查不一致")
+	}
+	if !codeupTestsPassed(bodies["quick-tests"]) {
+		return c, errors.New("项目快检需要本次执行的 JUnit 报告，至少一个真实通过用例且无失败或错误")
 	}
 	marker := fmt.Sprintf("REVIEW_APPROVED %d %s %s", c.PR, c.Base, c.Head)
 	count := 0
@@ -134,7 +193,7 @@ func (e *Engine) mergeCodeup(ctx context.Context, r domain.Run, node domain.Work
 				return false
 			}
 			if n.ID == node.ID {
-				enabled = n.CodeupMergeTarget == node.CodeupMergeTarget && nr.Status == "running" && nr.Attempt == attempt
+				enabled = n.CodeupTrustProtection && node.CodeupTrustProtection && n.CodeupMergeTarget == node.CodeupMergeTarget && nr.Status == "running" && nr.Attempt == attempt
 			} else if nr.Status != "succeeded" {
 				return false
 			}

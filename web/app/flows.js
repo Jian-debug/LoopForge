@@ -1523,7 +1523,7 @@ cat candidate.json`,[file('candidate','candidate.json','application/json'),file(
     artifactOutputs:[file('verify-report','verify-report.md','text/markdown')]};
   const quick=script('quick','快检提交差异',{x:x+310,y:y+120},refs+`
 git diff --check "$base" "$head"
-printf '{"state":"passed","run":"%s","base":"%s","head":"%s","testedHead":"%s"}\\n' "$AGENTFLOW_RUN_ID" "$base" "$head" "\${tested:-}" > quick.json`,[file('quick','quick.json','application/json')]);
+printf '{"state":"passed","run":"%s","base":"%s","head":"%s","testedHead":"%s"}\\n' "$AGENTFLOW_RUN_ID" "$base" "$head" "\${tested:-}" > quick.json`,[file('quick','quick.json','application/json'),{...file('quick-tests','codeup-junit.xml','application/xml'),required:false}]);
   const merge=script('merge-pr','核对版本并按配置合并',{x:x+620,y},'git status -sb');
   const edges=[[parent.id,'intake'],['intake','verify'],['intake','quick'],['verify','merge-pr'],['quick','merge-pr']].map(([source,target])=>({id:uid('edge'),source,target,when:'success'}));
   return {nodes:[intake,verify,quick,merge],edges};
@@ -1532,7 +1532,7 @@ function codeupReviewPane(n){
   const wf=state.workflow;
   if(!wf.projectId||catalogGeneric(wf)||!['agent','script'].includes(n.type))return '';
   if(n.id==='quick'&&n.type==='script'&&wf.nodes.some(x=>x.id==='intake'&&x.script?.includes('codeup-mr'))){
-    return flowFold('codeupQuick',lfT('Codeup 项目快检','Codeup project check'),'',`<div class="fd-field"><label>${lfT('项目测试命令（自动合并必填）','Test command (required for auto-merge)')}</label><textarea class="input" data-p="codeupQuickCheck" rows="4" placeholder="npm test">${escapeHTML(n.codeupQuickCheck||'')}</textarea><p class="prop-hint">${lfT('在受信任的仓库中执行。命令失败或已跟踪文件变化将阻止合并。','Run only in trusted repositories. A failed command or a tracked change blocks merging.')}</p></div>`,true);
+    return flowFold('codeupQuick',lfT('Codeup 项目快检','Codeup project check'),'',`<div class="fd-field"><label>${lfT('项目测试命令（自动合并必填）','Test command (required for auto-merge)')}</label><textarea class="input" data-p="codeupQuickCheck" rows="4" placeholder='pytest --junitxml="$LOOPFORGE_TEST_REPORT"'>${escapeHTML(n.codeupQuickCheck||'')}</textarea><p class="prop-hint">${lfT('在受信任的仓库中执行。命令必须将 JUnit XML 写到 $LOOPFORGE_TEST_REPORT，至少一个用例通过且无失败，已跟踪文件不得变化。','Trusted repositories only. Write JUnit XML to $LOOPFORGE_TEST_REPORT. At least one test must pass, with no failures or tracked changes.')}</p></div>`,true);
   }
   if(wf.edges.some(e=>e.source===n.id)&&!n.codeupMergeTarget)return '';
   const has=id=>wf.nodes.some(v=>v.id===id);
@@ -1545,6 +1545,7 @@ function codeupReviewPane(n){
     <div class="fd-field"><label>${lfT('审查角色','Reviewer')}</label><select class="select" data-codeup-reviewer>${roles.map(a=>`<option value="${escapeHTML(a.id)}">${escapeHTML(a.name)}</option>`).join('')||`<option value="">${lfT('需要输出 verify-report 的角色','A role producing verify-report is required')}</option>`}</select></div>
     <button type="button" class="fd-btn ghost sm" data-add-codeup ${roles.length?'':'disabled'}>${lfT('添加 Codeup 审查步骤','Add Codeup review steps')}</button>`:
     `<div class="fd-field"><label>${lfT('自动合并目标分支','Auto-merge target branch')}</label><input class="input" data-p="codeupMergeTarget" value="${escapeHTML(n.codeupMergeTarget||'')}" placeholder="${lfT('留空仅审查','Blank for review only')}"></div>
+    <label class="fd-check"><input type="checkbox" data-p="codeupTrustProtection" ${n.codeupTrustProtection?'checked':''}><span>${lfT('云效合并接口不能锁定两个 SHA。我确认信任管理员在合并期间保持分支保护。','Codeup cannot pin both SHAs at merge time. I trust administrators to keep branch protections in place throughout the merge.')}</span></label>
     <p class="prop-hint">${lfT('仅限责任人触发的单仓库单提交 SOP，需在 quick 配置测试命令。目标须是运行基线并精确保护，仅指定本人可合并，禁止推送。平台会临时锁定新工作分支，通过全部门禁后仅快进合并，并清理临时锁。','Responsible user only. One repository and commit, with project tests in quick. Protect the exact base against pushes and allow only yourself to merge. The platform temporarily locks the new work branch for a gated fast-forward and removes its lock.')}</p>`;
   return flowFold('codeup','Codeup MR',n.codeupMergeTarget?escapeHTML(n.codeupMergeTarget):lfT('自动合并未启用','Auto-merge off'),body,ready);
 }

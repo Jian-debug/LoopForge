@@ -56,6 +56,9 @@ func ValidateWorkflowDAG(wf WorkflowDefinition) error {
 }
 
 func validateCodeupMerge(wf WorkflowDefinition, merge WorkflowNode) error {
+	if !merge.CodeupTrustProtection {
+		return fmt.Errorf("云效不支持指定双端 SHA，请明确确认合并期间信任管理员保持分支保护，否则仅启用审查")
+	}
 	if merge.Type != "script" || merge.RunOnWorkspaceRebuild || !ValidNewWorkBranchName(merge.CodeupMergeTarget) || wf.ProjectID == "" || wf.Generic {
 		return fmt.Errorf("Codeup 自动合并需要项目内的终点脚本和有效目标分支，不能用于工作区重建")
 	}

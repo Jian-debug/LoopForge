@@ -7,6 +7,10 @@ func TestCodeupMergeRequiresDeliveryStages(t *testing.T) {
 	for _, pair := range [][2]string{{"intake", "quick"}, {"intake", "verify"}, {"verify", "land"}, {"quick", "land"}} {
 		wf.Edges = append(wf.Edges, WorkflowEdge{Source: pair[0], Target: pair[1], When: "success"})
 	}
+	if ValidateWorkflowDAG(wf) == nil {
+		t.Fatal("allowed implicit trust")
+	}
+	wf.Nodes[3].CodeupTrustProtection = true
 	if err := ValidateWorkflowDAG(wf); err != nil {
 		t.Fatal(err)
 	}

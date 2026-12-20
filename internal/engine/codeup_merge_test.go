@@ -7,7 +7,7 @@ import (
 )
 
 func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
-	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run", "untested"} {
+	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run", "untested", "zero-tests", "failed-test", "skipped-test", "missing-report"} {
 		t.Run(tc, func(t *testing.T) {
 			r := domain.Run{ID: "run-1", Nodes: map[string]*domain.NodeRun{}}
 			for _, id := range []string{"intake", "verify", "quick"} {
@@ -19,6 +19,7 @@ func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
 				newArtifact(r.ID, "intake", 1, "candidate", "", "", []byte(`{"run":"run-1","pr":7,"base":"a","head":"b","url":"link"}`)),
 				newArtifact(r.ID, "verify", 1, "verify-report", "", "", []byte("review\r\n"+marker+"\r\n")),
 				newArtifact(r.ID, "quick", 1, "quick", "", "", []byte(`{"state":"passed","run":"run-1","base":"a","head":"b","testedHead":"b"}`)),
+				newArtifact(r.ID, "quick", 1, "quick-tests", "", "", []byte(`<testsuites><testsuite tests="1"><testcase name="test_real"/></testsuite></testsuites>`)),
 				newArtifact(r.ID, "intake", 1, "review-diff", "", "", []byte("diff")),
 			}
 			switch tc {
@@ -34,8 +35,16 @@ func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
 				r.Artifacts[2].Content = `{"state":"passed","run":"run-1","base":"a","head":"stale"}`
 			case "untested":
 				r.Artifacts[2].Content = `{"state":"passed","run":"run-1","base":"a","head":"b","testedHead":"stale"}`
+			case "zero-tests":
+				r.Artifacts[3].Content = `<testsuite tests="0"/>`
+			case "failed-test":
+				r.Artifacts[3].Content = `<testsuite><testcase name="one"/><testcase name="two"><failure/></testcase></testsuite>`
+			case "skipped-test":
+				r.Artifacts[3].Content = `<testsuite><testcase name="one"><skipped/></testcase></testsuite>`
+			case "missing-report":
+				r.Artifacts[3].Attempt = 0
 			case "missing-diff":
-				r.Artifacts = r.Artifacts[:3]
+				r.Artifacts = r.Artifacts[:4]
 			case "other-run":
 				r.ID = "run-2"
 			}

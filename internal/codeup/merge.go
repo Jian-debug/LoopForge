@@ -21,6 +21,8 @@ type mergeDetail struct {
 // Codeup has no expected-head parameter. Freeze the new work branch and
 // require the reviewed base to be the sole parent of its tip. With pushes
 // disabled on the target, any competing MR diverges and ff-only rejects it.
+// This explicitly relies on trusted administrators maintaining the rules.
+// The workflow requires affirmative consent to this provider-specific boundary.
 // A retry after an ambiguous response may observe an already completed merge.
 func (c *Client) MergeReviewed(ctx context.Context, p domain.CodeupGateProof, baseSHA string, current func() bool) (resultErr error) {
 	if !domain.ValidNewWorkBranchName(p.Source) || !domain.ValidNewWorkBranchName(p.Target) || p.IID <= 0 || p.Project != domain.MRProjectCodeup+c.path || p.Source == p.Target || !fullSHA.MatchString(baseSHA) || !fullSHA.MatchString(p.Tip) || p.Tip == baseSHA {
@@ -97,6 +99,9 @@ func (c *Client) MergeReviewed(ctx context.Context, p domain.CodeupGateProof, ba
 	var result mergeDetail
 	if _, err = c.request(ctx, endpoint+"/merge", map[string]any{"mergeType": "ff-only", "removeSourceBranch": false}, &result); err != nil {
 		return err
+	}
+	if err = c.checkProtection(ctx, p.Source, p.Target, lock.ID); err != nil {
+		return fmt.Errorf("合并后保护规则失效，请人工核实云效合并结果: %w", err)
 	}
 	if result.SourceProjectID != repo || result.TargetProjectID != repo {
 		return errors.New("无法确认 Codeup 合并仓库")

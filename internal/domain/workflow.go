@@ -68,9 +68,11 @@ type WorkflowNode struct {
 	RunOnWorkspaceRebuild bool `json:"runOnWorkspaceRebuild,omitempty"`
 	// CodeupMergeTarget explicitly opts the final script into a reviewed fast-forward.
 	CodeupMergeTarget string `json:"codeupMergeTarget,omitempty"`
-	CodeupQuickCheck  string `json:"codeupQuickCheck,omitempty"`
-	ScriptLanguage    string `json:"scriptLanguage,omitempty"` // shell, python
-	Script            string `json:"script,omitempty"`
+	// CodeupTrustProtection acknowledges the provider's lack of SHA preconditions.
+	CodeupTrustProtection bool   `json:"codeupTrustProtection,omitempty"`
+	CodeupQuickCheck      string `json:"codeupQuickCheck,omitempty"`
+	ScriptLanguage        string `json:"scriptLanguage,omitempty"` // shell, python
+	Script                string `json:"script,omitempty"`
 	// CredentialEnv requests platform-managed credentials as environment
 	// variables for script and verification commands.
 	CredentialEnv   map[string]string  `json:"credentialEnv,omitempty"`
