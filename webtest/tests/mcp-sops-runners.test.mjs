@@ -145,7 +145,7 @@ test('generic LOOP requirements reflect credentials and installed MCPs, then clo
   assert.equal(app.evaluate(`state.mcpQuery`), 'gongfeng');
   executors = [{ name: '', configured: false }];
   await app.evaluate(`openGenericTemplateModal('generic-delivery')`);
-  assert.match(app.document.querySelector('#genericTemplateRequirements .req-row').textContent, /执行器.*未配置.*配置执行器/s);
+  assert.match(app.document.querySelector('#genericTemplateRequirements .req-row').textContent, /执行器.*当前不可用.*配置执行器/s);
   await app.evaluate(`adoptGenericTemplate()`);
   await settle(8);
   const clone = app.router.calls.find(c => c.path === '/api/workflows/generic-delivery/clone');

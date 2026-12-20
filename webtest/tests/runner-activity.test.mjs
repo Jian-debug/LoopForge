@@ -31,7 +31,7 @@ test('runner activity shows task metadata, distinguishes unknown usage and links
   await settle();
   assert.equal(app.router.calls.find(c=>c.path===endpoint).url.searchParams.get('projectId'),'one');
   const body=()=>$('.runner-activity tbody');
-  for(const text of ['Delivery','One','<a>甲','Codex','gpt-test','账号登录','1,234','执行中']) assert.ok(body().textContent.includes(text),text);
+  for(const text of ['Delivery','One','<a>甲','Codex','gpt-test','Runner 本机登录','1,234','执行中']) assert.ok(body().textContent.includes(text),text);
   assert.equal(body().querySelectorAll('a').length,1);
   assert.match(body().textContent,/gpt-test.*配置 · gpt-requested.*high.*角色指定/s);
   assert.equal(body().querySelector('a').hash,'#/runs/run%201');

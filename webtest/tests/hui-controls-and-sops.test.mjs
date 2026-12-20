@@ -260,17 +260,103 @@ test('HuiSelect supports trigger mode, inline mode, search filter, keyboard navi
   await settle(4);
 });
 
-test('custom LOOP cards only require keys for pinned executors', async (t) => {
+test('visible LOOP cards use the same credential preflight as run dependencies', async (t) => {
   const app = await loadApp();
   t.after(app.close);
-  const chips = app.evaluate(`(() => {
-    const workflow = { id:'review', nodes:[{id:'check', type:'agent', agentId:'reviewer'}] };
-    state.data.agents = [{id:'reviewer'}];
-    const inherited = sopRunRequirementChips(workflow);
-    workflow.nodes[0].executorId = 'codebuddy';
-    const explicit = sopRunRequirementChips(workflow);
-    return { inherited, explicit };
+  const calls = [];
+  const codex = { kind:'codex', name:'Codex', configured:true, credentialSource:'runner_login' };
+  const shared = { kind:'codebuddy', name:'CodeBuddy', configured:true, credentialSource:'platform_shared' };
+  app.router.post('/api/runs/preflight', ({body}) => {
+    calls.push(body);
+    return { workflowId:body.workflowId, machine:'Windows', target:'automatic', executors:[codex],
+      childSteps:[codex,shared].map(executor=>({type:'agent',executor})) };
+  });
+  let visible;
+  app.window.IntersectionObserver = class {
+    constructor(callback) { visible = target => callback([{target,isIntersecting:true}],this); }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  app.evaluate(`
+    state.projectFilter='one';state.sopScope='project';
+    state.data.projects=[{id:'one',defaultRepositoryId:'repo-one'}];
+    state.data.repositories=[{id:'repo-one',projectId:'one'}];
+    state.data.workflows=[
+      {id:'review',name:'Review',projectId:'one',status:'published',sandboxProfileId:'docker',
+        nodes:[{id:'check',type:'agent',executorId:'codex'},{id:'child',type:'sop'}]},
+      {id:'script',name:'Script',projectId:'one',nodes:[{id:'x',type:'script'}]}
+    ];
+    renderSOPCatalog();
+  `);
+  const card = app.document.querySelector('[data-sop="review"]');
+  assert.doesNotMatch(card.textContent,/API Key/);
+  assert.equal(calls.length,0);
+  assert.equal(app.document.querySelectorAll('#sopCatalog [data-sop-auth]').length,1);
+  visible(card.querySelector('[data-sop-auth]'));
+  await settle(4);
+  assert.deepEqual(calls,[{workflowId:'review',projectId:'one',repositoryId:'repo-one'}]);
+  assert.match(card.textContent,/Codex · Runner 本机登录/);
+  assert.equal(card.textContent.match(/Runner 本机登录/g).length,1);
+  assert.match(card.textContent,/CodeBuddy · 平台共享 CodeBuddy Key/);
+  assert.match(card.textContent,/Docker/);
+  assert.doesNotMatch(card.textContent,/需要 Codex|待核验/);
+  app.evaluate(`openWorkflowDependencies('review')`);
+  await settle(4);
+  assert.match(app.document.querySelector('#runWorkflowReadiness').textContent,/Runner 本机登录/);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1],calls[0]);
+});
+
+test('failed and obsolete card checks never assert that a personal key is needed', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  let resolveCheck;
+  const pending = new Promise(resolve=>{resolveCheck=resolve;});
+  app.router.post('/api/runs/preflight', ({body}) => body.projectId==='one'
+    ?pending:{status:403,body:{error:'denied'}});
+  app.window.IntersectionObserver = undefined;
+  app.evaluate(`
+    state.projectFilter='one';state.sopScope='generic';
+    state.data.workflows=[{id:'template',generic:true,name:'Test',nodes:[{type:'agent',executorId:'codex'}]}];
+    document.querySelector('#sopsView').classList.add('active');
+    renderSOPCatalog();
+    state.projectFilter='two';renderSOPCatalog();
+  `);
+  resolveCheck({executors:[{kind:'codex',configured:true,credentialSource:'personal'}]});
+  await settle(4);
+  const card = app.document.querySelector('[data-generic-id="template"]');
+  assert.match(card.textContent,/认证方式待核验/);
+  assert.doesNotMatch(card.textContent,/API Key|denied/);
+  assert.equal(app.router.calls.filter(c=>c.path==='/api/runs/preflight').length,2);
+});
+
+test('card authentication distinguishes personal, unavailable and unverified credentials', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const badges = (ex) => app.evaluate(`sopCredentialChips({executors:[${JSON.stringify(ex)}]})`);
+  assert.match(badges({kind:'codex',configured:true,credentialSource:'personal'}),/个人凭据 · API Key/);
+  assert.doesNotMatch(badges({kind:'claude-code',configured:true,credentialSource:'personal'}),/API Key/);
+  assert.match(badges({kind:'codex',configured:false}),/当前不可用/);
+  assert.match(badges({kind:'codex',configured:true}),/待核验/);
+  assert.doesNotMatch(badges({kind:'codex',name:'<b>Codex',configured:false}),/<b>|API Key/);
+});
+
+test('partial preflight keeps unresolved agent steps next to known credentials', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const [chips,details] = app.evaluate(`(() => {
+    const check={
+      steps:[{type:'agent',executor:{kind:'codex',configured:true,credentialSource:'runner_login'}},{type:'script'}],
+      childSteps:[{type:'agent'},{type:'agent',executor:{kind:'codebuddy',configured:false}}]
+    };
+    return [sopCredentialChips(check),workflowExecutionPreview(check)];
   })()`);
-  assert.doesNotMatch(chips.inherited, /CodeBuddy/);
-  assert.match(chips.explicit, /CodeBuddy API Key/);
+  for(const html of [chips,details]){
+    assert.match(html,/Runner 本机登录/);
+    assert.match(html,/待核验/);
+    assert.match(html,/当前不可用/);
+    assert.doesNotMatch(html,/未配置|API Key/);
+  }
+  assert.equal(app.evaluate("sopCredentialChips({steps:[{type:'script'},{type:'approval'}]})"),'');
 });

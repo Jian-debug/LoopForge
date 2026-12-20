@@ -131,14 +131,18 @@ test('LOOP readiness checks each role executor rather than always requiring Code
     }
     await page.reload();await switchProject(page,projectId);
     await openSettingsPage(page,'sops');
+    // first-run also exercises the pinned v0.4.5 image with static key badges.
+    const legacy=await page.evaluate(()=>typeof window.sopRunRequirements==='function');
     const expectRows=async configured=>{
       for(const [i,label] of ['CodeBuddy','Codex','Claude Code'].entries()){
-        const chips=page.locator(`[data-sop="${ids[i]}"] .sop-requirements .sop-badge`);
-        const row=chips.filter({hasText:new RegExp(`(^|\\s)${label} API Key`)});
-        await expect(row).toHaveCount(1);
-        await expect(row).toHaveClass(new RegExp(configured&&i===1?'\\btone-success\\b':'\\btone-warn\\b'));
-        // A role on one executor never asks for another executor's key.
-        for(const other of ['CodeBuddy','Codex','Claude Code'].filter(x=>x!==label))await expect(chips.filter({hasText:new RegExp(`(^|\\s)${other} API Key`)})).toHaveCount(0);
+        const requirements=page.locator(`[data-sop="${ids[i]}"] .sop-requirements`);
+        // Hover brings lazy badges into view and retries if reload replaces the card.
+        await requirements.hover();
+        const row=requirements.locator('.sop-badge').filter({hasText:/CodeBuddy|Codex|Claude Code/});
+        const ready=configured&&label==='Codex';
+        const expected=legacy?(ready?'':'需要 ')+label+' API Key':label+' · '+(ready?'个人凭据 · API Key':'当前不可用');
+        await expect(row.locator('.sop-badge-label')).toHaveText([expected]);
+        await expect(row).toHaveClass(ready?/\btone-success\b/:/\btone-warn\b/);
       }
     };
     await expectRows(false);
