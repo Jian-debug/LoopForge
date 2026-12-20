@@ -62,17 +62,19 @@ func codeupTestsPassed(data []byte) bool {
 	for len(queue) > 0 {
 		s := queue[0]
 		queue = append(queue[1:], s.Suites...)
-		if s.Failures != 0 || s.Errors != 0 || s.Tests != nil && *s.Tests <= s.Skipped {
+		if s.Failures != 0 || s.Errors != 0 || s.Skipped < 0 || s.Tests != nil && *s.Tests < s.Skipped {
 			return false
 		}
 		for _, test := range s.Cases {
 			if test.Failure != nil || test.Error != nil || strings.TrimSpace(test.Name) == "" {
 				return false
 			}
-			if test.Skipped == nil {
+			if test.Skipped == nil && (s.Tests == nil || *s.Tests > s.Skipped) {
 				switch test.Status {
 				case "", "passed", "run", "success":
 					passed++
+				case "skipped", "notrun", "disabled":
+					continue
 				default:
 					return false
 				}

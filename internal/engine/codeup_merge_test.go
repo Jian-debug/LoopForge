@@ -7,7 +7,7 @@ import (
 )
 
 func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
-	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run", "untested", "zero-tests", "failed-test", "skipped-test", "missing-report"} {
+	for _, tc := range []string{"ok", "blocked", "ambiguous", "wrong-head", "old", "quick", "missing-diff", "other-run", "untested", "zero-tests", "failed-test", "skipped-test", "missing-report", "mixed", "mixed-failure"} {
 		t.Run(tc, func(t *testing.T) {
 			r := domain.Run{ID: "run-1", Nodes: map[string]*domain.NodeRun{}}
 			for _, id := range []string{"intake", "verify", "quick"} {
@@ -35,6 +35,12 @@ func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
 				r.Artifacts[2].Content = `{"state":"passed","run":"run-1","base":"a","head":"stale"}`
 			case "untested":
 				r.Artifacts[2].Content = `{"state":"passed","run":"run-1","base":"a","head":"b","testedHead":"stale"}`
+			case "mixed", "mixed-failure":
+				failure := "0"
+				if tc == "mixed-failure" {
+					failure = "1"
+				}
+				r.Artifacts[3].Content = `<testsuites><testsuite tests="1" failures="` + failure + `"><testcase name="real"/></testsuite><testsuite tests="1" skipped="1"><testcase name="optional"><skipped/></testcase></testsuite><testsuite tests="0"/></testsuites>`
 			case "zero-tests":
 				r.Artifacts[3].Content = `<testsuite tests="0"/>`
 			case "failed-test":
@@ -49,7 +55,7 @@ func TestCodeupReviewUsesCurrentApproval(t *testing.T) {
 				r.ID = "run-2"
 			}
 			_, err := approvedCodeupCandidate(r, func(a domain.Artifact) ([]byte, error) { return []byte(a.Content), nil })
-			if (err == nil) != (tc == "ok") {
+			if (err == nil) != (tc == "ok" || tc == "mixed") {
 				t.Fatalf("unexpected approval result: %v", err)
 			}
 		})
