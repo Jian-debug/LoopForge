@@ -48,6 +48,10 @@ func init() {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 		}
+	case os.Getenv("LOOPFORGE_TEST_DOCKER_STOP_STATUS") != "" && strings.Contains(joined, dockerConversationProcessSupervisor):
+		fmt.Println("supervised")
+	case os.Getenv("LOOPFORGE_TEST_DOCKER_STOP_STATUS") == "1" && strings.Contains(joined, dockerConversationProcessStop):
+		os.Exit(1)
 	case containsArg(os.Args, "-i") && strings.Contains(joined, dockerConversationProcessSupervisor):
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		fmt.Print(line)
@@ -55,6 +59,11 @@ func init() {
 		fmt.Println("/workspace")
 	}
 	os.Exit(0)
+}
+
+func installRunnerExitDocker(t *testing.T) {
+	t.Helper()
+	installWindowsDockerRecorder(t)
 }
 
 func installWindowsDockerRecorder(t *testing.T) string {

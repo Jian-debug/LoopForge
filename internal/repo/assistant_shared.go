@@ -123,10 +123,8 @@ func (r *AssistantRepo) PutSharedAssistantReceipt(userID int64, next domain.Assi
 			return err
 		}
 		old := decodeAssistantSession(row)
-		a, _ := json.Marshal(old.Messages)
-		b, _ := json.Marshal(expected.Messages)
-		if !(old.Shared || ProjectSharedAssistantSession(old)) || !old.UpdatedAt.Equal(expected.UpdatedAt) || !bytes.Equal(a, b) {
-			return fmt.Errorf("共享会话已更新，请重新打开")
+		if !(old.Shared || ProjectSharedAssistantSession(old)) || !sameAssistantTranscript(old, expected) {
+			return ErrAssistantSessionVersion
 		}
 		var active int64
 		if err := tx.Model(&assistantGenerationRow{}).Where("session_id = ? AND status = ?", next.ID, "running").Count(&active).Error; err != nil {
@@ -294,4 +292,13 @@ func (r *AssistantRepo) GenerationKnowledgeAllowed(id string, owner, viewer int6
  AND (p.owner_user_id = ? OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?))))`, viewer, viewer)
 	}
 	return q.Count(&count).Error == nil && count == 1
+}
+
+func sameAssistantTranscript(old, expected domain.AssistantSession) bool {
+	if !old.UpdatedAt.Equal(expected.UpdatedAt) {
+		return false
+	}
+	a, errA := json.Marshal(old.Messages)
+	b, errB := json.Marshal(expected.Messages)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
