@@ -49,6 +49,10 @@ test('the home page guides a new account and explains the missing model key',asy
   page.on('pageerror',e=>errors.push(e.message));
   page.on('response',r=>{if(r.status()>=500)failed.push(r.status()+' '+r.url())});
   await page.goto('/login.html');
+  await expect(page.locator('#loginSubmit')).toBeVisible();
+  await expect(page.locator('#loginSwitch')).toBeHidden();
+  await expect(page.locator('.login-preferences')).toBeHidden();
+  await expect(page.locator('.login-card > img')).toBeHidden();
   await page.locator('[name="login"]').fill(admin);
   await page.locator('[name="password"]').fill(password());
   await page.locator('#loginSubmit').click();
@@ -57,6 +61,8 @@ test('the home page guides a new account and explains the missing model key',asy
   const input=await openHome(page);
   const frame=chat(page);
   await expect(frame.locator('.home-starter')).toHaveCount(3);
+  await expect(frame.locator('.home-logo')).toBeHidden();
+  await expect(frame.locator('.brand-icon')).toBeHidden();
   await input.fill('First question after installing');
   await openExecutorSetup(page);
   await page.keyboard.press('Escape');
@@ -67,9 +73,7 @@ test('the home page guides a new account and explains the missing model key',asy
 });
 
 test('a teammate signs up without administrator rights',async({page,request})=>{
-  await page.goto('/login.html');
-  await expect(page.locator('#loginSwitch')).toBeVisible();
-  await page.locator('#switchMode').click();
+  await page.goto('/login.html#register');
   await createAccount(page,member,memberPassword());
   const current=await page.request.get('/api/auth/current').then(r=>r.json());
   expect(current.user.loginName).toBe(member);

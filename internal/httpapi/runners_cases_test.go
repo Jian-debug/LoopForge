@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func TestRunnerManagementAndMachineLifecycle(t *testing.T) {
@@ -189,6 +190,59 @@ func TestRunnerErrorAndRegistrationBranches(t *testing.T) {
 	}
 	if replay := requestWithHeaders(t, f.h, http.MethodPost, "/runners/register", registerBody, map[string]string{"X-Bootstrap-Token": bindOut.Code}); replay.Code != 401 {
 		t.Errorf("bind replay = %d: %s", replay.Code, replay.Body.String())
+	}
+}
+
+func TestRunnerRunLimitNotifiesAfterConcurrentSave(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const id = "concurrent-limit"
+	if err := f.s.PutRunner(domain.Runner{ID: id, OwnerUserID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetRunnerRunLimit(id, 2); err != nil {
+		t.Fatal(err)
+	}
+	h := &runnersHandlers{deps: &deps{repo: f.s}, runnerControls: quietRunnerHub()}
+	conn := testRunnerConn(id)
+	registerTestConn(h.runnerControls, conn)
+	router := gin.New()
+	router.PUT("/api/runners/:id/run-limit", h.runnerRunLimitSet)
+	f.h = router
+
+	save := func(limit int) {
+		t.Helper()
+		rec := cvBRequest(t, f, http.MethodPut, "/api/runners/"+id+"/run-limit", map[string]int{"runLimit": limit}, true)
+		var got domain.Runner
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.RunLimit != limit {
+			t.Fatalf("save %d: %d %s", limit, rec.Code, rec.Body)
+		}
+		select {
+		case msg := <-conn.send:
+			if msg.Type != "heartbeat.request" {
+				t.Fatalf("save %d: unexpected control %q", limit, msg.Type)
+			}
+		default:
+			t.Fatalf("save %d: missing heartbeat request", limit)
+		}
+	}
+
+	// Both saves read 2. Commit 5 and consume its notification before the
+	// outer request writes 2 back using its now stale ownership snapshot.
+	interleaved := false
+	query := f.s.DB.Callback().Query()
+	const hook = "test:interleave_runner_limit"
+	if err := query.After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if !interleaved && tx.Statement.Table == "runners" {
+			interleaved = true
+			save(5)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer query.Remove(hook)
+	save(2)
+	if !interleaved {
+		t.Fatal("second save did not run")
 	}
 }
 
