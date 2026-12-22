@@ -41,6 +41,19 @@ func cvERunnerRun(id, runnerID string) domain.Run {
 	}
 }
 
+func leaseRunnerDispatch(t *testing.T, e *Engine, run domain.Run) domain.Run {
+	t.Helper()
+	run.Status = "running"
+	if err := e.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := e.acquireLease(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return owned
+}
+
 func TestRunnerCallbacksPathsBindingsAndReconnect(t *testing.T) {
 	e, _ := cvEEngine(t)
 	var dispatched, controlled string
@@ -236,7 +249,7 @@ func TestRunnerQueueAwaitEventsAndArtifacts(t *testing.T) {
 func TestRunnerDispatchSOPSelectionSource(t *testing.T) {
 	e, _ := cvEEngine(t)
 	r := cvERunner(t, e, "agy-login", domain.RunnerStatusOnline, "agy")
-	run := cvERunnerRun("agy-run", r.ID)
+	run := leaseRunnerDispatch(t, e, cvERunnerRun("agy-run", r.ID))
 	node := domain.WorkflowNode{ID: "work", Type: "agent"}
 	access := sopExecutorAccess{usesRunner: true, runner: r, execution: run.ExecutionContext}
 	d := access.defaults()
@@ -253,7 +266,7 @@ func TestRunnerDispatchSOPSelectionSource(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	ex, _ := repo.BuiltInExecutor(d.Executor)
-	_, err := e.dispatchRunnerTask(ctx, r.ID, run, node, &runEnvironment{}, "workspace", ex, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, nil)
+	_, err := e.dispatchRunnerTask(ctx, r.ID, run, run.Generation, node, &runEnvironment{}, "workspace", ex, domain.AgentDefinition{ID: "role"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -271,11 +284,11 @@ func TestRunnerDispatchEarlyAndCanceledPaths(t *testing.T) {
 	if err := e.repo.PutRunner(r); err != nil {
 		t.Fatal(err)
 	}
-	run := cvERunnerRun("dispatch-run", r.ID)
+	run := leaseRunnerDispatch(t, e, cvERunnerRun("dispatch-run", r.ID))
 	node := domain.WorkflowNode{ID: "agent", Type: "agent"}
 	sb := &runEnvironment{}
 	for _, kind := range []string{"codex", "claude-code", "codebuddy"} {
-		_, err := e.dispatchRunnerTask(context.Background(), r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: kind, Kind: kind}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, nil)
+		_, err := e.dispatchRunnerTask(context.Background(), r.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{ID: kind, Kind: kind}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, nil)
 		if err == nil {
 			t.Fatalf("%s missing personal credential accepted", kind)
 		}
@@ -283,7 +296,7 @@ func TestRunnerDispatchEarlyAndCanceledPaths(t *testing.T) {
 	sb.credentials.Codex.APIKey = "key"
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerTask(ctx, r.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{ID: "codex", Kind: "codex"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: "gate.json", DisableBrowser: true}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("dispatch cancel = %v", err)
 	}
 	if tasks := e.repo.RunnerTasks(); len(tasks) != 1 || tasks[0].Invocation == nil || !tasks[0].Invocation.DisableBrowser {
@@ -291,15 +304,12 @@ func TestRunnerDispatchEarlyAndCanceledPaths(t *testing.T) {
 	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerScript(ctx, r.ID, run, "script", "workspace", "python", "print('x')", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerScript(ctx, r.ID, run, run.Generation, "script", "workspace", "python", "print('x')", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("script cancel = %v", err)
-	}
-	if err := e.repo.PutRun(run); err != nil {
-		t.Fatal(err)
 	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if _, err := e.dispatchRunnerCommand(ctx, r.ID, run.ID, "gate", "workspace", "echo ok", func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
+	if _, err := e.dispatchRunnerCommand(ctx, r.ID, run.ID, run.Generation, "gate", "workspace", "echo ok", func(domain.TelemetryEvent) {}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("command cancel = %v", err)
 	}
 }

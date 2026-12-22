@@ -31,6 +31,24 @@ func TestDockerConversationProcessPreservesInteractiveInput(t *testing.T) {
 	}
 }
 
+func TestRunnerDockerExitRequiresSupervisorCleanup(t *testing.T) {
+	installRunnerExitDocker(t)
+	sb := &dockerSandbox{started: true, name: "box", workspace: t.TempDir(),
+		dockerfile: domain.DockerfileDefinition{Content: IsolatedDockerfile}}
+	for _, tc := range []struct {
+		stop, want string
+	}{
+		{"0", domain.RunnerDockerExitConfirmed},
+		{"1", domain.RunnerDockerExitUnconfirmed},
+	} {
+		t.Setenv("LOOPFORGE_TEST_DOCKER_STOP_STATUS", tc.stop)
+		out, exit, err := ExecRunnerCommand(t.Context(), sb, CommandSpec{Argv: []string{"true"}}, nil)
+		if strings.TrimSpace(out) != "supervised" || exit != tc.want || (err == nil) != (tc.stop == "0") {
+			t.Fatalf("stop=%s: output=%q exit=%q err=%v", tc.stop, out, exit, err)
+		}
+	}
+}
+
 func TestDockerSandboxLifecycleWithFakeCLI(t *testing.T) {
 	workspace := t.TempDir()
 	cvRInstallFakeDocker(t, workspace)

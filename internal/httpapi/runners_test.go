@@ -1234,4 +1234,17 @@ func TestRunnerRunLimitOnlyOwnerCanSet(t *testing.T) {
 	if limit := heartbeat(registered.SessionToken, 32); limit == nil || *limit != 0 {
 		t.Fatal("unlimited must be distinguishable from an older server")
 	}
+	rec = requestWithHeaders(t, h, http.MethodPost, "/api/runners/bind-codes", map[string]any{}, userAuth)
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil || rec.Code != http.StatusOK {
+		t.Fatal("could not issue rebind code")
+	}
+	rec = requestWithHeaders(t, h, http.MethodPost, "/runners/register", map[string]any{
+		"runnerId": registered.RunnerID, "maxConcurrency": 1,
+	}, map[string]string{"X-Bootstrap-Token": issued.Code})
+	var renewal struct {
+		RunLimit *int `json:"runLimit"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &renewal); err != nil || renewal.RunLimit == nil || *renewal.RunLimit != 0 {
+		t.Fatal("renewal must return the owner's explicit unlimited setting")
+	}
 }

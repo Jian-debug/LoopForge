@@ -186,6 +186,10 @@ func (s *dockerSandbox) Exec(ctx context.Context, command CommandSpec, sink Even
 }
 
 func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink EventSink) (out string, err error) {
+	if command.runnerDockerExit != nil {
+		// A cwd recovery can retry execOnce in a new container.
+		*command.runnerDockerExit = ""
+	}
 	command, err = s.conversationCommand(command)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errProcessNotStarted, err)
@@ -239,17 +243,19 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 	args = append(args, toolchain...)
 	args = append(args, s.name)
 	argv := dockerProcessArgv(command)
-	processFile := ""
-	if command.OwnProcessGroup && (s.requirements.ConversationRoot != "" || len(toolchain) > 0) || goruntime.GOOS == "windows" {
-		processFile = path.Join(filepath.ToSlash(conversationExecutionRoot(s.requirements.ConversationRoot, true)), "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
+	supervise := s.requirements.ConversationRoot != "" || len(toolchain) > 0 || goruntime.GOOS == "windows"
+	if command.runnerDockerExit != nil && !supervise {
+		// Built-in images include Python. Keep ordinary scripts working on
+		// minimal custom images, but never attest to stopping them there.
+		supervise = isBuiltInIsolatedDockerfile(s.dockerfile) ||
+			exec.CommandContext(ctx, "docker", "exec", s.name, "python3", "-c", "import ctypes").Run() == nil
+	}
+	if command.OwnProcessGroup && supervise || goruntime.GOOS == "windows" {
+		processFile := "/tmp/agentflow-process-" + rand.Text() + ".pid"
+		if s.requirements.ConversationRoot != "" {
+			processFile = path.Join(filepath.ToSlash(conversationExecutionRoot(s.requirements.ConversationRoot, true)), "home", "tmp", fmt.Sprintf("process-%d.pid", time.Now().UnixNano()))
+		}
 		if goruntime.GOOS == "windows" {
-			if s.requirements.ConversationRoot == "" {
-				identity, identityErr := dockerProcessToken()
-				if identityErr != nil {
-					return "", identityErr
-				}
-				processFile = "/tmp/loopforge-agent-process-" + identity + ".pid"
-			}
 			lease, releaseLease, leaseErr := startDockerOwnerLease(ctx, s.name)
 			if leaseErr != nil {
 				return "", leaseErr
@@ -261,9 +267,6 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 				argv = dockerConversationLeasedProcessArgv(processFile, lease, argv)
 			}
 		} else {
-			if s.requirements.ConversationRoot == "" {
-				processFile = fmt.Sprintf("/tmp/agentflow-process-%d.pid", time.Now().UnixNano())
-			}
 			argv = dockerConversationProcessArgv(processFile, argv)
 		}
 		defer func() {
@@ -282,6 +285,11 @@ func (s *dockerSandbox) execOnce(ctx context.Context, command CommandSpec, sink 
 			}
 			if stopErr != nil {
 				err = errors.Join(err, fmt.Errorf("停止 CLI 子进程失败: %w", stopErr))
+				if command.runnerDockerExit != nil {
+					*command.runnerDockerExit = domain.RunnerDockerExitUnconfirmed
+				}
+			} else if command.runnerDockerExit != nil {
+				*command.runnerDockerExit = domain.RunnerDockerExitConfirmed
 			}
 		}()
 	}

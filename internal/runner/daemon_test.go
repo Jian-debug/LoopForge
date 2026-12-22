@@ -634,7 +634,14 @@ func TestRunnerConcurrencyFollowsOwnerLimit(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Error(err)
 			}
-			reported = append(reported, req.MaxConcurrency)
+			if req.Version != Version() {
+				t.Errorf("heartbeat version = %q, want %q", req.Version, Version())
+			}
+			if req.MaxConcurrency == nil {
+				t.Error("missing effective task concurrency")
+				return
+			}
+			reported = append(reported, *req.MaxConcurrency)
 			if limit < 0 {
 				w.Write([]byte("{}")) // Pre-sync server.
 				return
@@ -649,7 +656,7 @@ func TestRunnerConcurrencyFollowsOwnerLimit(t *testing.T) {
 				if limit == 10 {
 					// The owner lowers the limit while the long poll waits.
 					limit = 1
-					d.sendHeartbeat(r.Context())
+					d.heartbeat(r.Context())
 				}
 				json.NewEncoder(w).Encode(map[string]bool{"taskAvailable": true})
 				return
@@ -669,29 +676,29 @@ func TestRunnerConcurrencyFollowsOwnerLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.running = 2
-	if got := d.availableCapacity(); got != 8 {
+	if got := d.claimCapacity(); got != 8 {
 		t.Fatalf("registration capacity = %d", got)
 	}
 	claim := func() {
 		t.Helper()
-		if _, found, err := d.claimTask(ctx, []string{"mock"}, d.availableCapacity()); err != nil || found {
+		if _, found, err := d.claimTask(ctx, []string{"mock"}, d.claimCapacity()); err != nil || found {
 			t.Fatalf("unexpected task or error: %t %v", found, err)
 		}
 	}
 	claim()
-	if claims != 0 || d.running != 2 || d.taskLimit() != 1 {
-		t.Fatalf("shrink: claims=%d running=%d limit=%d", claims, d.running, d.taskLimit())
+	if claims != 0 || d.running != 2 || d.taskConcurrency() != 1 {
+		t.Fatalf("shrink: claims=%d running=%d limit=%d", claims, d.running, d.taskConcurrency())
 	}
 	limit = 4
-	d.sendHeartbeat(ctx)
+	d.heartbeat(ctx)
 	claim()
 	if claims != 1 || len(reported) != 2 || reported[0] != 10 || reported[1] != 1 {
 		t.Fatalf("increase: claims=%d reported=%v", claims, reported)
 	}
 	for _, tc := range []struct{ setting, want int }{{0, 32}, {250, 32}, {-1, 2}} {
 		limit = tc.setting
-		d.sendHeartbeat(ctx)
-		if got := d.taskLimit(); got != tc.want {
+		d.heartbeat(ctx)
+		if got := d.taskConcurrency(); got != tc.want {
 			t.Errorf("setting %d: got %d want %d", limit, got, tc.want)
 		}
 	}
@@ -735,7 +742,7 @@ func TestPersonalRunnerRestoresAndUpdatesConcurrency(t *testing.T) {
 		t.Helper()
 		waitFor(t, 10*time.Second, "runner limit "+strconv.Itoa(want), func() bool {
 			current, ok := s.Runner(id)
-			return ok && current.MaxConcurrency == want && d.taskLimit() == want
+			return ok && current.MaxConcurrency == want && d.taskConcurrency() == want
 		})
 	}
 	waitLimit(3)
@@ -814,6 +821,7 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	cfg := Config{
 		ServerURL: server.URL, BootstrapToken: "boot-secret",
 		StatePath:         filepath.Join(t.TempDir(), "state.json"),
+		MaxConcurrency:    3,
 		HeartbeatInterval: time.Hour,
 	}
 	first, err := New(cfg)
@@ -822,6 +830,9 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	}
 	if err := first.ensureRegistered(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if first.taskConcurrency() != 3 {
+		t.Fatal("platform registration must preserve the local concurrency")
 	}
 	first.disconnect(context.Background())
 	before, _ := s.Runner(first.runnerID())
@@ -836,13 +847,18 @@ func TestDaemonRestartImmediatelyRestoresPresence(t *testing.T) {
 	if err := restarted.ensureRegistered(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	restarted.sendHeartbeat(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := restarted.startHeartbeats(ctx)
+	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, 2*time.Second, "immediate restart heartbeat", func() bool {
 		current, _ := s.Runner(first.runnerID())
 		return current.Status == domain.RunnerStatusOnline
 	})
 	if restarted.runnerID() != first.runnerID() || restarted.clientSession() != first.clientSession() || len(s.Runners()) != 1 {
 		t.Fatal("restart must retain the runner identity and session")
+	}
+	if restarted.taskConcurrency() != 3 {
+		t.Fatal("platform heartbeat must preserve the local concurrency")
 	}
 }
 

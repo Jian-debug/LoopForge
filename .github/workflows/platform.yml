@@ -58,6 +58,17 @@ jobs:
           AGENTFLOW_TEST_NATIVE_PROVIDERS: '1'
         run: go test -p=2 ./internal/httpapi ./internal/runtime -run 'TestAssistantNativeProviderGateway|TestNativeProviderCustomGateway|TestFeatureModelsWithoutCodeBuddy' -count=1 -v
       - run: go vet ./...
+      - name: Verify conditional routing against the isolated Linux engine
+        env:
+          LOOPFORGE_ROUTING_TEST_URL: http://127.0.0.1:39154
+        run: |
+          npm --prefix webtest ci --no-audit --no-fund
+          go build -o "$RUNNER_TEMP/routing-server" ./webtest/fixtures/conditional-routing-server.go
+          "$RUNNER_TEMP/routing-server" &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$LOOPFORGE_ROUTING_TEST_URL/api/health"
+          node --test webtest/tests/conditional-routing-integration.test.mjs
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - run: python3 scripts/collect-go-notices.py
       - run: python3 scripts/check-public.py
@@ -221,12 +232,15 @@ jobs:
         working-directory: e2e
       - run: bash ../scripts/install-playwright-deps.sh npx playwright
         working-directory: e2e
-      - name: Install the pinned release, or build this checkout when the release cannot run it
+      - name: Install the fork from source or check the pinned upstream release
         run: |
           pinned=$(sed -n 's/^ *image: \${LOOPFORGE_IMAGE:-\(.*\)}$/\1/p' compose.yaml)
           tag="v${pinned##*:}"
           schema=(migrations scripts/install-schema-extensions.sh scripts/install-observability-schema.sh)
-          if ! docker manifest inspect "$pinned" > /dev/null 2>&1; then
+          # The upstream image does not include this fork's login and home pages.
+          if [[ "$GITHUB_REPOSITORY" == "Jian-debug/LoopForge" ]]; then
+            ./start.sh dev
+          elif ! docker manifest inspect "$pinned" > /dev/null 2>&1; then
             echo "::notice::$pinned is not published yet; building this checkout"
             ./start.sh dev
           elif ! git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag"; then
