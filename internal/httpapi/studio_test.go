@@ -349,11 +349,18 @@ func TestStudioServesSiteIcons(t *testing.T) {
 			t.Fatalf("GET %s: Content-Type %q, want %s*", path, got, wantType)
 		}
 	}
-	for _, page := range []string{"/", "/vscode.html"} {
+	for _, page := range []string{"/", "/login.html", "/vscode.html"} {
 		req := httptest.NewRequest(http.MethodGet, page, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		html := rec.Body.String()
+		if page != "/vscode.html" {
+			if !strings.Contains(html, `<link rel="icon" href="data:,">`) ||
+				strings.Contains(html, `href="/favicon.`) || strings.Contains(html, `rel="apple-touch-icon"`) {
+				t.Fatalf("%s must use only the empty site icon", page)
+			}
+			continue
+		}
 		for _, link := range []string{
 			`<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=`,
 			`<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=`,

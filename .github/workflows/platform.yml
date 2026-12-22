@@ -221,12 +221,15 @@ jobs:
         working-directory: e2e
       - run: bash ../scripts/install-playwright-deps.sh npx playwright
         working-directory: e2e
-      - name: Install the pinned release, or build this checkout when the release cannot run it
+      - name: Install the fork from source or check the pinned upstream release
         run: |
           pinned=$(sed -n 's/^ *image: \${LOOPFORGE_IMAGE:-\(.*\)}$/\1/p' compose.yaml)
           tag="v${pinned##*:}"
           schema=(migrations scripts/install-schema-extensions.sh scripts/install-observability-schema.sh)
-          if ! docker manifest inspect "$pinned" > /dev/null 2>&1; then
+          # The upstream image does not include this fork's login and home pages.
+          if [[ "$GITHUB_REPOSITORY" == "Jian-debug/LoopForge" ]]; then
+            ./start.sh dev
+          elif ! docker manifest inspect "$pinned" > /dev/null 2>&1; then
             echo "::notice::$pinned is not published yet; building this checkout"
             ./start.sh dev
           elif ! git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag"; then
