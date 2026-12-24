@@ -17,6 +17,7 @@ after(cleanup);
 // before the fixture repository is deleted.
 let dispatchRepositoryId;
 async function ensureDispatchDefault() {
+  if (repoSkip) return;
   if (dispatchRepositoryId) return dispatchRepositoryId;
   const project = await get(`/api/projects/${P}`);
   const repositoryId = await createRepository('platform-dispatch-repo');
@@ -138,7 +139,7 @@ test('knowledge: personal connector CRUD, secret masking, isolation and check', 
   await api('GET', `/api/knowledge/connectors/${conn.id}`, undefined, { expect: 404 });
 });
 
-test('rooms: create, message, and turn a message into a dispatched requirement', { skip: repoSkip, timeout: 300_000 }, async () => {
+test('rooms: create, message, and turn a message into a dispatched requirement', { timeout: 300_000 }, async () => {
   const repositoryId = await ensureDispatchDefault();
   await api('GET', '/api/rooms', undefined, { expect: 400 });
   await api('POST', '/api/rooms', { projectId: P }, { expect: 400 });
@@ -165,10 +166,10 @@ test('rooms: create, message, and turn a message into a dispatched requirement',
   assert.ok(runId, 'room dispatch started no run');
   trackRun(runId);
   const run = await waitRun(runId, r => r.status === 'succeeded', { label: 'room run succeeded' });
-  assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
+  if (repositoryId) assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
 });
 
-test('schedule job: a manual trigger dispatches todo requirements of the project', { skip: repoSkip, timeout: 300_000 }, async () => {
+test('schedule job: a manual trigger dispatches todo requirements of the project', { timeout: 300_000 }, async () => {
   const repositoryId = await ensureDispatchDefault();
   const wf = await createWorkflow('sched-sop', [script('s', 'echo SCHEDULED_OK')]);
   const issue = await post('/api/issues', { projectId: P, title: `E2E 定时触发 ${cfg.runTag}`, status: 'todo', workflowId: wf });
@@ -193,7 +194,7 @@ test('schedule job: a manual trigger dispatches todo requirements of the project
   }, { timeoutMs: 120_000 });
   trackRun(runs[0].id);
   const run = await waitRun(runs[0].id, r => r.status === 'succeeded', { label: 'scheduled run succeeded' });
-  assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
+  if (repositoryId) assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
   assert.ok(Array.isArray(list(await get(`/api/schedule-job-executions?projectId=${P}&jobId=${id}`))));
   const after = list(await get('/api/schedule-jobs')).find(j => j.id === id);
   assert.ok(['success', 'waiting', 'running'].includes(after.lastStatus), `job status ${after.lastStatus}: ${after.lastError || ''}`);
