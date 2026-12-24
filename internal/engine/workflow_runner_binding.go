@@ -102,7 +102,7 @@ func (e *Engine) walkWorkflowGraph(wf domain.WorkflowDefinition, projectID strin
 				continue
 			}
 			child, ok := view.workflows(strings.TrimSpace(node.SOPWorkflowID))
-			if !ok || seen[child.ID] || !nestedLOOPVisible(child, projectID) {
+			if !ok || seen[child.ID] || !nestedLOOPVisibleFor(child, wf, projectID) {
 				continue
 			}
 			if attached, err := domain.AttachPreviewBuild(child); err == nil {

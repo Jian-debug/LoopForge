@@ -213,20 +213,23 @@ func TestIssueDispatchRepositoryScope(t *testing.T) {
 }
 
 func TestIssueDispatchNestedRepositoryScope(t *testing.T) {
-	for _, perRepo := range []bool{false, true} {
-		scope := domain.ExecutionScopeRun
-		if perRepo {
-			scope = domain.ExecutionScopeRepositories
-		}
-		t.Run(scope, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, project, scope string
+	}{
+		{"workspace", "platform", domain.ExecutionScopeRun},
+		{"repositories", "platform", domain.ExecutionScopeRepositories},
+		{"legacy workspace", "", domain.ExecutionScopeRun},
+		{"legacy repositories", "", domain.ExecutionScopeRepositories},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := cvBNewHTTPFixture(t)
 			f.e.ConfigureExecution("", "", 0, false)
 			child := domain.WorkflowDefinition{
-				ID: "child", Name: "Child", ProjectID: "platform", SandboxProfileID: repo.TestNativeSandboxID,
-				Nodes: []domain.WorkflowNode{{ID: "check", Type: "script", Script: "true", ExecutionScope: scope}},
+				ID: "child", Name: "Child", ProjectID: tc.project, SandboxProfileID: repo.TestNativeSandboxID,
+				Nodes: []domain.WorkflowNode{{ID: "check", Type: "script", Script: "true", ExecutionScope: tc.scope}},
 			}
 			parent := domain.WorkflowDefinition{
-				ID: "parent", Name: "Parent", ProjectID: "platform", SandboxProfileID: repo.TestNativeSandboxID,
+				ID: "parent", Name: "Parent", ProjectID: tc.project, Shared: tc.project == "", SandboxProfileID: repo.TestNativeSandboxID,
 				Nodes: []domain.WorkflowNode{{ID: "sub", Type: "sop", SOPWorkflowID: child.ID}},
 			}
 			for _, wf := range []domain.WorkflowDefinition{child, parent} {
@@ -234,13 +237,13 @@ func TestIssueDispatchNestedRepositoryScope(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			issue := domain.Issue{ID: "nested", Title: "Nested", ProjectID: parent.ProjectID, WorkflowID: parent.ID, Status: "todo", AssigneeUserID: f.user.ID}
+			issue := domain.Issue{ID: "nested", Title: "Nested", ProjectID: "platform", WorkflowID: parent.ID, Status: "todo", AssigneeUserID: f.user.ID}
 			if err := f.s.PutIssue(issue); err != nil {
 				t.Fatal(err)
 			}
 			path := "/api/issues/" + issue.ID + "/dispatch"
 			check := requestJSON[engine.SOPRunPreflight](t, f.h, http.MethodPost, path+"-preflight", nil, http.StatusOK)
-			if perRepo {
+			if tc.scope == domain.ExecutionScopeRepositories {
 				result := requestJSON[map[string]string](t, f.h, http.MethodPost, path, nil, http.StatusConflict)
 				if check.Blocker == "" || result["error"] != check.Blocker || result["code"] != domain.IssueDispatchRepositoryRequiredCode || len(f.s.Tasks())+len(f.s.Runs()) != 0 {
 					t.Fatalf("missing nested repository must block before creating a task: %+v, %v", check, result)
