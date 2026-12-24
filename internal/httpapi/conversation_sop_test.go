@@ -39,7 +39,7 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 			if err := h.repo.PutIssue(issue); err != nil {
 				t.Fatal(err)
 			}
-			runner := domain.Runner{ID: "conversation-machine", OwnerUserID: user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: "0.12.0"}
+			runner := domain.Runner{ID: "conversation-machine", OwnerUserID: user.ID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionConversationSOPWorkspace}
 			if err := h.repo.PutRunner(runner); err != nil {
 				t.Fatal(err)
 			}

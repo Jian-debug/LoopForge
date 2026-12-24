@@ -116,6 +116,21 @@ func (e *Engine) bindSOPConversationWorkspace(lang locale.Language, ec *domain.T
 	return owner.WorkflowSnapshot.SandboxProfileID, nil
 }
 
+// CheckIssueDispatchRepository checks a dispatch with no bound or default
+// repository. Workspace-only LOOPs are valid. Issue dispatch must account for
+// per-repository steps even on conditional paths and in nested LOOPs.
+func (e *Engine) CheckIssueDispatchRepository(wf domain.WorkflowDefinition, projectID string, lang locale.Language) error {
+	return e.walkWorkflowGraph(wf, projectID, e.storedGraph(), func(_ domain.WorkflowDefinition, node domain.WorkflowNode) error {
+		if node.Type == "approval" || normalizeExecutionScope(node.ExecutionScope) != domain.ExecutionScopeRepositories {
+			return nil
+		}
+		return apperr.New(apperr.Conflict, lang.Text(
+			"派发 LOOP 前，请先为需求绑定代码仓库，或为项目设置默认仓库。",
+			"Link a repository to the issue or set a project default before dispatching the LOOP.",
+		)).With("code", domain.IssueDispatchRepositoryRequiredCode)
+	})
+}
+
 // PreflightSOPRun uses a read-only plan to inspect locally verifiable run
 // requirements for manual starts and issue dispatches.
 func (e *Engine) PreflightSOPRun(ctx context.Context, workflowID string, repositories []domain.RepositoryContext, ec domain.TelemetryContext) (SOPRunPreflight, error) {
@@ -159,6 +174,15 @@ func (e *Engine) PreflightSOPDefinition(ctx context.Context, wf domain.WorkflowD
 	wf, err := e.prepareWorkflowForRun(wf)
 	if err != nil {
 		return out, err
+	}
+	nestedProject := strings.TrimSpace(ec.ProjectID)
+	if nestedProject == "" {
+		nestedProject = strings.TrimSpace(wf.ProjectID)
+	}
+	if ec.SharedScheduleID == "" {
+		if err := e.validateNestedLOOPVisibility(wf, nestedProject); err != nil {
+			return out, err
+		}
 	}
 	wf = wf.LocalizedTemplate(lang)
 	for _, node := range wf.Nodes {

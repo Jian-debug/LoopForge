@@ -5,14 +5,16 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, get, post, put, list, track, cleanup, ensureProject, waitFor, waitRun } from '../lib/api.mjs';
 import { cfg, requireToken } from '../lib/env.mjs';
-import { createWorkflow, script, approval, trackRun } from '../lib/fixtures.mjs';
+import { createWorkflow, createRepository, repoSkip, script, approval, trackRun } from '../lib/fixtures.mjs';
 
 const P = cfg.projectId;
 let issue;
 let workflowId;
+let repositoryId;
 
 before(async () => {
   await ensureProject();
+  if (!repoSkip) repositoryId = await createRepository('issue-repo');
   workflowId = await createWorkflow('issue-sop', [script('hello', 'echo "issue-run-ok $AGENTFLOW_RUN_ID"')]);
 });
 after(cleanup);
@@ -31,6 +33,7 @@ test('create validates required fields and assigns the caller', async () => {
   issue = await post('/api/issues', {
     projectId: P, title: `E2E 需求 ${cfg.runTag}`, description: '自动化实测创建，会被删除。\n\n验收：脚本输出 issue-run-ok。',
     priority: 'medium', kind: 'requirement', status: 'todo', workflowId,
+    ...(repositoryId ? { repositoryIds: [repositoryId] } : {}),
   });
   removeLater(issue.id);
   assert.ok(issue.id && issue.number > 0);
@@ -183,6 +186,7 @@ test('dispatch starts a run linked to the issue and it succeeds', async () => {
   const runId = runs[0].id || runs[0].runId;
   trackRun(runId);
   const run = await waitRun(runId, r => r.status === 'succeeded', { timeoutMs: 240_000, label: 'succeeded' });
+  if (repositoryId) assert.equal(run.repositories?.[0]?.repositoryId, repositoryId);
   const logs = await api('GET', `/api/runs/${run.id}/logs.txt`, undefined, { raw: true });
   assert.match(logs.text, /issue-run-ok/);
   const operations = (await detailOf(issue.id)).issue.operations || [];
