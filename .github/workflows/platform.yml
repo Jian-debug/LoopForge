@@ -159,6 +159,13 @@ jobs:
           if(!project.members?.some(member=>member.userId===user.id))throw new Error('Acceptance account did not join the welcome project');
           JS
       - run: node e2e/setup-auth.mjs
+      - name: Exercise workspace-only dispatch before provisioning a repository
+        working-directory: e2e
+        env:
+          AGENTFLOW_E2E_REPO_CLONE_URL: ''
+        run: |
+          node --test --test-reporter=spec --test-name-pattern='^(rooms: create|schedule job: a manual trigger)' api/50-platform.test.mjs
+          npx playwright test --config playwright.config.mjs ui/02-interactions.spec.mjs --grep 'requirement composer: create'
       # Mirror e2e/local.sh: a disposable bare remote enables the
       # repository-bound API tests (repoSkip), and the ordinary member's token
       # enables the second-user cases (tokenBSkip). The API runs on this host,

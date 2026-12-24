@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -43,7 +44,15 @@ func newGenericTemplateServer(t *testing.T) (http.Handler, *repo.Store) {
 	}
 	installTestTrackerMCPs(t, s, "alpha")
 	installTestTrackerMCPs(t, s, "beta")
-	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
+	e := engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := e.Drain(ctx); err != nil {
+			t.Errorf("drain engine: %v", err)
+		}
+	})
+	h := New(s, e, tracker.NewService(), "", "")
 	return h, s
 }
 
@@ -516,6 +525,17 @@ func TestGenericTemplateRunsDirectlyByReference(t *testing.T) {
 	}
 	if run.Repository.RepositoryID != "alpha-repo" {
 		t.Fatalf("direct generic run should use the project default repository: %+v", run.Repository)
+	}
+
+	// An explicit task workspace must override the project default.
+	runInput["repositoryId"] = ""
+	check := requestJSON[engine.SOPRunPreflight](t, h, http.MethodPost, "/api/runs/preflight", runInput, http.StatusOK)
+	if check.Blocker != "" || len(check.Repositories) != 0 {
+		t.Fatalf("task workspace preflight picked up the project default: %+v", check)
+	}
+	workspace := requestJSON[domain.Run](t, h, http.MethodPost, "/api/runs", runInput, http.StatusCreated)
+	if len(workspace.RepositoryContexts()) != 0 {
+		t.Fatalf("task workspace inherited repositories: %+v", workspace.RepositoryContexts())
 	}
 }
 

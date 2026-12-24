@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -152,6 +153,22 @@ func TestCloneFromRepositoryCacheReplacesABrokenCache(t *testing.T) {
 	if content, err := os.ReadFile(file); err != nil || string(content) != "keep" {
 		t.Fatalf("existing workspace file was changed: %q %v", content, err)
 	}
+
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", "file://"+origin, "main", link, CloneOptions{}, procwatch.Options{}); err == nil {
+		t.Fatal("symlink workspace accepted for clone")
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("clone wrote through the workspace symlink: %v", entries)
+	}
 }
 
 func TestRepositoryCacheRefreshFollowsRemoteDefaultBranch(t *testing.T) {
@@ -175,8 +192,7 @@ func TestRepositoryCacheRefreshFollowsRemoteDefaultBranch(t *testing.T) {
 	}
 }
 
-// The timeout test invokes this test binary as git so the slow clone also
-// works on hosts that cannot launch an extensionless shell script.
+// Cache tests invoke this binary as git so the clone hooks also run on Windows.
 func init() {
 	realGit := os.Getenv("LOOPFORGE_TEST_REAL_GIT")
 	if realGit == "" || strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != "git" {
@@ -184,6 +200,24 @@ func init() {
 	}
 	args := strings.Join(os.Args[1:], " ")
 	if strings.Contains(args, "clone --progress") && strings.Contains(args, "--no-local --branch") {
+		if len(os.Args) > 3 && os.Args[1] == "-C" && os.Args[3] == "clone" && strings.Contains(args, "--branch missing ") {
+			dir := os.Args[2]
+			if os.WriteFile(filepath.Join(dir, "partial"), nil, 0600) != nil {
+				os.Exit(1)
+			}
+			if err := os.Rename(dir, dir+".moved"); err != nil {
+				// Windows can deny the rename while os.Root pins the directory.
+				if runtime.GOOS != "windows" || !(errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.Errno(32))) {
+					os.Exit(1)
+				}
+				if os.WriteFile(dir+".pinned", nil, 0600) != nil {
+					os.Exit(1)
+				}
+			} else if os.Mkdir(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "marker"), []byte("keep\n"), 0600) != nil {
+				os.Exit(1)
+			}
+			os.Exit(128)
+		}
 		if err := os.WriteFile(os.Getenv("LOOPFORGE_TEST_CACHE_CLONE"), nil, 0600); err != nil {
 			os.Exit(1)
 		}
@@ -196,6 +230,32 @@ func init() {
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+func installCacheTestGit(t *testing.T) {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := "git"
+	if runtime.GOOS == "windows" {
+		shim += ".exe"
+	}
+	binary, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, shim), binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LOOPFORGE_TEST_REAL_GIT", git)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestRepositoryCacheCheckoutUsesOneTimeout(t *testing.T) {
@@ -223,30 +283,10 @@ func TestRepositoryCacheCheckoutUsesOneTimeout(t *testing.T) {
 		}
 	})
 	t.Run("copying from cache", func(t *testing.T) {
-		git, err := exec.LookPath("git")
-		if err != nil {
-			t.Fatal(err)
-		}
-		bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "local-clone")
-		self, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		shim := "git"
-		if runtime.GOOS == "windows" {
-			shim += ".exe"
-		}
-		binary, err := os.ReadFile(self)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(bin, shim), binary, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		installCacheTestGit(t)
+		marker := filepath.Join(t.TempDir(), "local-clone")
 		t.Setenv("LOOPFORGE_TEST_CACHE_CLONE", marker)
-		t.Setenv("LOOPFORGE_TEST_REAL_GIT", git)
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		err = CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{
+		err := CloneFromRepositoryCache(ctx, root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{
 			Timeout: 2 * time.Second, TimeoutEnv: CloneTimeoutEnv,
 		})
 		if !procwatch.Stopped(err) || !strings.Contains(err.Error(), CloneTimeoutEnv) {
@@ -256,4 +296,207 @@ func TestRepositoryCacheCheckoutUsesOneTimeout(t *testing.T) {
 			t.Fatalf("local clone did not start: %v", err)
 		}
 	})
+}
+
+func TestEmptyDirectoryKeepsTheDirectoryAndRemovesContents(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "b.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("emptyDirectory replaced the directory inode")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("directory still has %d entries", len(entries))
+	}
+}
+
+func TestEmptyDirectoryDoesNotFollowSymlinkOutside(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(keep); err != nil || string(content) != "keep" {
+		t.Fatalf("symlink target was removed: %q %v", content, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("directory still has %d entries", len(entries))
+	}
+}
+
+func TestEmptyDirectoryRejectsUnsafeRoots(t *testing.T) {
+	parent := t.TempDir()
+	outside := filepath.Join(parent, "outside")
+	workspace := filepath.Join(parent, "ws")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keepOutside := filepath.Join(outside, "keep.txt")
+	keepParent := filepath.Join(parent, "keep.txt")
+	if err := os.WriteFile(keepOutside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keepParent, []byte("parent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(cwd) })
+	if err := os.Chdir(workspace); err != nil {
+		t.Fatal(err)
+	}
+
+	relOutside, err := filepath.Rel(workspace, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", ".", "..", relOutside, "relative", string(filepath.Separator)} {
+		if err := emptyDirectory(dir); err == nil {
+			t.Fatalf("emptyDirectory(%q) succeeded", dir)
+		}
+		if err := requireEmptyCloneDirectory(dir); err == nil {
+			t.Fatalf("requireEmptyCloneDirectory(%q) succeeded", dir)
+		}
+	}
+	if content, err := os.ReadFile(keepParent); err != nil || string(content) != "parent" {
+		t.Fatalf("parent directory was emptied: %q %v", content, err)
+	}
+	if content, err := os.ReadFile(keepOutside); err != nil || string(content) != "outside" {
+		t.Fatalf("escaped directory was emptied: %q %v", content, err)
+	}
+
+	file := filepath.Join(parent, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(file); err == nil {
+		t.Fatal("emptyDirectory accepted a file")
+	}
+
+	target := filepath.Join(parent, "target")
+	link := filepath.Join(parent, "link")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keepTarget := filepath.Join(target, "keep.txt")
+	if err := os.WriteFile(keepTarget, []byte("target"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := emptyDirectory(link); err == nil {
+		t.Fatal("emptyDirectory accepted a symlink root")
+	}
+	if err := requireEmptyCloneDirectory(link); err == nil {
+		t.Fatal("requireEmptyCloneDirectory accepted a symlink root")
+	}
+	if content, err := os.ReadFile(keepTarget); err != nil || string(content) != "target" {
+		t.Fatalf("symlink target was changed: %q %v", content, err)
+	}
+}
+
+func TestCloneDirectoryRejectsLeadingOrTrailingWhitespace(t *testing.T) {
+	parent := t.TempDir()
+	plain := filepath.Join(parent, "repo")
+	spaced := filepath.Join(parent, "repo ")
+	// Win32 normalizes a trailing space to the same directory.
+	dirs := []string{plain}
+	if runtime.GOOS != "windows" {
+		dirs = append(dirs, spaced)
+	}
+	for _, dir := range dirs {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte(filepath.Base(dir)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{spaced, " " + plain, plain + "\n"} {
+		if err := emptyDirectory(dir); err == nil {
+			t.Fatalf("emptyDirectory(%q) succeeded", dir)
+		}
+		if err := requireEmptyCloneDirectory(dir); err == nil {
+			t.Fatalf("requireEmptyCloneDirectory(%q) succeeded", dir)
+		}
+	}
+	for _, dir := range dirs {
+		if _, err := os.Stat(filepath.Join(dir, "keep.txt")); err != nil {
+			t.Fatalf("directory %q was changed: %v", dir, err)
+		}
+	}
+}
+
+func TestCloneFromRepositoryCacheRollbackOnlyEmptiesPinnedDirectory(t *testing.T) {
+	origin := t.TempDir()
+	cacheTestGit(t, origin, "init", "-q", "-b", "main")
+	cacheTestCommit(t, origin, "a.txt")
+	remote := "file://" + origin
+	root := filepath.Join(t.TempDir(), "cache")
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", remote, "main", t.TempDir(), CloneOptions{}, procwatch.Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	installCacheTestGit(t)
+	parent := t.TempDir()
+	workspace := filepath.Join(parent, "workspace")
+	if err := os.Mkdir(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CloneFromRepositoryCache(context.Background(), root, "service", remote, "missing", workspace, CloneOptions{}, procwatch.Options{}); err == nil {
+		t.Fatal("missing branch clone succeeded")
+	}
+	if _, err := os.Stat(workspace + ".pinned"); runtime.GOOS == "windows" && err == nil {
+		if entries, err := os.ReadDir(workspace); err != nil || len(entries) != 0 {
+			t.Fatalf("failed clone left data in the pinned workspace: %v %v", entries, err)
+		}
+		return
+	}
+	marker := filepath.Join(workspace, "marker")
+	if content, err := os.ReadFile(marker); err != nil || string(content) != "keep\n" {
+		t.Fatalf("rollback cleared the replacement workspace: %q %v", content, err)
+	}
+	if entries, err := os.ReadDir(workspace + ".moved"); err != nil || len(entries) != 0 {
+		t.Fatalf("pinned directory was not emptied: %v %v", entries, err)
+	}
 }

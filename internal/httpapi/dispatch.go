@@ -109,7 +109,8 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 	if workflowID == "" {
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
 	}
-	if wf, ok := d.repo.Workflow(workflowID); ok {
+	wf, found := d.repo.Workflow(workflowID)
+	if found {
 		if !wf.Generic && !wf.Shared && wf.ProjectID != "" && wf.ProjectID != issue.ProjectID {
 			return issueDispatchPlan{}, HTTPError{http.StatusForbidden, "不能运行其他项目的私有 LOOP"}
 		}
@@ -141,7 +142,6 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 			profile := domain.DirectRunnerSandbox(runner.ID)
 			dispatchSandbox = &profile
 		case domain.SandboxDriverDocker:
-			wf, _ := d.repo.Workflow(workflowID)
 			profile, ok := d.repo.Sandbox(wf.SandboxProfileID)
 			if !ok || profile.Driver != domain.SandboxDriverDocker || wf.AutoSelectSandbox {
 				profile, ok = d.repo.Sandbox(repo.DefaultSandboxProfileID)
@@ -166,8 +166,14 @@ func planIssueDispatch(d *deps, req dispatchRequest, issue domain.Issue, respons
 		return issueDispatchPlan{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
 	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-		repositoryIDs = []string{project.DefaultRepositoryID}
+	if len(repositoryIDs) == 0 {
+		if id := strings.TrimSpace(project.DefaultRepositoryID); id != "" {
+			repositoryIDs = []string{id}
+		} else if found {
+			if err := d.engine.CheckIssueDispatchRepository(wf, issue.ProjectID, locale.Language(req.Language)); err != nil {
+				return issueDispatchPlan{workflowID: workflowID}, err
+			}
+		}
 	}
 	var boundRepositories []domain.Repository
 	for _, id := range repositoryIDs {
