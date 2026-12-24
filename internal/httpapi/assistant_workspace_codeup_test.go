@@ -124,6 +124,26 @@ func TestCodeupWorkspaceApprovalRegistration(t *testing.T) {
 		t.Fatal("accepted unpushed head", err)
 	}
 	head = git("rev-parse", "HEAD")
+	remote := run
+	remote.ExecutionContext.ExecutionMode = domain.ExecutionModeRunner
+	remote.ExecutionContext.ExecutionRunnerID = "runner-1"
+	g.runnerControls = newRunnerControlHub()
+	g.runnerControls.handedOver.Store(true)
+	remoteHead := "different"
+	g.runnerControls.successor = func(_ context.Context, runnerID string, req domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+		if runnerID != "runner-1" || req.RunID != run.ID || req.Operation != domain.RunnerWorkspaceOperationCheckouts {
+			t.Fatalf("unexpected checkout request: %s %+v", runnerID, req)
+		}
+		payload := fmt.Sprintf(`{"checkouts":[{"remotes":[%q],"heads":[%q]}]}`, codeupTestURL, remoteHead)
+		return domain.RunnerWorkspaceResponse{Payload: json.RawMessage(payload)}, nil
+	}
+	if _, err := g.workspaceCodeupMR(ctx, s, remote, args); err == nil || !strings.Contains(err.Error(), "与当前工作区不匹配") || posts != 0 {
+		t.Fatal("expected mismatched runner checkout", err, posts)
+	}
+	remoteHead = head
+	if result, err := g.workspaceCodeupMR(ctx, s, remote, args); err != nil || !strings.Contains(result, "/change/8") || posts != 1 {
+		t.Fatal(result, err, posts)
+	}
 	for i := 0; i < 2; i++ {
 		result, err := g.dispatch(ctx, s, workspaceCodeupTool, args)
 		if err != nil || !strings.Contains(result, "/change/8") || posts != 1 {
