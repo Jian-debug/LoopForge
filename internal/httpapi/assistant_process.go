@@ -212,7 +212,7 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 					if err := json.Unmarshal(body, &rpc); err != nil {
 						return nil, err
 					}
-					response := (&agentToolGateway{deps: h.deps}).handleRPC(withAgentToolToken(toolCtx, token), bound, rpc)
+					response := (&agentToolGateway{deps: h.deps, runnerControls: h.runnerControls}).handleRPC(withAgentToolToken(toolCtx, token), bound, rpc)
 					if response == nil {
 						return nil, nil
 					}

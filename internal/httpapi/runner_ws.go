@@ -758,7 +758,7 @@ func (h *runnersHandlers) runnerControlConnect(c *gin.Context) {
 						if !input.ToolRequest.SupportsCancel {
 							ctx = context.WithValue(ctx, legacyRunnerToolRequestKey{}, true)
 						}
-						response := (&agentToolGateway{deps: h.deps}).handleRPC(ctx, session, request)
+						response := (&agentToolGateway{deps: h.deps, runnerControls: h.runnerControls}).handleRPC(ctx, session, request)
 						if response != nil {
 							result.Body, _ = json.Marshal(response)
 						}

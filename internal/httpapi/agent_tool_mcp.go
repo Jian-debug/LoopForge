@@ -22,6 +22,7 @@ import (
 
 type agentToolGateway struct {
 	*deps
+	runnerControls *runnerControlHub
 }
 
 type agentToolTokenKey struct{}
@@ -58,7 +59,7 @@ type agentToolRPCError struct {
 }
 
 func (s *Server) handleAgentToolMCP(c *gin.Context) {
-	(&agentToolGateway{deps: s.deps}).ServeHTTP(c)
+	(&agentToolGateway{deps: s.deps, runnerControls: s.runners.runnerControls}).ServeHTTP(c)
 }
 
 func (h *agentToolGateway) ServeHTTP(c *gin.Context) {
@@ -678,7 +679,7 @@ func (h *agentToolGateway) lookupServer(session *AgentToolSession, ref string) (
 }
 
 func (h *agentToolGateway) assistant() *assistantHandlers {
-	return &assistantHandlers{deps: h.deps, api: h.api}
+	return &assistantHandlers{deps: h.deps, api: h.api, runnerControls: h.runnerControls}
 }
 
 func (h *agentToolGateway) clarifyMCPUser(issue domain.Issue, user domain.User) domain.User {
