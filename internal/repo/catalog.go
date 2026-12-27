@@ -918,11 +918,30 @@ func (r *CatalogRepo) SyncConfig() domain.SyncConfig {
 	return cfg
 }
 
+// Keep the pre-057 switch in storage only. Clients must not be able to
+// reintroduce the global setting after the operator has removed it.
+type storedSyncConfig struct {
+	domain.SyncConfig
+	LegacyAutoSync *bool `json:"autoSyncEnabled,omitempty"`
+}
+
 func (r *CatalogRepo) PutSyncConfig(cfg domain.SyncConfig) error {
-	current := r.SyncConfig()
-	cfg.PlaybookSeedRev = current.PlaybookSeedRev
-	return upsert(r.DB, "sync_config", map[string]any{
-		"id": mysqlSyncConfigID, "payload": mustJSON(cfg), "updated_at": timePtr(time.Now().UTC()),
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var row syncConfigRow
+		var current storedSyncConfig
+		err := r.locking(tx).Where("id = ?", mysqlSyncConfigID).Take(&row).Error
+		if err == nil {
+			if err := json.Unmarshal(row.Payload, &current); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		cfg.PlaybookSeedRev = current.PlaybookSeedRev
+		current.SyncConfig = cfg
+		return upsert(tx, "sync_config", map[string]any{
+			"id": mysqlSyncConfigID, "payload": mustJSON(current), "updated_at": timePtr(time.Now().UTC()),
+		})
 	})
 }
 

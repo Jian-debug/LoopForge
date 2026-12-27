@@ -94,6 +94,16 @@ MIRROR=ghcr.nju.edu.cn ./start.sh pull
 
 `./start.sh dev` (or `LOOPFORGE_BUILD_FROM_SOURCE=1 bash scripts/install.sh`) builds this checkout as `loopforge-platform:local` from `compose.dev.yaml`. It saves `COMPOSE_FILE=compose.yaml:compose.dev.yaml` in `.env`, so later runs and plain `docker compose` commands keep using the source build until `./start.sh release`. Source builds reuse npm, Go module and Go compiler caches.
 
+### Upgrading external sync settings (057)
+
+Before starting the new version, stop old writers and back up `projects` and
+`sync_config`. If the default sync configuration contains `autoSyncEnabled`,
+run `migrations/057_project_auto_sync.sql` in order against the platform database.
+Check that previously enabled projects still pull and that the global key is gone.
+If the key is absent both statements are no-ops. Until migration, projects missing
+the key inherit the old switch on read. New projects and explicit opt-outs store
+`false`. Saving platform settings or a manual pull preserves the old switch.
+
 ### Offline installation and private registries
 
 Check out the same platform release on a connected machine and the target. Use Docker daemons of the same CPU architecture. On the connected machine, create a portable archive with the platform image, MySQL image and the release browser sidecar where available.

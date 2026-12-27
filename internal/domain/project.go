@@ -41,7 +41,7 @@ type Project struct {
 	TAPDIterationID              string `json:"tapdIterationId,omitempty"`
 	// AutoSyncEnabled turns the platform's periodic external pull on for this
 	// project only. The interval and tracker MCP addresses stay platform-wide.
-	AutoSyncEnabled bool      `json:"autoSyncEnabled,omitempty"`
+	AutoSyncEnabled bool      `json:"autoSyncEnabled"`
 	CreatedAt       time.Time `json:"createdAt,omitzero"`
 	UpdatedAt       time.Time `json:"updatedAt,omitzero"`
 	// ArchivedAt marks a deleted project. It is hidden from project lists and

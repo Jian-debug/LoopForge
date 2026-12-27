@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"agentflow/internal/apperr"
@@ -33,6 +34,31 @@ func (r *ProjectsRepo) lockProjectInTx(tx *gorm.DB, id string) error {
 	return r.locking(tx).Select("id").Where("id = ?", id).First(&row).Error
 }
 
+// Only pre-057 projects lack the switch. Resolve the legacy default at most
+// once per list, without writing a migration or overriding explicit false.
+func legacySyncDefault(tx *gorm.DB) func() bool {
+	return sync.OnceValue(func() bool {
+		cfg, _ := payloadOne[storedSyncConfig](tx, "sync_config", mysqlSyncConfigID)
+		return cfg.LegacyAutoSync != nil && *cfg.LegacyAutoSync
+	})
+}
+
+func decodeProject(payload []byte, fallback func() bool) (domain.Project, error) {
+	var stored struct {
+		domain.Project
+		Enabled *bool `json:"autoSyncEnabled"`
+	}
+	if err := jsonUnmarshal(payload, &stored); err != nil {
+		return domain.Project{}, err
+	}
+	if stored.Enabled == nil {
+		stored.AutoSyncEnabled = fallback()
+	} else {
+		stored.AutoSyncEnabled = *stored.Enabled
+	}
+	return stored.Project, nil
+}
+
 // Projects lists live projects; deleted (archived) ones are left out. Project
 // still returns an archived project so its history and restore keep working.
 func (r *ProjectsRepo) Projects() []domain.Project {
@@ -49,9 +75,10 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 		}
 	}
 	out := make([]domain.Project, 0, len(rows))
+	fallback := legacySyncDefault(r.DB)
 	for _, row := range rows {
-		var project domain.Project
-		if jsonUnmarshal(row.Payload, &project) != nil || project.ArchivedAt != nil {
+		project, err := decodeProject(row.Payload, fallback)
+		if err != nil || project.ArchivedAt != nil {
 			continue
 		}
 		if row.OwnerUserID != nil {
@@ -84,8 +111,8 @@ func (r *ProjectsRepo) projectWithMembersInTx(tx *gorm.DB, id string) (domain.Pr
 	if err := tx.Where("id = ?", id).Take(&row).Error; err != nil {
 		return domain.Project{}, err
 	}
-	var project domain.Project
-	if err := jsonUnmarshal(row.Payload, &project); err != nil {
+	project, err := decodeProject(row.Payload, legacySyncDefault(tx))
+	if err != nil {
 		return domain.Project{}, err
 	}
 	if row.OwnerUserID != nil {
