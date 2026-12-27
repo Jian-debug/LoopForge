@@ -37,6 +37,7 @@ export interface Draft {
   review?: string
   proposal?: { timing: string; expiresAt: string }
   decision?: string
+  executionPending?: boolean
   /** The operation ran; its result is being written back, or writing it back gave up. */
   receipt?: 'syncing' | 'failed'
 }

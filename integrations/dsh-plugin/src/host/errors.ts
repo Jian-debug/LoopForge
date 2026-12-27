@@ -17,6 +17,7 @@ export type ErrorCode =
   | 'lf.conflict.session_changed'
   | 'lf.conflict.generation_running'
   | 'lf.conflict.draft_changed'
+  | 'lf.conflict.draft_pending'
   | 'lf.conflict.proposal_done'
   | 'lf.receipt_pending'
   | 'lf.not_found'
@@ -41,6 +42,7 @@ const KINDS: Record<ErrorCode, Kind> = {
   'lf.conflict.session_changed': { status: 409, retryable: true, actions: ['refresh'] },
   'lf.conflict.generation_running': { status: 409, retryable: true, actions: [] },
   'lf.conflict.draft_changed': { status: 409, retryable: false, actions: ['refresh'] },
+  'lf.conflict.draft_pending': { status: 409, retryable: false, actions: ['refresh'] },
   'lf.conflict.proposal_done': { status: 409, retryable: false, actions: ['refresh'] },
   'lf.receipt_pending': { status: 202, retryable: false, actions: [] },
   'lf.not_found': { status: 404, retryable: false, actions: ['refresh'] },

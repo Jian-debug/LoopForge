@@ -42,6 +42,7 @@ export interface Draft {
   auto?: boolean
   saved?: boolean
   savedResult?: unknown
+  executionPending?: string
   decision?: 'accepted' | 'declined' | 'muted' | 'expired' | 'rejected'
   proposal?: { timing?: string; expiresAt?: string }
   warnings?: string[]

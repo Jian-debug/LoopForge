@@ -81,6 +81,7 @@ export interface PendingDraft extends Operation {
   review?: string
   proposal?: { timing: string; expiresAt: string }
   decision?: string
+  executionPending?: boolean
 }
 
 /** The drafts of the latest reply still waiting for the person. */
@@ -95,6 +96,7 @@ export function pendingDrafts(session: Pick<Session, 'messages'> | undefined): P
       messageIndex,
       draftIndex,
       label: draftLabel(draft.tool),
+      ...(draft.executionPending ? { executionPending: true } : {}),
       ...operation(draft),
       ...(draft.warnings?.length ? { warnings: draft.warnings } : {}),
       ...(draft.saveError ? { saveError: draft.saveError } : {}),
@@ -249,6 +251,7 @@ export class Drafts {
     let draft = replyOf(stored?.messages?.[messageIndex])?.drafts?.[draftIndex]
     if (!draft) throw new PluginError('lf.not_found', msg('error.draftGone'))
     if (draft.saved) return { tool: draft.tool, alreadyDone: true }
+    if (draft.executionPending) throw new PluginError('lf.conflict.draft_pending', msg('error.draftPending'))
     if (draft.decision && DECLINED.has(draft.decision)) throw new PluginError('lf.conflict.proposal_done', msg('error.proposalDone'))
     if (expected && !sameOperation(operation(draft), expected)) {
       throw new PluginError('lf.conflict.draft_changed', msg('error.draftChanged'))

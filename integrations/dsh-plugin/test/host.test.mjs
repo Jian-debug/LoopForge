@@ -186,6 +186,16 @@ describe('conversation turn', () => {
 describe('confirming a draft', () => {
   const drafted = { message: '起草', drafts: [{ tool: 'runs_start', body: { workflowId: 'w' } }] }
 
+  it('does not retry a draft with an unresolved server claim', async () => {
+    const draft = { ...drafted.drafts[0], executionPending: 'attempt' }
+    const service = new Drafts(() => ({
+      find: async () => null,
+      get: async () => ({ messages: [{ role: 'assistant', content: JSON.stringify({ drafts: [draft] }) }] }),
+      callTool: async () => assert.fail('must verify the outcome first'),
+    }))
+    await assert.rejects(service.apply('s', 0, 0, drafted.drafts[0]), e => e.code === 'lf.conflict.draft_pending')
+  })
+
   it('uses the same execution key if a successful tool response was lost', async () => {
     const draft = { tool: 'issues_save', body: { title: 'only once' } }
     let stored = { id: 's', messages: [{ role: 'assistant', content: JSON.stringify({ drafts: [draft] }) }] }

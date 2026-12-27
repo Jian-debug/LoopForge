@@ -130,6 +130,7 @@ function DraftCard({ sessionId, draft, onChanged }: { sessionId: string; draft: 
   const { core, t } = useLf()
   const action = useAction()
   const proposal = !!draft.proposal
+  const pending = draft.executionPending && !draft.receipt
   const confirm = () => action.run('confirm', async () => {
     const outcome = await confirmDraft(sessionId, draft)
     onChanged()
@@ -142,8 +143,8 @@ function DraftCard({ sessionId, draft, onChanged }: { sessionId: string; draft: 
     : draft.receipt === 'syncing' ? <span className="lf-badge is-accent">{t('pending.syncingBadge')}</span> : null
   return (
     <Card tone="accent" icon={<span className="lfq-glyph">✓</span>} eyebrow={<>{draft.tool}{badge}</>}
-      title={draft.label} error={action.error} sessionId={sessionId} onRetry={draft.receipt === 'failed' ? writeBack : confirm}
-      actions={draft.receipt === 'syncing' ? <span className="lfq-text">{t('pending.syncing')}</span> : draft.receipt === 'failed' ? <>
+      title={draft.label} error={action.error} sessionId={sessionId} onRetry={pending ? undefined : draft.receipt === 'failed' ? writeBack : confirm}
+      actions={pending ? <span className="lfq-text">{t('pending.verifyOutcome')}</span> : draft.receipt === 'syncing' ? <span className="lfq-text">{t('pending.syncing')}</span> : draft.receipt === 'failed' ? <>
         <span className="lfq-text">{t('pending.writeBackFailed')}</span>
         <ActionButton busy={action.busy} name="writeBack" label={t('pending.writeBack')} busyLabel={t('pending.writingBack')} tone="primary" onClick={writeBack} />
       </> : <>
