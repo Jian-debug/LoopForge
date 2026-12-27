@@ -1135,8 +1135,90 @@ async function deleteScheduleJob(id){
   }catch(err){toast(err.message)}
 }
 function syncStatusPath(projectId){return projectId?`/api/sync/status?projectId=${encodeURIComponent(projectId)}`:'/api/sync/status'}
-async function refreshSyncStatus(){const path=syncStatusPath(state.projectFilter||'');try{const wasSyncing=!!state.data.syncing,[status,jobs]=await Promise.all([api(path,{silent:true}),api('/api/schedule-jobs',{silent:true})]);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;state.data.scheduleJobs=jobs||[];renderSync();if(wasSyncing&&!state.data.syncing)await refreshIssues()}catch(e){if(!state.data.syncing)$('#syncBadge').textContent=lfT('连接异常','Connection failed')}}
-async function syncNow(){const projectId=state.projectFilter||'';if(!projectId)return toast(lfT('请先选择项目','Select a project first'));const statusPath=syncStatusPath(projectId);try{$('#syncNowBtn').textContent='⟳ 同步中…';$('#syncNowBtn').disabled=true;state.data.syncing=true;renderSync();await api(`/api/sync/now?projectId=${encodeURIComponent(projectId)}`,{method:'POST',body:'{}'});toast(lfT('同步已启动…','Sync started…'));let attempts=0,checking=false;const poll=setInterval(async()=>{if(checking)return;checking=true;attempts++;try{const status=await api(statusPath);state.data.syncLogs=status.logs||[];state.data.syncing=status.syncing||false;state.data.syncConfig=status.config||state.data.syncConfig;if(!state.data.syncing){clearInterval(poll);await refreshIssues();renderSync();const listError=state.issueSnapshotError;const scoped=state.data.syncLogs.filter(l=>!state.projectFilter||!l.projectId||l.projectId===state.projectFilter);const failed=['github','gongfeng','tapd'].map(source=>scoped.find(l=>l.source===source)).filter(l=>l&&l.status==='failed');if(failed.length)toast(lfT(`同步未完全成功：${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'工蜂':'TAPD').join('、')}，详见诊断`,`Sync completed with errors: ${failed.map(l=>l.source==='github'?'GitHub':l.source==='gongfeng'?'Gongfeng':'TAPD').join(', ')}. See diagnostics.`));if(listError)toast(lfT(`同步已结束，但需求列表刷新失败：${listError}`,`Sync finished, but the requirement list could not be refreshed: ${listError}`),'err');else if(!failed.length)toast(lfT('同步完成：已刷新外部工作项','Sync complete: external work items refreshed'))}else if(attempts>=80){clearInterval(poll);renderSync();toast(lfT('同步仍在后台执行，可稍后查看结果','Sync is still running in the background; check back later.'))}}catch(e){if(attempts>=80){clearInterval(poll);state.data.syncing=false;renderSync();toast(lfT(`同步状态检查失败：${e.message}`,`Sync status check failed: ${e.message}`))}}finally{checking=false}},1500)}catch(e){toast(e.message);state.data.syncing=false;renderSync()}}
+async function refreshSyncStatus(){
+  const projectId=state.projectFilter||'';
+  try{
+    const wasSyncing=!!state.data.syncing;
+    const [status,jobs]=await Promise.all([api(syncStatusPath(projectId),{silent:true}),api('/api/schedule-jobs',{silent:true})]);
+    if((state.projectFilter||'')!==projectId)return;
+    state.data.syncLogs=status.logs||[];
+    state.data.syncing=status.syncing||false;
+    state.data.syncConfig=status.config||state.data.syncConfig;
+    state.data.scheduleJobs=jobs||[];
+    renderSync();
+    if(wasSyncing&&!state.data.syncing)await refreshIssues();
+  }catch(e){
+    if((state.projectFilter||'')===projectId&&!state.data.syncing)$('#syncBadge').textContent=lfT('连接异常','Connection failed');
+  }
+}
+async function syncNow(){
+  const projectId=state.projectFilter||'';
+  if(!projectId)return toast(lfT('请先选择项目','Select a project first'));
+  const statusPath=syncStatusPath(projectId);
+  const current=()=>state.projectFilter===projectId;
+  const previous=new Set((state.data.syncLogs||[]).map(l=>l.id));
+  try{
+    $('#syncNowBtn').textContent='⟳ 同步中…';
+    $('#syncNowBtn').disabled=true;
+    state.data.syncing=true;
+    renderSync();
+    await api(`/api/sync/now?projectId=${encodeURIComponent(projectId)}`,{method:'POST',body:'{}'});
+    if(current())toast(lfT('同步已启动…','Sync started…'));
+    let attempts=0,checking=false;
+    const poll=setInterval(async()=>{
+      if(checking)return;
+      checking=true;
+      attempts++;
+      try{
+        const status=await api(statusPath);
+        if(!current()){
+          if(!status.syncing||attempts>=80){
+            clearInterval(poll);
+            if(state.data.syncing)await refreshSyncStatus();
+          }
+          return;
+        }
+        state.data.syncLogs=status.logs||[];
+        state.data.syncing=status.syncing||false;
+        state.data.syncConfig=status.config||state.data.syncConfig;
+        if(!state.data.syncing){
+          clearInterval(poll);
+          await refreshIssues();
+          if(!current())return;
+          renderSync();
+          const listError=state.issueSnapshotError;
+          // The project summary covers this round even if its logs were truncated.
+          const logs=(status.logs||[]).filter(l=>l.projectId===projectId&&l.direction!=='push'&&!previous.has(l.id));
+          const sources=['github','gongfeng','tapd'].filter(source=>logs.some(l=>l.source===source&&l.status==='failed'));
+          const failed=status.config?.lastSyncStatus?status.config.lastSyncStatus==='failed':sources.length>0;
+          if(failed){
+            const names=sources.map(s=>s==='github'?'GitHub':s==='gongfeng'?lfT('工蜂','Gongfeng'):'TAPD');
+            toast(names.length?lfT(`同步未完全成功：${names.join('、')}，详见诊断`,`Sync completed with errors: ${names.join(', ')}. See diagnostics.`):lfT('同步未完全成功，详见诊断','Sync completed with errors. See diagnostics.'));
+          }
+          if(listError)toast(lfT(`同步已结束，但需求列表刷新失败：${listError}`,`Sync finished, but the requirement list could not be refreshed: ${listError}`),'err');
+          else if(!failed)toast(lfT('同步完成：已刷新外部工作项','Sync complete: external work items refreshed'));
+        }else if(attempts>=80){
+          clearInterval(poll);
+          renderSync();
+          toast(lfT('同步仍在后台执行，可稍后查看结果','Sync is still running in the background; check back later.'));
+        }
+      }catch(e){
+        if(attempts>=80){
+          clearInterval(poll);
+          if(!current())return;
+          state.data.syncing=false;
+          renderSync();
+          toast(lfT(`同步状态检查失败：${e.message}`,`Sync status check failed: ${e.message}`));
+        }
+      }finally{checking=false}
+    },1500);
+  }catch(e){
+    if(!current())return refreshSyncStatus();
+    toast(e.message);
+    state.data.syncing=false;
+    renderSync();
+  }
+}
 async function saveSyncConfig(){
   const project=currentProject();
   if(!project||!state.projectFilter)return toast(lfT('请先选择项目','Select a project first'));

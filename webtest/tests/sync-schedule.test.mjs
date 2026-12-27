@@ -918,6 +918,29 @@ test('schedule editor previews a new Cron using server times and puts the prompt
   assert.match(form.querySelector('#scheduleTimingPreview').textContent, /Asia\/Shanghai.*09:00/);
 });
 
+test('a late project sync cannot overwrite the selected project or announce success', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  await settle();
+  app.router.post('/api/sync/now', {});
+  app.router.get('/api/sync/status', { syncing: false, logs: [{ projectId: 'a', status: 'failed', source: 'github' }] });
+  await app.evaluate(`
+    state.projectFilter='a';
+    window.setInterval=fn=>{ window.pollSync=fn; return 123 };
+    syncNow()
+  `);
+  await app.evaluate(`
+    const pendingPoll=window.pollSync();
+    const pendingRefresh=refreshSyncStatus();
+    state.projectFilter='b';
+    state.data.syncLogs=[{projectId:'b'}];
+    state.data.syncing=false;
+    Promise.all([pendingPoll,pendingRefresh])
+  `);
+  assert.equal(app.evaluate('state.data.syncLogs[0].projectId'), 'b');
+  assert.doesNotMatch(app.document.querySelector('#toastContainer').textContent, /同步完成：已刷新/);
+});
+
 test('the sync-complete notice reports whether the requirement list was refreshed', async (t) => {
   const app = await loadApp();
   t.after(app.close);
@@ -940,5 +963,10 @@ test('the sync-complete notice reports whether the requirement list was refreshe
   app.router.get('/api/issues', []);
   await syncOnce();
   assert.match(notices(), /同步完成：已刷新外部工作项/);
+
+  app.router.get('/api/sync/status', { syncing: false, config: { lastSyncStatus: 'failed' }, logs: [] });
+  await syncOnce();
+  assert.match(notices(), /同步未完全成功/);
+  assert.doesNotMatch(notices(), /同步完成：已刷新/);
   assert.doesNotMatch(notices(), /刷新失败/);
 });
