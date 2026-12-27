@@ -781,7 +781,11 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/mcp", func(c *gin.Context) {
 		ctx := withConversationSession(c.Request.Context(), c.GetHeader(chatSessionHeader))
 		ctx = context.WithValue(ctx, mcpRequestKey{}, true)
-		mcpHandler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
+		handler := mcpHandler
+		if key := c.GetHeader("X-AgentFlow-Draft"); key != "" {
+			handler = mcpserver.New(&confirmedDraftInvoker{asst, c, key, mcpserver.LocalInvoker{Handler: g}}).HTTPHandler()
+		}
+		handler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	})
 	g.POST("/internal/workspace-checkpoint", func(c *gin.Context) { e.HandleWorkspaceCheckpoint(c.Writer, c.Request) })
 	g.POST(runnerWorkspaceRelayPath, handleRunnerWorkspaceRelay(e, runnerControls))
@@ -946,6 +950,9 @@ func (s *Server) bootstrap(c *gin.Context) {
 			}
 		}
 		workflows = visibleWorkflows
+		// Global sync diagnostics may name projects or trackers the caller
+		// cannot read; expose them only through each project's own logs.
+		syncConfig.LastSyncError = ""
 	}
 	mcpServers = domain.PublicMCPServers(withMarketIcons(visibleMCPServersForUser(mcpServers, currentUserID, allowedProjects)))
 	sharedModels := s.repo.SharedCodeBuddyModels()

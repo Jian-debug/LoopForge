@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,6 +16,14 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("LOOPFORGE_TEST_CODEBUDDY_TELEMETRY") == "1" {
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		json.NewEncoder(os.Stdout).Encode(map[string]string{
+			"type":   "result",
+			"result": os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") + "|" + os.Getenv("AGENTFLOW_RUN_ID"),
+		})
+		return
+	}
 	if runtime.RunMCPCallCLI(os.Args[1:]) || runtime.RunGitHelperCLI(os.Args[1:]) {
 		return
 	}

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -232,6 +233,12 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		return
 	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
+		// Only validation returns before either write boundary can release
+		// a pending confirmation. A tracker error after dispatch is ambiguous.
+		validating := true
+		if rejected, ok := r.Context().Value(draftValidationKey{}).(*bool); ok {
+			defer func() { *rejected = validating && c.Writer.Status() >= 400 && c.Writer.Status() < 500 }()
+		}
 		var req issueWriteRequest
 		imageFiles, attachmentFiles, ok := decodeIssueWrite(c, &req)
 		if r.MultipartForm != nil {
@@ -355,8 +362,11 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			target := strings.ToLower(strings.TrimSpace(req.SyncTarget))
 			switch target {
 			case "gongfeng", "tapd":
+				validating = false
 				created, err := h.createIssueOnTracker(v, target)
 				if err != nil {
+					var rejected *tracker.CreateRejected
+					validating = errors.As(err, &rejected)
 					respond(c, err)
 					return
 				}
@@ -403,6 +413,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			}
 		}
 		var invalid error
+		validating = false
 		err := h.repo.PutIssueWithRelations(v, images, attachments, func(v *domain.Issue, projectIssues []domain.Issue) error {
 			stored, found := domain.Issue{}, false
 			for _, other := range projectIssues {
@@ -416,6 +427,7 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return invalid
 		})
 		if invalid != nil {
+			validating = true
 			c.JSON(400, map[string]string{"error": invalid.Error()})
 			return
 		}
@@ -1083,7 +1095,7 @@ func (h issuesHandlers) createIssueOnTracker(v domain.Issue, target string) (dom
 	switch target {
 	case "gongfeng":
 		if v.RepositoryID == "" {
-			return v, fmt.Errorf("同步到工蜂 Issue 需要先绑定代码仓库")
+			return v, &tracker.CreateRejected{Err: fmt.Errorf("同步到工蜂 Issue 需要先绑定代码仓库")}
 		}
 		return h.sync.CreateGongfengIssue(h.repo, v)
 	case "tapd":
