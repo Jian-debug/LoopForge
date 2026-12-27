@@ -104,6 +104,30 @@ If the key is absent both statements are no-ops. Until migration, projects missi
 the key inherit the old switch on read. New projects and explicit opt-outs store
 `false`. Saving platform settings or a manual pull preserves the old switch.
 
+### Recovering an interrupted DSH draft confirmation
+
+An interrupted write can leave a pending claim, including after an HTTP 400
+from a tracker. Never infer that a timeout or a 400 means nothing was written.
+First refresh the conversation and let any pending Host receipt finish.
+
+1. If still pending, stop all platform writers and Hosts, drain in-flight work,
+   and back up the session. Use the platform's existing `AGENTFLOW_MYSQL_DSN`
+   with the matching source revision. The command below does not run migrations.
+2. Inspect the session and zero-based message and draft positions using
+   `go run ./cmd/loopforge-draft-reconcile -session ID -message M -draft D`.
+   Match the printed tool and attempt to the conversation and check the target
+   system's operation logs, issue IDs and audit trail. Keep the evidence.
+3. Only after verifying the outcome, repeat that command with
+   `-offline -claim CLAIM` and one of these options.
+   - For a confirmed write, use `-outcome committed < receipt.json` with the
+     verified JSON result safe to share in the conversation. This records the
+     result without invoking the tool.
+   - For confirmed non-execution, use `-outcome not-executed`. This releases
+     only the inspected attempt. Refresh before explicitly confirming again.
+4. If the outcome is unknown, leave the claim in place. Never clear it by age.
+   Verify the session before resuming writers. A conflicting edit requires
+   another inspection.
+
 ### Offline installation and private registries
 
 Check out the same platform release on a connected machine and the target. Use Docker daemons of the same CPU architecture. On the connected machine, create a portable archive with the platform image, MySQL image and the release browser sidecar where available.

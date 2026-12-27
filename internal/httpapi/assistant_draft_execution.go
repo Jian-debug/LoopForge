@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -40,6 +41,7 @@ func (i *confirmedDraftInvoker) Invoke(ctx context.Context, op application.Opera
 	mi, _ := strconv.Atoi(parts[1])
 	di, _ := strconv.Atoi(parts[2])
 	conflict := errors.New("草稿已变更或正在执行，请刷新会话核对结果")
+	claim := i.key + ":" + rand.Text()
 	var result mcpserver.InvokeResult
 	// Claim before invoking. On a concurrent transcript edit, retry only
 	// the receipt write against the latest version, never the side effect.
@@ -85,18 +87,16 @@ func (i *confirmedDraftInvoker) Invoke(ctx context.Context, op application.Opera
 			if draft["executionPending"] != nil {
 				return empty, conflict
 			}
-			draft["executionPending"] = i.key
+			draft["executionPending"] = claim
 		} else {
-			if draft["executionPending"] != i.key {
+			if draft["executionPending"] != claim {
 				return empty, conflict
 			}
 			delete(draft, "executionPending")
-			if result.Status >= 200 && result.Status < 300 {
-				draft["saved"] = true
-				draft["savedResult"] = nil
-				if json.Valid(result.Body) {
-					draft["savedResult"] = json.RawMessage(result.Body)
-				}
+			draft["saved"] = true
+			draft["savedResult"] = nil
+			if json.Valid(result.Body) {
+				draft["savedResult"] = json.RawMessage(result.Body)
 			}
 		}
 		next := session
@@ -118,9 +118,10 @@ func (i *confirmedDraftInvoker) Invoke(ctx context.Context, op application.Opera
 			return empty, conflict
 		}
 		result, err = i.next.Invoke(ctx, op, input)
-		// A transport error or 5xx can follow a committed write. Keep the
-		// claim for reconciliation instead of allowing an unsafe replay.
-		if err != nil || result.Status >= 500 {
+		// Even HTTP 400 can follow a committed tracker write (e.g. the
+		// upstream response was lost). Only a verified outcome may release
+		// the claim. See loopforge-draft-reconcile for offline recovery.
+		if err != nil || result.Status < 200 || result.Status >= 300 {
 			return result, err
 		}
 	}
