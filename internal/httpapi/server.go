@@ -781,7 +781,11 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/mcp", func(c *gin.Context) {
 		ctx := withConversationSession(c.Request.Context(), c.GetHeader(chatSessionHeader))
 		ctx = context.WithValue(ctx, mcpRequestKey{}, true)
-		mcpHandler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
+		handler := mcpHandler
+		if key := c.GetHeader("X-AgentFlow-Draft"); key != "" {
+			handler = mcpserver.New(&confirmedDraftInvoker{asst, c, key, mcpserver.LocalInvoker{Handler: g}}).HTTPHandler()
+		}
+		handler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	})
 	g.POST("/internal/workspace-checkpoint", func(c *gin.Context) { e.HandleWorkspaceCheckpoint(c.Writer, c.Request) })
 	g.POST(runnerWorkspaceRelayPath, handleRunnerWorkspaceRelay(e, runnerControls))

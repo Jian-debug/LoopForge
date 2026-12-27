@@ -130,10 +130,10 @@ export class LoopForgeClient {
   }
 
   /** One LoopForge platform tool, run in a conversation's context as LoopForge's own chat does. */
-  async callTool(sessionId: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  async callTool(sessionId: string, name: string, args: Record<string, unknown>, signal?: AbortSignal, draftKey?: string): Promise<unknown> {
     const reply = await this.request<McpResult>('POST', '/mcp', {
       body: { jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name, arguments: args } },
-      headers: { 'x-agentflow-chat-session': sessionId },
+      headers: { 'x-agentflow-chat-session': sessionId, ...(draftKey ? { 'x-agentflow-draft': draftKey } : {}) },
       signal,
     })
     if (reply?.error || reply?.result?.isError || !reply?.result) {

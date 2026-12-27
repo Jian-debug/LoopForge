@@ -186,6 +186,35 @@ describe('conversation turn', () => {
 describe('confirming a draft', () => {
   const drafted = { message: '起草', drafts: [{ tool: 'runs_start', body: { workflowId: 'w' } }] }
 
+  it('uses the same execution key if a successful tool response was lost', async () => {
+    const draft = { tool: 'issues_save', body: { title: 'only once' } }
+    let stored = { id: 's', messages: [{ role: 'assistant', content: JSON.stringify({ drafts: [draft] }) }] }
+    const executions = new Map()
+    const lf = await fakeLoopForge({
+      'GET /api/assistant/sessions/{id}/generation': () => reply(404, {}),
+      'GET /api/assistant/sessions/{id}': () => stored,
+      'POST /mcp': call => {
+        const key = call.headers['x-agentflow-draft']
+        if (!executions.has(key)) {
+          executions.set(key, { id: 'created' })
+          return reply(502, { error: 'upstream response lost' })
+        }
+        return { result: { structuredContent: { data: executions.get(key) } } }
+      },
+      'PUT /api/assistant/sessions/{id}': call => { stored = call.body; return stored },
+    })
+    try {
+      const retry = () => new Drafts(() => clientFor(lf.url)).apply('s', 0, 0, draft)
+      await assert.rejects(retry())
+      assert.equal((await retry()).receipt, 'saved')
+      assert.equal(executions.size, 1)
+      assert.match([...executions.keys()][0], /^0:0:[a-f0-9]{64}$/)
+      assert.equal(JSON.parse(stored.messages[0].content).drafts[0].savedResult.id, 'created')
+    } finally {
+      await lf.close()
+    }
+  })
+
   it('executes overlapping confirmations only once and retries a stale receipt against the latest version', async () => {
     let stored = { updatedAt: 'v1', messages: [{ role: 'assistant', content: JSON.stringify(drafted) }] }
     let writes = 0

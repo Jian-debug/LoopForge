@@ -278,6 +278,7 @@ export class Drafts {
       ...(draft.body ? { body: draft.body } : {}),
     }
     const message = stored.messages?.[messageIndex]
+    const draftKey = `${messageIndex}:${draftIndex}:${operationHash(draft)}`
     let result: unknown
     if (isSopDraft(draft) && typeof stored.historyRevision === 'number') {
       try {
@@ -290,13 +291,13 @@ export class Drafts {
         }, signal)
       } catch (error) {
         if (error instanceof PluginError && error.code === 'lf.not_found') {
-          result = await client.callTool(sessionId, draft.tool, args, signal)
+          result = await client.callTool(sessionId, draft.tool, args, signal, draftKey)
         } else {
           throw error
         }
       }
     } else {
-      result = await client.callTool(sessionId, draft.tool, args, signal)
+      result = await client.callTool(sessionId, draft.tool, args, signal, draftKey)
     }
     const receipt: Receipt = { messageIndex, draftIndex, tool: draft.tool, result, operationHash: operationHash(draft) }
     try {
