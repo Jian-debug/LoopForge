@@ -78,6 +78,10 @@ jobs:
         run: |
           go test -p=2 ./cmd/agentflow-runner -count=1 -timeout=120s -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Load the same modules before the native hook's short runtime probe
+          # so a cold hosted Python installation does not consume its timeout.
+          python.exe -I -X utf8 -c "import sys,json,urllib.request; assert sys.version_info >= (3,8); print(sys.executable, sys.version)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -p=2 ./internal/runtime ./internal/runner ./internal/gitwork -run 'TestWindows|TestSSHAgentFactory|TestBrowserDockerEntrypointUsesLinuxLineEndings|TestWorkspaceLock|TestWorkspaceEnvironmentIdentity|TestFilesystemEnvironmentIdentity|TestReapOrphanHostBrowsers' -count=1 -timeout=300s -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Vet Windows runtime and Runner packages
