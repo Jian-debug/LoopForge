@@ -82,7 +82,7 @@ func TestRunnerTelemetryEnvironmentKeepsExplicitStandardOTLPEndpoint(t *testing.
 	t.Setenv("AGENTFLOW_OTEL_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://runner-collector.test/v1/traces")
 	command := CommandSpec{
-		Argv:      []string{"sh", "-c", `printf '%s|%s' "$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" "$AGENTFLOW_RUN_ID"`},
+		Argv:      []string{os.Args[0], "test-print-telemetry"},
 		Provider:  "codebuddy",
 		Telemetry: &InvocationOptions{RunID: "run-5", NodeID: "node-e"},
 	}
@@ -103,7 +103,7 @@ func TestRunnerSandboxTelemetryEnvironmentKeepsSandboxEndpoint(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
 	const sandboxEndpoint = "http://sandbox-collector.test/v1/traces"
 	command := CommandSpec{
-		Argv:      []string{"sh", "-c", `printf '%s|%s' "$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" "$AGENTFLOW_RUN_ID"`},
+		Argv:      []string{os.Args[0], "test-print-telemetry"},
 		Provider:  "codebuddy",
 		Telemetry: &InvocationOptions{RunID: "run-6", NodeID: "node-f"},
 	}

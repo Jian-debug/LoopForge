@@ -16,6 +16,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "test-print-telemetry" {
+		io.WriteString(os.Stdout, os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")+"|"+os.Getenv("AGENTFLOW_RUN_ID"))
+		return
+	}
 	if RunMCPCallCLI(os.Args[1:]) || RunGitHelperCLI(os.Args[1:]) {
 		return
 	}

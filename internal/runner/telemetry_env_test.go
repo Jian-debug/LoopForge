@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -17,9 +16,8 @@ func TestExecuteInvocationPreservesSandboxTelemetryEndpoint(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	const sandboxEndpoint = "http://sandbox-collector.test/v1/traces"
-	script := filepath.Join(t.TempDir(), "codebuddy")
-	body := "#!/bin/sh\nIFS= read -r line || true\nprintf '{\"type\":\"result\",\"result\":\"%s|%s\"}\\n' \"$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT\" \"$AGENTFLOW_RUN_ID\"\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+	script, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
@@ -30,9 +28,12 @@ func TestExecuteInvocationPreservesSandboxTelemetryEndpoint(t *testing.T) {
 		executor: flowruntime.NewExecutorRunner(),
 	}
 	profile := domain.SandboxProfile{
-		ID:          "sandbox-telemetry",
-		Driver:      "local",
-		Environment: map[string]string{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": sandboxEndpoint},
+		ID:     "sandbox-telemetry",
+		Driver: "local",
+		Environment: map[string]string{
+			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": sandboxEndpoint,
+			"LOOPFORGE_TEST_CODEBUDDY_TELEMETRY": "1",
+		},
 	}
 	task := domain.RunnerTask{
 		ID: "sandbox-telemetry", RunID: "run-sandbox-telemetry", Provider: "codebuddy",
