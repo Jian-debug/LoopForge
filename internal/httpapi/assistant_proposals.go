@@ -425,9 +425,10 @@ func (h *assistantHandlers) decideProposal(c *gin.Context) {
 		return
 	}
 	var body struct {
-		MessageIndex int    `json:"messageIndex"`
-		DraftIndex   int    `json:"draftIndex"`
-		Decision     string `json:"decision"`
+		MessageIndex int        `json:"messageIndex"`
+		DraftIndex   int        `json:"draftIndex"`
+		Decision     string     `json:"decision"`
+		UpdatedAt    *time.Time `json:"updatedAt,omitempty"`
 	}
 	if !decode(c, &body) {
 		return
@@ -445,6 +446,10 @@ func (h *assistantHandlers) decideProposal(c *gin.Context) {
 	existing, err := loadAssistantConversation(h.repo, ownerID, id)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "对话不存在"})
+		return
+	}
+	if body.UpdatedAt != nil && !body.UpdatedAt.Equal(existing.UpdatedAt) {
+		assistantSessionVersionConflict(c)
 		return
 	}
 	if body.MessageIndex < 0 || body.MessageIndex >= len(existing.Messages) || existing.Messages[body.MessageIndex].Role != "assistant" {

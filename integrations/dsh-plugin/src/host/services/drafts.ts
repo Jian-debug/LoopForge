@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { PluginError } from '../errors.js'
@@ -30,6 +31,7 @@ function proposalBody(stored: Session | undefined, messageIndex: number, draftIn
     messageIndex,
     draftIndex,
     decision,
+    ...(stored?.bodyLocation !== 'runner' && stored?.updatedAt ? { updatedAt: stored.updatedAt } : {}),
     ...(stored?.bodyLocation === 'runner' && stored.bodyVersion !== undefined ? { bodyVersion: stored.bodyVersion } : {}),
   }
 }
@@ -67,6 +69,7 @@ function canonical(value: unknown): unknown {
   }
   return value
 }
+const operationHash = (draft: Draft) => createHash('sha256').update(JSON.stringify(canonical(operation(draft)))).digest('hex')
 export const sameOperation = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
 
 export interface PendingDraft extends Operation {
@@ -101,7 +104,7 @@ export function pendingDrafts(session: Pick<Session, 'messages'> | undefined): P
   })
 }
 
-export interface Receipt { messageIndex: number; draftIndex: number; tool: string; result: unknown }
+export interface Receipt { messageIndex: number; draftIndex: number; tool: string; result: unknown; operationHash?: string }
 export type ReceiptState = 'syncing' | 'failed'
 interface Unsaved extends Receipt { state: ReceiptState }
 /** A continuation the person still owes the assistant: its receipt is stored now, so it can be sent. */
@@ -133,6 +136,8 @@ export interface DraftsOptions {
 }
 
 export class Drafts {
+  private readonly applying = new Set<string>()
+
   /** Executed drafts whose receipt LoopForge has not stored yet, by session. */
   private readonly unsaved = new Map<string, Unsaved[]>()
   /** Stored receipts whose continuation has not been sent yet, by session. */
@@ -221,6 +226,19 @@ export class Drafts {
    *   receipt on a freshly read session (retried if storing fails).
    */
   async apply(sessionId: string, messageIndex: number, draftIndex: number, expected: Operation | undefined, signal?: AbortSignal): Promise<DraftOutcome> {
+    // All views of this Host share one Drafts instance. Claim before the first
+    // await and keep the claim until the receipt is stored or queued for retry.
+    const key = JSON.stringify([sessionId, messageIndex, draftIndex])
+    if (this.applying.has(key)) throw new PluginError('lf.receipt_pending', msg('error.receiptPending'))
+    this.applying.add(key)
+    try {
+      return await this.applyOnce(sessionId, messageIndex, draftIndex, expected, signal)
+    } finally {
+      this.applying.delete(key)
+    }
+  }
+
+  private async applyOnce(sessionId: string, messageIndex: number, draftIndex: number, expected: Operation | undefined, signal?: AbortSignal): Promise<DraftOutcome> {
     const client = this.clientOf()
     const path = sessionPath(sessionId)
     const state = this.receiptState(sessionId, messageIndex, draftIndex)
@@ -232,15 +250,17 @@ export class Drafts {
     if (!draft) throw new PluginError('lf.not_found', msg('error.draftGone'))
     if (draft.saved) return { tool: draft.tool, alreadyDone: true }
     if (draft.decision && DECLINED.has(draft.decision)) throw new PluginError('lf.conflict.proposal_done', msg('error.proposalDone'))
+    if (expected && !sameOperation(operation(draft), expected)) {
+      throw new PluginError('lf.conflict.draft_changed', msg('error.draftChanged'))
+    }
     if (draft.proposal && !draft.decision) {
+      const original = operation(draft)
       // Accept before running: once a timed-out proposal went back to the
       // assistant, accepting fails and the operation must not run.
       stored = (await client.post<{ session: Session }>(`${path}/proposals`, proposalBody(stored, messageIndex, draftIndex, 'accepted'), signal)).session
       draft = replyOf(stored?.messages?.[messageIndex])?.drafts?.[draftIndex]
       if (!draft || draft.decision !== 'accepted') throw new PluginError('lf.conflict.proposal_done', msg('error.proposalDone'))
-    }
-    if (expected && !sameOperation(operation(draft), expected)) {
-      throw new PluginError('lf.conflict.draft_changed', msg('error.draftChanged'))
+      if (!sameOperation(operation(draft), original)) throw new PluginError('lf.conflict.draft_changed', msg('error.draftChanged'))
     }
     const label = draftLabel(draft.tool)
     if (stored.bodyLocation === 'runner') {
@@ -278,7 +298,7 @@ export class Drafts {
     } else {
       result = await client.callTool(sessionId, draft.tool, args, signal)
     }
-    const receipt: Receipt = { messageIndex, draftIndex, tool: draft.tool, result }
+    const receipt: Receipt = { messageIndex, draftIndex, tool: draft.tool, result, operationHash: operationHash(draft) }
     try {
       await this.storeReceipt(sessionId, receipt)
       return { tool: draft.tool, label, continuation: continuationText(draft.tool), receipt: 'saved' }
@@ -290,8 +310,8 @@ export class Drafts {
 
   /**
    * Writes one receipt onto the latest stored session, touching nothing else.
-   * LoopForge stores a session whole, so this never runs while a generation
-   * is writing the same session.
+   * Preserve updatedAt so a concurrent write rejects this PUT. Each retry
+   * re-reads the session and checks the operation before attaching the result.
    */
   private async storeReceipt(sessionId: string, receipt: Receipt) {
     const client = this.clientOf()
@@ -303,6 +323,7 @@ export class Drafts {
     const reply = replyOf(message)
     const draft = reply?.drafts?.[receipt.draftIndex]
     if (!message || !reply || !draft || draft.tool !== receipt.tool) throw new PluginError('lf.not_found', msg('error.noDraftForReceipt'))
+    if (receipt.operationHash && receipt.operationHash !== operationHash(draft)) throw new PluginError('lf.conflict.draft_changed', msg('error.draftChanged'))
     if (draft.saved) return
     draft.saved = true
     draft.savedResult = receipt.result

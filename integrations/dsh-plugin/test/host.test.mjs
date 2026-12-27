@@ -186,6 +186,48 @@ describe('conversation turn', () => {
 describe('confirming a draft', () => {
   const drafted = { message: '起草', drafts: [{ tool: 'runs_start', body: { workflowId: 'w' } }] }
 
+  it('executes overlapping confirmations only once and retries a stale receipt against the latest version', async () => {
+    let stored = { updatedAt: 'v1', messages: [{ role: 'assistant', content: JSON.stringify(drafted) }] }
+    let writes = 0
+    const client = {
+      find: async () => null,
+      get: async () => structuredClone(stored),
+      callTool: async () => { writes++; return { id: 'run' } },
+      put: async (_, body) => {
+        if (stored.updatedAt === 'v1') {
+          stored.updatedAt = 'v2'
+          stored.messages.push({ role: 'user', content: 'keep' })
+        }
+        if (body.updatedAt !== stored.updatedAt) throw new Error('session_version_conflict')
+        stored = body
+      },
+    }
+    const drafts = new Drafts(() => client, { retryMs: [1] })
+    const apply = () => drafts.apply('s', 0, 0, drafted.drafts[0])
+    const first = apply()
+    await assert.rejects(apply(), e => e.code === 'lf.receipt_pending')
+    assert.equal((await first).receipt, 'pending')
+    await until(() => !drafts.receiptState('s', 0, 0))
+    assert.equal((await apply()).alreadyDone, true)
+    assert.equal(writes, 1)
+    assert.equal(stored.messages[1].content, 'keep')
+    assert.equal(JSON.parse(stored.messages[0].content).drafts[0].saved, true)
+  })
+
+  it('checks the visible operation before acceptance and binds the decision to its version', async () => {
+    const draft = { ...drafted.drafts[0], proposal: { timing: 'start' } }
+    const posts = []
+    const service = new Drafts(() => ({
+      find: async () => null,
+      get: async () => ({ updatedAt: 'v1', messages: [{ role: 'assistant', content: JSON.stringify({ drafts: [draft] }) }] }),
+      post: async (_, body) => { posts.push(body); throw new Error('session_version_conflict') },
+    }))
+    await assert.rejects(service.apply('s', 0, 0, { tool: draft.tool, body: {} }), e => e.code === 'lf.conflict.draft_changed')
+    assert.equal(posts.length, 0)
+    await assert.rejects(service.apply('s', 0, 0, drafted.drafts[0]), /session_version_conflict/)
+    assert.equal(posts[0].updatedAt, 'v1')
+  })
+
   it('merges the receipt into a fresh read, so a message written meanwhile survives', async () => {
     let stored = { id: 's', title: 't', messages: [{ role: 'user', content: 'go' }, { role: 'assistant', content: JSON.stringify(drafted) }] }
     const lf = await fakeLoopForge({

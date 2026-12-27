@@ -121,6 +121,13 @@ func TestDecideProposalRecordsAnswerAndReturnsFollowUp(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return rec.Code, out
 	}
+	stale := bytes.NewBufferString(`{"messageIndex":1,"draftIndex":0,"decision":"accepted","updatedAt":"2000-01-01T00:00:00Z"}`)
+	c, rec := workbenchContext(u, "POST", "/api/assistant/sessions/decide/proposals", stale)
+	c.Params = gin.Params{{Key: "id", Value: "decide"}}
+	h.decideProposal(c)
+	if rec.Code != 409 {
+		t.Fatalf("stale proposal decision: %d", rec.Code)
+	}
 	// The card accepts before it runs the operation, so a timeout cannot
 	// hand the same work to Main Bot while the operation is running.
 	code, out := decide(1, domain.AssistantProposalAccepted)
