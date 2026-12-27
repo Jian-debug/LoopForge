@@ -19,6 +19,10 @@ import (
 // the client digest alone: compare the actual tool and arguments on every read.
 var confirmedDraftKey = regexp.MustCompile(`^([0-9]+):([0-9]+):[a-f0-9]{64}$`)
 
+// Only a local business handler can attest to a pre-write rejection.
+// HTTP status, error text and upstream response headers are not evidence.
+type draftValidationKey struct{}
+
 type confirmedDraftInvoker struct {
 	h    *assistantHandlers
 	c    *gin.Context
@@ -43,6 +47,7 @@ func (i *confirmedDraftInvoker) Invoke(ctx context.Context, op application.Opera
 	conflict := errors.New("草稿已变更或正在执行，请刷新会话核对结果")
 	claim := i.key + ":" + rand.Text()
 	var result mcpserver.InvokeResult
+	var rejectedBeforeWrite bool
 	// Claim before invoking. On a concurrent transcript edit, retry only
 	// the receipt write against the latest version, never the side effect.
 	for attempt := 0; attempt < 4; attempt++ {
@@ -93,10 +98,12 @@ func (i *confirmedDraftInvoker) Invoke(ctx context.Context, op application.Opera
 				return empty, conflict
 			}
 			delete(draft, "executionPending")
-			draft["saved"] = true
-			draft["savedResult"] = nil
-			if json.Valid(result.Body) {
-				draft["savedResult"] = json.RawMessage(result.Body)
+			if !rejectedBeforeWrite {
+				draft["saved"] = true
+				draft["savedResult"] = nil
+				if json.Valid(result.Body) {
+					draft["savedResult"] = json.RawMessage(result.Body)
+				}
 			}
 		}
 		next := session
@@ -117,11 +124,14 @@ func (i *confirmedDraftInvoker) Invoke(ctx context.Context, op application.Opera
 		if err != nil {
 			return empty, conflict
 		}
+		if op.Name == "issues_save" {
+			ctx = context.WithValue(ctx, draftValidationKey{}, &rejectedBeforeWrite)
+		}
 		result, err = i.next.Invoke(ctx, op, input)
 		// Even HTTP 400 can follow a committed tracker write (e.g. the
 		// upstream response was lost). Only a verified outcome may release
 		// the claim. See loopforge-draft-reconcile for offline recovery.
-		if err != nil || result.Status < 200 || result.Status >= 300 {
+		if err != nil || (!rejectedBeforeWrite && (result.Status < 200 || result.Status >= 300)) {
 			return result, err
 		}
 	}

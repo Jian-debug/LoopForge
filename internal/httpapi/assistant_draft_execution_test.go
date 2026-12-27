@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -136,5 +137,43 @@ func TestDraftExecutionReconciliation(t *testing.T) {
 	replay, err := call()
 	if err != nil || created != 1 || string(replay.Body) != `{"id":"tracker-1"}` {
 		t.Fatal("committed receipt was not replayed")
+	}
+}
+
+func TestDraftRetryAfterIssueValidationRejection(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const id = "retry-missing-project"
+	const body = `{"projectId":"restored","title":"Create just once"}`
+	const content = `{"drafts":[{"tool":"issues_save","body":` + body + `}]}`
+	if err := f.s.PutAssistantSession(f.user.ID, domain.AssistantSession{ID: id, Messages: []domain.AssistantMessage{{Role: "assistant", Content: content}}}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(wantError bool) {
+		req := authedRequest(t, httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issues_save","arguments":{"body":`+body+`}}}`)), f.user)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(chatSessionHeader, id)
+		req.Header.Set("X-AgentFlow-Draft", "0:0:"+strings.Repeat("b", 64))
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		var res struct{ Result *struct{ IsError bool } }
+		if json.Unmarshal(w.Body.Bytes(), &res) != nil || res.Result == nil || res.Result.IsError != wantError {
+			t.Fatalf("unexpected MCP response %d: %s", w.Code, w.Body.String())
+		}
+		if wantError && !strings.Contains(w.Body.String(), "project not found") {
+			t.Fatalf("not a project validation failure: %s", w.Body.String())
+		}
+	}
+	call(true)
+	stored, _ := f.s.AssistantSession(f.user.ID, id)
+	if strings.Contains(stored.Messages[0].Content, "executionPending") {
+		t.Fatal("validation locked the draft")
+	}
+	if err := f.s.PutProject(domain.Project{ID: "restored", Name: "Restored", OwnerID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	call(false)
+	call(false)
+	if got := len(f.s.ProjectIssues("restored")); got != 1 {
+		t.Fatalf("created %d issues", got)
 	}
 }

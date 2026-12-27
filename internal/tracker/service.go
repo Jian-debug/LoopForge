@@ -847,16 +847,23 @@ func parseGongfengIssues(raw string) ([]gongfengIssue, error) {
 	return nil, fmt.Errorf("could not parse Gongfeng issues response")
 }
 
+// CreateRejected means that no external creation request was sent.
+// Never wrap a CallTool, decoding or persistence failure with this type.
+type CreateRejected struct{ Err error }
+
+func (e *CreateRejected) Error() string { return e.Err.Error() }
+func (e *CreateRejected) Unwrap() error { return e.Err }
+
 // CreateGongfengIssue pushes a local issue to Gongfeng, creating a new issue.
 func (s *Service) CreateGongfengIssue(store IssueStoreAdapter, issue domain.Issue) (domain.Issue, error) {
 	started := time.Now().UTC()
 	repo, ok := store.Repository(issue.RepositoryID)
 	if !ok || repo.Provider != "gongfeng" || repo.GongfengProjectID == "" {
-		return issue, fmt.Errorf("issue must bind a valid gongfeng repository")
+		return issue, &CreateRejected{Err: fmt.Errorf("issue must bind a valid gongfeng repository")}
 	}
 	client, _, err := s.trackerClientForProject("gongfeng", repo.ProjectID)
 	if err != nil {
-		return issue, err
+		return issue, &CreateRejected{Err: err}
 	}
 	args := map[string]any{
 		"project_id":  repo.GongfengProjectID,
@@ -1646,11 +1653,11 @@ func (s *Service) CreateTAPDStory(store IssueStoreAdapter, issue domain.Issue) (
 		}
 	}
 	if workspaceID == "" || iterationID == "" {
-		return issue, fmt.Errorf("project %q needs tapdWorkspaceId and tapdIterationId configured", issue.ProjectID)
+		return issue, &CreateRejected{Err: fmt.Errorf("project %q needs tapdWorkspaceId and tapdIterationId configured", issue.ProjectID)}
 	}
 	client, _, err := s.trackerClientForProject("tapd", issue.ProjectID)
 	if err != nil {
-		return issue, err
+		return issue, &CreateRejected{Err: err}
 	}
 	args := map[string]any{
 		"tool_name": "stories_create",
